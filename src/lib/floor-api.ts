@@ -1,0 +1,553 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { reportFromBot, type AnalyticsRange, type AnalyticsReport } from "./analytics";
+import { askBot } from "./bot-proxy";
+import { playTable } from "./pit";
+import { useFloor } from "./store";
+import type { MoveKind, NftChain, RoleDef, RoleGroup, RoleRule } from "./types";
+
+export type RoleHit = { id: string; name: string; granted: boolean; why: string; points: number };
+export type BoardRow = {
+  discord_id: string;
+  username: string;
+  avatar_url?: string;
+  country: string | null;
+  points: number;
+  weekly_points: number;
+};
+
+type Who = { discordId: string; name: string; t: string; s: string };
+type TableView = Record<string, unknown> & { ok?: boolean; stale?: boolean; error?: string };
+
+function signer(): Who | null {
+  const state = useFloor.getState();
+  const me = state.members.find((member) => member.id === "me");
+  if (!me?.discordId || !state.verifyT || !state.verifyS) return null;
+  return { discordId: me.discordId, name: me.name || "collector", t: state.verifyT, s: state.verifyS };
+}
+
+function whoBody(who: Who) {
+  return { discord_id: who.discordId, username: who.name, t: who.t, s: who.s };
+}
+
+function text(value: unknown): string {
+  return typeof value === "string" ? value : "";
+}
+
+function asRule(raw: unknown): RoleRule {
+  const rule = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+  const type = String(rule.type || "manual");
+  if (type === "nft") {
+    return {
+      type: "nft",
+      chain: String(rule.chain || "ethereum") as NftChain,
+      collection: String(rule.collection || ""),
+      min: Number(rule.min) || 1,
+      points: Number(rule.points) || 0,
+    };
+  }
+  if (type === "gacha") return { type: "gacha", min: Number(rule.min) || 1, points: Number(rule.points) || 0, days: Number(rule.days) || 0 };
+  if (type === "og_verified") return { type: "og_verified", points: Number(rule.points) || 0 };
+  if (type === "min_points") return { type: "min_points", min: Number(rule.min) || 1 };
+  if (type === "allowlist") return { type: "allowlist", addresses: Array.isArray(rule.addresses) ? rule.addresses.map(String) : [] };
+  return { type: "manual" };
+}
+
+function asRole(raw: unknown): RoleDef | null {
+  const row = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  if (!row) return null;
+  const group = String(row.group || "");
+  if (group !== "gacha" && group !== "trader" && group !== "partner" && group !== "verified") return null;
+  const id = String(row.id || "");
+  const name = String(row.name || "");
+  if (!id || !name) return null;
+  return {
+    id,
+    group: group as RoleGroup,
+    name,
+    blurb: String(row.blurb || ""),
+    badge: Boolean(row.badge),
+    discordRoleId: String(row.discordRoleId || ""),
+    rule: asRule(row.rule),
+  };
+}
+
+export async function pullAccount(): Promise<{ onboarded: boolean } | null> {
+  const who = signer();
+  if (!who) return null;
+  const res = await askBot("POST", "/v1/access", whoBody(who));
+  if (!res?.ok || res.body.ok === false) return null;
+  const ledger = Array.isArray(res.body.ledger)
+    ? res.body.ledger
+        .map((item) => {
+          const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+          const at = Date.parse(String(row.at || ""));
+          return {
+            id: String(row.id || at || Math.random()),
+            at: Number.isFinite(at) ? at : Date.now(),
+            memberId: "me",
+            delta: Number(row.delta) || 0,
+            reason: String(row.reason || ""),
+          };
+        })
+        .filter((row) => row.delta !== 0)
+    : undefined;
+  useFloor.getState().applyAccount({
+    points: Number(res.body.points) || 0,
+    weekly: Number(res.body.weekly_points) || 0,
+    isAdmin: res.body.is_admin === true,
+    name: text(res.body.username),
+    country: text(res.body.country),
+    avatarUrl: text(res.body.avatar_url),
+    walletEvm: text(res.body.wallet_evm),
+    walletSol: text(res.body.wallet_sol),
+    onboarded: res.body.onboarded === true,
+    ledger,
+  });
+  return { onboarded: res.body.onboarded === true };
+}
+
+export function confirmAccess() {
+  void pullAccount();
+}
+
+export async function pullSharedRoles() {
+  const res = await askBot("GET", "/v1/roles");
+  if (!res?.ok || !Array.isArray(res.body.roles)) return;
+  const roles = res.body.roles.map(asRole).filter((role): role is RoleDef => !!role);
+  if (roles.length) useFloor.getState().replaceRoles(roles);
+}
+
+export async function checkRoles(input: { evm: string; sol: string; country: string }): Promise<{
+  ok: boolean;
+  note: string;
+  hits: RoleHit[];
+  isAdmin: boolean;
+  awarded: { reason: string; points: number }[];
+  added: string[];
+  dm: string;
+}> {
+  const empty = { ok: false as const, hits: [] as RoleHit[], isAdmin: false, awarded: [] as { reason: string; points: number }[], added: [] as string[], dm: "" };
+  const who = signer();
+  if (!who) return { ...empty, note: "Open your /verify link again." };
+  const res = await askBot("POST", "/v1/roles/check", { ...whoBody(who), wallet_evm: input.evm, wallet_sol: input.sol, country: input.country });
+  if (!res) return { ...empty, note: "The bot did not answer." };
+  if (!res.ok || res.body.ok === false) return { ...empty, note: text(res.body.error) || "Roles could not be checked." };
+  const hits = Array.isArray(res.body.hits)
+    ? res.body.hits.map((item) => {
+        const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+        return { id: String(row.id || ""), name: String(row.name || ""), granted: Boolean(row.granted), why: String(row.why || ""), points: Number(row.points) || 0 };
+      })
+    : [];
+  const awarded = Array.isArray(res.body.awarded)
+    ? res.body.awarded.map((item) => {
+        const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+        return { reason: String(row.reason || ""), points: Number(row.points) || 0 };
+      })
+    : [];
+  return { ok: true, note: "", hits, isAdmin: res.body.is_admin === true, awarded, added: Array.isArray(res.body.added) ? res.body.added.map((item) => text(item)).filter(Boolean) : [], dm: text(res.body.dm) };
+}
+
+export async function saveAvatar(url: string) {
+  const who = signer();
+  if (!who) return;
+  await askBot("POST", "/v1/avatar", { ...whoBody(who), avatar_url: url });
+}
+
+export async function saveRoleRemote(role: RoleDef): Promise<{ ok: boolean; note: string }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again." };
+  const res = await askBot("POST", "/v1/roles/save", { ...whoBody(who), role });
+  if (!res) return { ok: false, note: "The bot did not answer." };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "The role was not saved." };
+  return { ok: true, note: "Role saved." };
+}
+
+export async function deleteRoleRemote(roleId: string): Promise<{ ok: boolean; note: string }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again." };
+  const res = await askBot("POST", "/v1/roles/delete", { ...whoBody(who), role_id: roleId });
+  if (!res) return { ok: false, note: "The bot did not answer." };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "The role was not removed." };
+  return { ok: true, note: "Role removed." };
+}
+
+function asBoard(raw: unknown): BoardRow | null {
+  const row = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  if (!row) return null;
+  const discord_id = String(row.discord_id || "");
+  if (!/^\d{15,22}$/.test(discord_id)) return null;
+  const picture = String(row.avatar_url || "");
+  return {
+    discord_id,
+    username: String(row.username || "collector"),
+    avatar_url: picture.startsWith("https://") ? picture : "",
+    country: row.country ? String(row.country) : null,
+    points: Number(row.points) || 0,
+    weekly_points: Number(row.weekly_points) || 0,
+  };
+}
+
+let rolling: Promise<{ reset: boolean; week: string }> | null = null;
+
+export function rollWeekly(): Promise<{ reset: boolean; week: string }> {
+  if (rolling) return rolling;
+  rolling = (async () => {
+    try {
+      const res = await askBot("POST", "/v1/leaderboard/roll", {});
+      if (!res?.ok || res.body.ok === false) return { reset: false, week: "" };
+      const reset = res.body.reset === true;
+      if (reset) {
+        const me = useFloor.getState().members.find((member) => member.id === "me");
+        if (me) useFloor.getState().applyAccount({ points: me.points, weekly: 0 });
+      }
+      return { reset, week: text(res.body.week) };
+    } catch {
+      return { reset: false, week: "" };
+    }
+  })().finally(() => {
+    rolling = null;
+  });
+  return rolling;
+}
+
+export async function loadBoard(): Promise<{ ok: boolean; note: string; rows: BoardRow[]; reset: boolean }> {
+  const rolled = await rollWeekly();
+  const { supaUrl, supaKey } = useFloor.getState();
+  if (supaUrl && supaKey) {
+    try {
+      const res = await fetch(
+        `${supaUrl.replace(/\/$/, "")}/rest/v1/profiles?select=discord_id,username,avatar_url,country,points,weekly_points&order=weekly_points.desc,points.desc&limit=100`,
+        { headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}` } },
+      );
+      if (res.ok) {
+        const data = (await res.json()) as unknown;
+        const rows = Array.isArray(data) ? data.map(asBoard).filter((row): row is BoardRow => !!row) : [];
+        return { ok: true, note: "", rows, reset: rolled.reset };
+      }
+    } catch {
+      /* the bot still has the board */
+    }
+  }
+  const res = await askBot("GET", "/v1/leaderboard");
+  if (!res?.ok || res.body.ok === false) return { ok: false, note: text(res?.body.error) || "The board could not be loaded.", rows: [], reset: false };
+  const rows = Array.isArray(res.body.rows) ? res.body.rows.map(asBoard).filter((row): row is BoardRow => !!row) : [];
+  return { ok: true, note: "", rows, reset: rolled.reset };
+}
+
+export async function adjustPoints(input: { discordId: string; delta: number; reason: string }): Promise<{ ok: boolean; note: string; points: number }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again.", points: 0 };
+  const res = await askBot("POST", "/v1/points/adjust", { ...whoBody(who), target: input.discordId, delta: input.delta, reason: input.reason });
+  if (!res) return { ok: false, note: "The bot did not answer.", points: 0 };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "Points were not changed.", points: 0 };
+  if (input.discordId === who.discordId) {
+    useFloor.getState().applyAccount({ points: Number(res.body.points) || 0, weekly: Number(res.body.weekly_points) || 0 });
+  }
+  return { ok: true, note: "Points updated.", points: Number(res.body.points) || 0 };
+}
+
+export async function announceRaffle(input: { title: string; detail: string; image: string; link: string; endsAt: number }): Promise<{ ok: boolean; note: string }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again." };
+  const res = await askBot("POST", "/v1/raffles/open", {
+    ...whoBody(who),
+    title: input.title,
+    detail: input.detail,
+    image: input.image,
+    link: input.link,
+    ends_at: input.endsAt,
+  });
+  if (!res) return { ok: false, note: "The bot did not answer." };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "Discord did not get the raffle." };
+  return { ok: true, note: "Posted." };
+}
+
+export type AudienceDraw = {
+  id: string;
+  winnerId: string;
+  winnerName: string;
+  stageName: string;
+  drawnById: string;
+  audienceSize: number;
+  solana: string;
+  evm: string;
+  status: string;
+  createdAt: string;
+  submittedAt: string;
+};
+
+export async function listAudienceDraws(): Promise<{ ok: boolean; note: string; draws: AudienceDraw[] }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again.", draws: [] };
+  const res = await askBot("POST", "/v1/audience/draws", whoBody(who));
+  if (!res) return { ok: false, note: "The bot did not answer.", draws: [] };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "Draws could not be loaded.", draws: [] };
+  const draws = Array.isArray(res.body.draws)
+    ? res.body.draws.map((item) => {
+        const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+        return {
+          id: text(row.id),
+          winnerId: text(row.winner_id),
+          winnerName: text(row.winner_name) || "winner",
+          stageName: text(row.stage_name),
+          drawnById: text(row.drawn_by_id),
+          audienceSize: Number(row.audience_size) || 0,
+          solana: text(row.solana),
+          evm: text(row.evm),
+          status: text(row.status) || "pending",
+          createdAt: text(row.created_at),
+          submittedAt: text(row.submitted_at),
+        };
+      })
+    : [];
+  return { ok: true, note: "", draws };
+}
+
+export async function loadAnalytics(range: AnalyticsRange): Promise<{ ok: boolean; note: string; report: AnalyticsReport | null }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again.", report: null };
+  const res = await askBot("POST", "/v1/analytics", { ...whoBody(who), range });
+  if (!res) return { ok: false, note: "The bot did not answer.", report: null };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "Analytics could not be loaded.", report: null };
+  const report = reportFromBot(res.body, range);
+  if (!report) return { ok: false, note: "Analytics could not be read.", report: null };
+  return { ok: true, note: "", report };
+}
+
+export type MemberRow = {
+  discordId: string;
+  username: string;
+  avatarUrl: string;
+  country: string;
+  points: number;
+  weekly: number;
+  walletEvm: string;
+  walletSol: string;
+  roles: string[];
+};
+
+export async function listMembers(input: {
+  page: number;
+  size: 10 | 25 | 100;
+  role?: string;
+  query?: string;
+}): Promise<{ ok: boolean; note: string; total: number; members: MemberRow[] }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again.", total: 0, members: [] };
+  const res = await askBot("POST", "/v1/members", { ...whoBody(who), page: input.page, size: input.size, role: input.role || "", q: input.query || "" });
+  if (!res) return { ok: false, note: "The bot did not answer.", total: 0, members: [] };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "The member list could not be loaded.", total: 0, members: [] };
+  const members = Array.isArray(res.body.members)
+    ? res.body.members
+        .map((item) => {
+          const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+          const discordId = text(row.discord_id);
+          if (!/^\d{15,22}$/.test(discordId)) return null;
+          const picture = text(row.avatar_url);
+          return {
+            discordId,
+            username: text(row.username) || "collector",
+            avatarUrl: picture.startsWith("https://") ? picture : "",
+            country: text(row.country),
+            points: Number(row.points) || 0,
+            weekly: Number(row.weekly_points) || 0,
+            walletEvm: text(row.wallet_evm),
+            walletSol: text(row.wallet_sol),
+            roles: Array.isArray(row.roles) ? row.roles.map((role) => text(role)).filter(Boolean) : [],
+          };
+        })
+        .filter((row): row is MemberRow => !!row)
+    : [];
+  return { ok: true, note: "", total: Number(res.body.total) || 0, members };
+}
+
+const POINT_QUEUE = "rd-point-queue";
+type PointJob = { delta: number; reason: string; kind: "earn" | "spend" | "refund" };
+let pointQueue: PointJob[] = [];
+let drainingPoints = false;
+
+function loadPointQueue(): PointJob[] {
+  try {
+    const raw = JSON.parse(sessionStorage.getItem(POINT_QUEUE) || "[]") as unknown;
+    if (!Array.isArray(raw)) return [];
+    return raw.filter((row): row is PointJob => !!row && typeof row === "object" && typeof (row as PointJob).delta === "number" && typeof (row as PointJob).reason === "string" && ((row as PointJob).kind === "earn" || (row as PointJob).kind === "spend" || (row as PointJob).kind === "refund"));
+  } catch {
+    return [];
+  }
+}
+
+function savePointQueue() {
+  try {
+    sessionStorage.setItem(POINT_QUEUE, JSON.stringify(pointQueue));
+  } catch {
+    /* private mode */
+  }
+}
+
+const tableAcks: number[] = [];
+let tableRev = 0;
+let tableEpoch = 0;
+let pollFlight: Promise<TableView> | null = null;
+let actionChain: Promise<unknown> = Promise.resolve();
+let mutations = 0;
+let ticket = 0;
+let appliedTicket = 0;
+
+function takeLedger(view: Record<string, unknown>): string {
+  const ledger = Array.isArray(view.ledger) ? view.ledger : [];
+  for (const raw of ledger) {
+    const row = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
+    const delta = Number(row.delta);
+    const id = Number(row.id);
+    if (!Number.isFinite(delta) || !Number.isFinite(id)) continue;
+    const kind: MoveKind = row.kind === "refund" || row.kind === "spend" || row.kind === "earn" ? row.kind : delta < 0 ? "spend" : "earn";
+    const moved = useFloor.getState().movePoints("me", delta, String(row.reason || "Table"), kind);
+    if (!moved.ok && delta < 0) return moved.note || "Not enough points.";
+    tableAcks.push(id);
+  }
+  return "";
+}
+
+async function roomSyncNow(input: Record<string, unknown>): Promise<TableView> {
+  const mine = ++ticket;
+  const who = signer();
+  if (!who) return { ok: false, error: "Open your /verify link again." };
+  const mineMember = useFloor.getState().members.find((member) => member.id === "me");
+  const picture = mineMember?.avatarUrl?.startsWith("https://") ? mineMember.avatarUrl : "";
+  const country = /^[A-Za-z]{2}$/.test(mineMember?.country || "") ? String(mineMember?.country).toUpperCase() : "";
+  const payload = { ...whoBody(who), ...input, points: mineMember?.points ?? 0, avatar: picture, country, ack: tableAcks.splice(0) };
+  const remote = await askBot("POST", "/v1/rooms", payload);
+  let view: Record<string, unknown> | null = null;
+  const remoteError = remote?.body && typeof remote.body.error === "string" ? remote.body.error : "";
+  if (!(!remote || remote.status === 0 || remote.status === 404 || remoteError === "Tables run on the website.") && remote) view = remote.body;
+  else {
+    const reply = await playTable({ data: { json: JSON.stringify(payload) } }).catch(() => null);
+    if (reply && typeof reply.json === "string") {
+      const parsed = JSON.parse(reply.json) as unknown;
+      view = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
+    }
+  }
+  if (!view) return { ok: false, error: "The table did not answer." };
+  if (mine < appliedTicket) return { ok: true, stale: true };
+  appliedTicket = mine;
+  const epoch = Number(view.epoch) || 0;
+  if (epoch && epoch !== tableEpoch) {
+    tableEpoch = epoch;
+    tableRev = 0;
+  }
+  const rev = Number(view.rev) || 0;
+  if (rev && rev + 30 < tableRev) tableRev = 0;
+  if (rev && rev < tableRev) return { ok: true, stale: true };
+  if (rev > tableRev) tableRev = rev;
+  const short = takeLedger(view);
+  if (short) return { ...view, ok: false, error: short };
+  if (String(input.action || "state") !== "state" && (!Array.isArray(view.ledger) || view.ledger.length === 0)) void pullAccount();
+  return view;
+}
+
+export function roomSync(input: Record<string, unknown>): Promise<TableView> {
+  if (String(input.action || "state") === "state") {
+    if (mutations > 0 || pollFlight) return Promise.resolve({ ok: true, stale: true });
+    const job = roomSyncNow(input);
+    pollFlight = job;
+    return job.finally(() => {
+      if (pollFlight === job) pollFlight = null;
+    });
+  }
+  mutations += 1;
+  const job = actionChain.then(() => roomSyncNow(input));
+  actionChain = job.then(
+    () => undefined,
+    () => undefined,
+  );
+  return job.finally(() => {
+    mutations -= 1;
+  });
+}
+
+export function useTablePresence(game: string) {
+  const seq = useRef(0);
+  useEffect(() => {
+    const send = (here: boolean) => {
+      seq.current += 1;
+      void roomSync({ game, action: here ? "here" : "away", seq: seq.current });
+    };
+    const onHide = () => send(document.visibilityState !== "hidden");
+    const onLeave = () => send(false);
+    send(true);
+    document.addEventListener("visibilitychange", onHide);
+    window.addEventListener("pagehide", onLeave);
+    return () => {
+      document.removeEventListener("visibilitychange", onHide);
+      window.removeEventListener("pagehide", onLeave);
+      send(false);
+    };
+  }, [game]);
+}
+
+export function syncPoints(delta: number, reason: string, kind: "earn" | "spend" | "refund") {
+  pointQueue.push({ delta, reason: reason.slice(0, 80), kind });
+  savePointQueue();
+  void drainPoints();
+}
+
+async function drainPoints() {
+  if (drainingPoints) return;
+  drainingPoints = true;
+  try {
+    while (pointQueue.length) {
+      const job = pointQueue[0];
+      if (!job) break;
+      const who = signer();
+      if (!who) break;
+      const res = await askBot("POST", "/v1/points", { ...whoBody(who), delta: job.delta, reason: job.reason, kind: job.kind });
+      if (!res) break;
+      pointQueue.shift();
+      savePointQueue();
+      if (res.ok && pointQueue.length === 0 && typeof res.body.points === "number") {
+        const mine = useFloor.getState().members.find((member) => member.id === "me");
+        useFloor.getState().applyAccount({
+          points: Number(res.body.points) || 0,
+          weekly: Number(res.body.weekly_points) || mine?.weekly || 0,
+        });
+      }
+    }
+  } finally {
+    drainingPoints = false;
+  }
+}
+
+if (typeof window !== "undefined") {
+  pointQueue = loadPointQueue();
+  void drainPoints();
+}
+
+export function useTableClock() {
+  const ends = useRef<number | null>(null);
+  const keyRef = useRef("");
+  const [left, setLeft] = useState<number | null>(null);
+  const adopt = useCallback((key: string, serverLeft: number | null) => {
+    if (serverLeft === null || !Number.isFinite(serverLeft)) {
+      ends.current = null;
+      keyRef.current = "";
+      setLeft(null);
+      return;
+    }
+    const proposed = Date.now() + serverLeft * 1000;
+    if (ends.current === null || key !== keyRef.current || proposed > ends.current + 2500) {
+      keyRef.current = key;
+      ends.current = proposed;
+    } else if (proposed + 500 < ends.current) ends.current = proposed;
+    const shown = Math.max(0, Math.round((ends.current - Date.now()) / 1000));
+    setLeft((prev) => (prev === shown ? prev : shown));
+  }, []);
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      if (ends.current === null) return;
+      const shown = Math.max(0, Math.round((ends.current - Date.now()) / 1000));
+      setLeft((prev) => (prev === shown ? prev : shown));
+    }, 200);
+    return () => window.clearInterval(id);
+  }, []);
+  return { left, adopt };
+}

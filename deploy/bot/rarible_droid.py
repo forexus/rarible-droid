@@ -1,0 +1,2934 @@
+#!/usr/bin/env python3
+"""Rarible Droid.
+
+Discord slash commands, signed verify links, stage attendance, raffle draws,
+and server-side slots / roulette. Supabase service role is the only writer.
+
+Run: python rarible_droid.py
+See ../README.md for environment variables.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import hmac
+import json
+import os
+import random
+import re
+import secrets
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote, urlencode
+
+import aiohttp
+from aiohttp import web
+import discord
+from discord import app_commands
+
+try:
+    import rooms
+except Exception as exc:
+    rooms = None
+    print(f"tables skipped: {exc}")
+
+TOKEN = os.environ.get("DISCORD_TOKEN", "")
+GUILD_ID = os.environ.get("DISCORD_GUILD_ID", "")
+ADMIN_ROLE_ID = os.environ.get("ADMIN_ROLE_ID", "")
+SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
+SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE", "")
+VERIFY_SECRET = os.environ.get("VERIFY_SECRET", "")
+SITE_URL = os.environ.get("SITE_URL", "").rstrip("/")
+API_TOKEN = os.environ.get("BOT_API_TOKEN", "")
+API_PORT = int(os.environ.get("PORT") or os.environ.get("API_PORT") or "8088")
+ADMIN_CHANNEL_ID = str(os.environ.get("ADMIN_CHANNEL_ID", "")).strip().strip('"').strip("'")
+GACHA_URL = "https://gacha.collectorcrypt.com/api/getAllWinners?slug=rare"
+GACHA_PAGES = "https://gacha.collectorcrypt.com/api/getWinners"
+RARIBLE_KEY = os.environ.get("RARIBLE_API_KEY", "a90fa8a9-5255-4507-9205-5b01b00055a6")
+RPCS = {
+    "ethereum": ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"],
+    "base": ["https://mainnet.base.org", "https://base.publicnode.com"],
+    "polygon": ["https://polygon-bor-rpc.publicnode.com", "https://polygon-rpc.com"],
+    "robinhood": ["https://rpc.mainnet.chain.robinhood.com", "https://robinhood-rpc.publicnode.com"],
+}
+
+ROOT = Path(__file__).resolve().parent
+STORE_PATH = ROOT / "local-store.json"
+
+# Mirrors the website pay table. Multipliers are of the total bet for 3, 4, 5.
+SLOT_PAY = {
+    "r": (2, (25, 80, 250)),
+    "seven": (3, (12, 40, 120)),
+    "diamond": (4, (6, 18, 50)),
+    "crown": (5, (4, 10, 28)),
+    "bolt": (6, (2, 6, 16)),
+    "bar": (8, (1, 3, 8)),
+    "frame": (9, (1, 2, 5)),
+}
+LINES = [
+    (0, 0, 0, 0, 0),
+    (1, 1, 1, 1, 1),
+    (2, 2, 2, 2, 2),
+    (0, 1, 2, 1, 0),
+    (2, 1, 0, 1, 2),
+]
+WHEEL = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26]
+YELLOW = {1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36}
+_rates: dict[str, list[float]] = {}
+
+
+def clean_snowflake(value: str) -> str:
+    return str(value or "").strip().strip('"').strip("'").strip()
+
+
+def randbelow(n: int) -> int:
+    if n <= 1:
+        return 0
+    return secrets.randbelow(n)
+
+
+def sign_link(discord_id: str, username: str = "") -> str:
+    if not VERIFY_SECRET or not SITE_URL:
+        raise RuntimeError("VERIFY_SECRET and SITE_URL are required")
+    stamp = str(int(time.time()))
+    msg = f"{discord_id}.{stamp}".encode()
+    digest = hmac.new(VERIFY_SECRET.encode(), msg, hashlib.sha256).hexdigest()
+    query = {"d": discord_id, "t": stamp, "s": digest}
+    name = " ".join(username.split())[:32].strip()
+    if name:
+        query["u"] = name
+    return f"{SITE_URL}/verify?{urlencode(query)}"
+
+
+def signature_ok(discord_id: str, stamp: str, digest: str) -> bool:
+    if not VERIFY_SECRET or not stamp.isdigit() or not discord_id.isdigit():
+        return False
+    if abs(time.time() - int(stamp)) > 7 * 24 * 3600:
+        return False
+    expected = hmac.new(VERIFY_SECRET.encode(), f"{discord_id}.{stamp}".encode(), hashlib.sha256).hexdigest()
+    if len(expected) != len(digest):
+        return False
+    return hmac.compare_digest(expected, digest)
+
+
+def draw_raffle(tickets: list[int]) -> dict[str, Any]:
+    """Two events: unbiased shuffle, then an index into that order."""
+    order = tickets[:]
+    for i in range(len(order) - 1, 0, -1):
+        j = randbelow(i + 1)
+        order[i], order[j] = order[j], order[i]
+    index = randbelow(len(order))
+    digest = hashlib.sha256(",".join(str(n) for n in order).encode()).hexdigest()
+    return {"order": order, "index": index, "ticket": order[index], "hash": digest}
+
+
+def spin_slots(bet: int) -> dict[str, Any]:
+    bag: list[str] = []
+    for symbol, (weight, _pay) in SLOT_PAY.items():
+        bag.extend([symbol] * weight)
+    grid = [[bag[randbelow(len(bag))] for _ in range(3)] for _ in range(5)]
+    total = 0
+    wins = []
+    for li, line in enumerate(LINES):
+        first = grid[0][line[0]]
+        count = 1
+        for reel in range(1, 5):
+            if grid[reel][line[reel]] != first:
+                break
+            count += 1
+        if count < 3:
+            continue
+        mult = SLOT_PAY[first][1][count - 3]
+        payout = round(bet * mult)
+        if payout:
+            wins.append({"line": li, "symbol": first, "count": count, "payout": payout})
+            total += payout
+    return {"grid": grid, "wins": wins, "total": total}
+
+
+def limited(key: str, cap: int = 8, window: float = 30) -> bool:
+    now = time.time()
+    bucket = [t for t in _rates.get(key, []) if now - t < window]
+    if len(bucket) >= cap:
+        _rates[key] = bucket
+        return False
+    bucket.append(now)
+    _rates[key] = bucket
+    return True
+
+
+class Memory:
+    """JSON fallback so the process runs before Supabase is filled in."""
+
+    def __init__(self) -> None:
+        self.data: dict[str, Any] = {
+            "profiles": {},
+            "ledger": [],
+            "raffles": [],
+            "tickets": [],
+            "channels": {},
+            "events": [],
+            "attendance": [],
+            "audience_draws": [],
+        }
+        if STORE_PATH.exists():
+            try:
+                self.data.update(json.loads(STORE_PATH.read_text()))
+            except json.JSONDecodeError:
+                pass
+
+    def save(self) -> None:
+        STORE_PATH.write_text(json.dumps(self.data, indent=2))
+
+    def profile(self, discord_id: str, username: str = "") -> dict[str, Any]:
+        row = self.data["profiles"].get(discord_id)
+        if not row:
+            row = {
+                "discord_id": discord_id,
+                "username": username,
+                "points": 100,
+                "weekly_points": 0,
+                "banned_until": None,
+                "is_admin": False,
+            }
+            self.data["profiles"][discord_id] = row
+            self.save()
+        elif username:
+            row["username"] = username
+            self.save()
+        return row
+
+    def award(self, discord_id: str, delta: int, reason: str, kind: str) -> int:
+        row = self.profile(discord_id)
+        paused = row.get("banned_until")
+        if kind == "earn" and isinstance(paused, (int, float)) and paused > time.time():
+            return int(row["points"])
+        if kind == "spend" and int(row["points"]) + delta < 0:
+            raise ValueError("insufficient")
+        row["points"] = int(row["points"]) + delta
+        if kind == "earn" and delta > 0:
+            row["weekly_points"] = int(row.get("weekly_points") or 0) + delta
+        self.data["ledger"].append({"discord_id": discord_id, "delta": delta, "reason": reason, "kind": kind, "at": time.time()})
+        self.save()
+        return int(row["points"])
+
+
+MEM = Memory()
+sb: Any = None
+
+
+def supabase():
+    global sb
+    if sb is not None or not (SUPABASE_URL and SUPABASE_KEY):
+        return sb
+    from supabase import create_client
+
+    sb = create_client(SUPABASE_URL, SUPABASE_KEY)
+    return sb
+
+
+def award(discord_id: str, delta: int, reason: str, kind: str) -> int:
+    client = supabase()
+    if client is None:
+        return MEM.award(discord_id, delta, reason, kind)
+    res = client.rpc("award_points", {"p_discord": discord_id, "p_delta": delta, "p_reason": reason, "p_kind": kind}).execute()
+    return int(res.data)
+
+
+def ensure_profile(user: discord.abc.User) -> None:
+    client = supabase()
+    if client is None:
+        MEM.profile(str(user.id), user.display_name)
+        return
+    client.table("profiles").upsert(
+        {"discord_id": str(user.id), "username": user.display_name},
+        on_conflict="discord_id",
+    ).execute()
+
+
+def is_staff(interaction: discord.Interaction) -> bool:
+    if not isinstance(interaction.user, discord.Member):
+        return False
+    if ADMIN_ROLE_ID and any(str(role.id) == ADMIN_ROLE_ID for role in interaction.user.roles):
+        return True
+    return interaction.user.guild_permissions.administrator
+
+
+class Droid(discord.Client):
+    def __init__(self) -> None:
+        intents = discord.Intents.default()
+        intents.voice_states = True
+        intents.message_content = True
+        super().__init__(intents=intents)
+        self.tree = app_commands.CommandTree(self)
+        self._gacha_task: asyncio.Task[None] | None = None
+        self._board_task: asyncio.Task[None] | None = None
+        self._reward_task: asyncio.Task[None] | None = None
+        self._room_task: asyncio.Task[None] | None = None
+        self._audience_task: asyncio.Task[None] | None = None
+
+    async def setup_hook(self) -> None:
+        if GUILD_ID:
+            guild = discord.Object(id=int(GUILD_ID))
+            self.tree.copy_global_to(guild=guild)
+            await self.tree.sync(guild=guild)
+        else:
+            await self.tree.sync()
+
+    async def on_ready(self) -> None:
+        if self._gacha_task is None:
+            self._gacha_task = asyncio.create_task(gacha_loop(self))
+        if self._board_task is None:
+            self._board_task = asyncio.create_task(leaderboard_loop(self))
+        if self._reward_task is None:
+            self._reward_task = asyncio.create_task(reward_loop())
+        if rooms is not None and self._room_task is None:
+            rooms.configure(award)
+            self._room_task = asyncio.create_task(room_loop())
+        if self._audience_task is None:
+            self._audience_task = asyncio.create_task(resume_audience_draws())
+
+    async def on_message(self, message: discord.Message) -> None:
+        if message.author.bot:
+            return
+        if message.guild is None:
+            await audience_on_dm(message)
+            return
+        if message.content.strip().lower() != "!balance":
+            return
+        ensure_profile(message.author)
+        text = balance_text(message.author)
+        try:
+            await message.author.send(text)
+        except discord.Forbidden:
+            await message.channel.send(f"{message.author.mention} I can't DM you. Use /balance.", delete_after=12)
+            return
+        try:
+            await message.delete()
+        except discord.HTTPException:
+            pass
+
+
+client = Droid()
+VERIFY_REPLIES: dict[str, dict[str, Any]] = {}
+
+
+def verify_text(url: str) -> str:
+    return "\n".join(
+        [
+            "This link is only for you. It already carries your Discord ID.",
+            "Open it and connect your wallet on the verification page. "
+            "That is how you get your Discord roles, and how you unlock the minigames, raffles, and the Discord point system.",
+            "One wallet is enough, EVM or Solana. Nothing is signed.",
+            url,
+        ]
+    )
+
+
+@client.tree.command(name="verify", description="Link Discord to the Rarible floor")
+async def verify_cmd(interaction: discord.Interaction) -> None:
+    if not limited(f"verify:{interaction.user.id}"):
+        await interaction.response.send_message("Slow down a moment.", ephemeral=True)
+        return
+    ensure_profile(interaction.user)
+    try:
+        url = sign_link(str(interaction.user.id), interaction.user.display_name)
+    except RuntimeError as exc:
+        await interaction.response.send_message(str(exc), ephemeral=True)
+        return
+    VERIFY_REPLIES[str(interaction.user.id)] = {
+        "token": interaction.token,
+        "app_id": str(interaction.application_id),
+        "url": url,
+        "at": time.time(),
+    }
+    await interaction.response.send_message(verify_text(url), ephemeral=True)
+
+
+async def send_balance(interaction: discord.Interaction) -> None:
+    ensure_profile(interaction.user)
+    try:
+        text = balance_text(interaction.user)
+    except RuntimeError as exc:
+        await interaction.response.send_message(str(exc), ephemeral=True)
+        return
+    await interaction.response.send_message(text, ephemeral=True)
+
+
+@client.tree.command(name="balance", description="Your Rarible Points and the floor link")
+async def balance_cmd(interaction: discord.Interaction) -> None:
+    await send_balance(interaction)
+
+
+@client.tree.command(name="points", description="Your Rarible Points and the floor link")
+async def points_cmd(interaction: discord.Interaction) -> None:
+    await send_balance(interaction)
+
+
+@client.tree.command(name="leaderboard", description="Weekly points board")
+async def board_cmd(interaction: discord.Interaction) -> None:
+    try:
+        roll_weekly()
+    except Exception as exc:
+        print(f"weekly reset: {exc}")
+    sb_client = supabase()
+    if sb_client is None:
+        rows = sorted(MEM.data["profiles"].values(), key=lambda r: r.get("weekly_points", 0), reverse=True)[:10]
+    else:
+        rows = sb_client.table("profiles").select("username,weekly_points").order("weekly_points", desc=True).limit(10).execute().data or []
+    if not rows:
+        await interaction.response.send_message("The board is empty.", ephemeral=True)
+        return
+    lines = [f"{i + 1}. {row['username']} — {row['weekly_points']}" for i, row in enumerate(rows)]
+    await interaction.response.send_message("\n".join(lines))
+
+
+def can_draw(interaction: discord.Interaction) -> bool:
+    if is_staff(interaction):
+        return True
+    user = interaction.user
+    return isinstance(user, discord.Member) and user.guild_permissions.manage_events
+
+
+@client.tree.command(name="audiencedraw", description="Draw a random person from the live stage audience")
+@app_commands.guild_only()
+@app_commands.default_permissions(manage_events=True)
+@app_commands.describe(stage="Stage to draw from. Leave empty to use the only live stage, or the one you are in.")
+async def audiencedraw_cmd(interaction: discord.Interaction, stage: discord.StageChannel | None = None) -> None:
+    if GUILD_ID and interaction.guild_id and str(interaction.guild_id) != GUILD_ID:
+        await interaction.response.send_message("This bot is locked to a different server.", ephemeral=True)
+        return
+    if not can_draw(interaction):
+        await interaction.response.send_message("Only staff can draw from the stage.", ephemeral=True)
+        return
+    if not limited(f"audiencedraw:{interaction.user.id}", cap=1, window=5):
+        await interaction.response.send_message("Wait a few seconds before drawing again.", ephemeral=True)
+        return
+    guild = interaction.guild
+    if guild is None:
+        await interaction.response.send_message("This command only works inside the server.", ephemeral=True)
+        return
+    chosen = stage or infer_stage(interaction)
+    if isinstance(chosen, str):
+        await interaction.response.send_message(chosen, ephemeral=True)
+        return
+    await interaction.response.defer()
+    await run_audience_draw(interaction, chosen)
+
+
+raffle_group = app_commands.Group(name="raffle", description="Raffle tickets")
+
+
+@raffle_group.command(name="list", description="Open raffles")
+async def raffle_list(interaction: discord.Interaction) -> None:
+    sb_client = supabase()
+    if sb_client is None:
+        rows = [r for r in MEM.data["raffles"] if r.get("status") == "open"]
+    else:
+        rows = sb_client.table("raffles").select("title,prize,ends_at").eq("status", "open").limit(3).execute().data or []
+    if not rows:
+        await interaction.response.send_message("No open raffles.", ephemeral=True)
+        return
+    await interaction.response.send_message("\n".join(f"{r['title']} — {r['prize']}" for r in rows))
+
+
+@raffle_group.command(name="buy", description="Spend 1 point per ticket")
+@app_commands.describe(raffle_id="Raffle id", count="Tickets, 1 to 50")
+async def raffle_buy(interaction: discord.Interaction, raffle_id: str, count: app_commands.Range[int, 1, 50]) -> None:
+    if not limited(f"raffle:{interaction.user.id}"):
+        await interaction.response.send_message("Slow down a moment.", ephemeral=True)
+        return
+    sb_client = supabase()
+    if sb_client is None:
+        await interaction.response.send_message("Buying tickets needs Supabase. The site demo can still sell them locally.", ephemeral=True)
+        return
+    ensure_profile(interaction.user)
+    try:
+        award(str(interaction.user.id), -int(count), f"Raffle {raffle_id}", "spend")
+    except Exception:
+        await interaction.response.send_message("Not enough points, or the account is not writable.", ephemeral=True)
+        return
+    existing = sb_client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).execute().data or []
+    start = max([int(row["ticket"]) for row in existing], default=0) + 1
+    rows = [{"raffle_id": raffle_id, "ticket": start + i, "discord_id": str(interaction.user.id)} for i in range(int(count))]
+    sb_client.table("raffle_tickets").insert(rows).execute()
+    await interaction.response.send_message(f"Tickets {start}–{start + int(count) - 1}.", ephemeral=True)
+
+
+@raffle_group.command(name="draw", description="Staff: shuffle, then pick an index")
+@app_commands.describe(raffle_id="Raffle id")
+async def raffle_draw_cmd(interaction: discord.Interaction, raffle_id: str) -> None:
+    if not is_staff(interaction):
+        await interaction.response.send_message("Staff only.", ephemeral=True)
+        return
+    sb_client = supabase()
+    if sb_client is None:
+        await interaction.response.send_message("Supabase is not configured.", ephemeral=True)
+        return
+    tickets = sb_client.table("raffle_tickets").select("ticket,discord_id").eq("raffle_id", raffle_id).execute().data or []
+    if not tickets:
+        await interaction.response.send_message("No tickets.", ephemeral=True)
+        return
+    drawn = draw_raffle([int(row["ticket"]) for row in tickets])
+    winner = next(row["discord_id"] for row in tickets if int(row["ticket"]) == drawn["ticket"])
+    sb_client.table("raffles").update(
+        {
+            "status": "drawn",
+            "shuffle_hash": drawn["hash"],
+            "draw_index": drawn["index"],
+            "winning_ticket": drawn["ticket"],
+            "winner_id": winner,
+        }
+    ).eq("id", raffle_id).execute()
+    await interaction.response.send_message(
+        f"Winner <@{winner}> · ticket {drawn['ticket']}\nShuffle {drawn['hash'][:16]}…\nIndex {drawn['index']}"
+    )
+
+
+client.tree.add_command(raffle_group)
+
+
+def authorized(request: web.Request) -> bool:
+    header = request.headers.get("Authorization", "")
+    if not API_TOKEN or not header.startswith("Bearer "):
+        return False
+    return hmac.compare_digest(header.removeprefix("Bearer ").strip(), API_TOKEN)
+
+
+async def health(_: web.Request) -> web.Response:
+    return web.json_response({"ok": True, "supabase": bool(SUPABASE_URL and SUPABASE_KEY)})
+
+
+async def http_slots(request: web.Request) -> web.Response:
+    if not authorized(request):
+        return web.json_response({"error": "unauthorized"}, status=401)
+    body = await request.json()
+    discord_id = str(body.get("discord_id") or "")
+    bet = int(body.get("bet") or 0)
+    if not discord_id.isdigit() or bet not in (5, 10, 25, 50):
+        return web.json_response({"error": "bad request"}, status=400)
+    try:
+        award(discord_id, -bet, "Slots bet", "spend")
+    except Exception:
+        return web.json_response({"error": "insufficient"}, status=400)
+    result = spin_slots(bet)
+    if result["total"] > 0:
+        award(discord_id, int(result["total"]), "Slots win", "earn")
+    return web.json_response(result)
+
+
+async def http_roulette(request: web.Request) -> web.Response:
+    if not authorized(request):
+        return web.json_response({"error": "unauthorized"}, status=401)
+    body = await request.json()
+    discord_id = str(body.get("discord_id") or "")
+    bets = body.get("bets") or []
+    if not discord_id.isdigit() or not isinstance(bets, list) or len(bets) > 40:
+        return web.json_response({"error": "bad request"}, status=400)
+    stake = 0
+    clean = []
+    for bet in bets:
+        amount = int(bet.get("amount") or 0)
+        kind = str(bet.get("kind") or "")
+        if amount < 1 or amount > 500:
+            return web.json_response({"error": "bad stake"}, status=400)
+        stake += amount
+        clean.append((kind, amount))
+    try:
+        award(discord_id, -stake, "Roulette stake", "spend")
+    except Exception:
+        return web.json_response({"error": "insufficient"}, status=400)
+    number = WHEEL[randbelow(len(WHEEL))]
+    win = 0
+    back = 0
+    for kind, amount in clean:
+        hit, mult = roulette_hit(kind, number)
+        if hit:
+            back += amount
+            win += amount * (mult - 1)
+    if back:
+        award(discord_id, back, "Roulette stake", "refund")
+    if win:
+        award(discord_id, win, "Roulette win", "earn")
+    return web.json_response({"number": number, "returned": back, "won": win})
+
+
+def roulette_hit(kind: str, number: int) -> tuple[bool, int]:
+    if kind.startswith("n:"):
+        return (number == int(kind[2:]), 36)
+    table = {
+        "yellow": (number in YELLOW, 2),
+        "black": (number != 0 and number not in YELLOW, 2),
+        "odd": (number != 0 and number % 2 == 1, 2),
+        "even": (number != 0 and number % 2 == 0, 2),
+        "low": (1 <= number <= 18, 2),
+        "high": (number >= 19, 2),
+        "d1": (1 <= number <= 12, 3),
+        "d2": (13 <= number <= 24, 3),
+        "d3": (number >= 25, 3),
+    }
+    return table.get(kind, (False, 0))
+
+
+def profile_row(discord_id: str) -> dict[str, Any]:
+    client = supabase()
+    if client is None:
+        return MEM.profile(discord_id)
+    res = client.table("profiles").select("points,weekly_points,wallet,wallet_evm,wallet_sol,country,username").eq("discord_id", discord_id).limit(1).execute()
+    rows = res.data or []
+    return rows[0] if rows else {}
+
+
+def has_joined(row: dict[str, Any]) -> bool:
+    wallet = row.get("wallet_evm") or row.get("wallet_sol") or row.get("wallet")
+    return bool(wallet and row.get("country"))
+
+
+def balance_text(user: discord.abc.User) -> str:
+    row = profile_row(str(user.id))
+    points = int(row.get("points") or 0)
+    weekly = int(row.get("weekly_points") or 0)
+    if not SITE_URL:
+        return f"{points} Rarible Points · {weekly} this week"
+    if has_joined(row):
+        return f"{points} Rarible Points · {weekly} this week\nYour seat is open.\n{SITE_URL}/play"
+    return f"{points} Rarible Points · {weekly} this week\nSave both wallets and your country, then the tables open.\n{sign_link(str(user.id), user.display_name)}"
+
+
+def _text(value: Any) -> str:
+    if isinstance(value, str):
+        return value
+    if isinstance(value, (int, float)):
+        return str(value)
+    return ""
+
+
+def _trait(nft: dict[str, Any], name: str) -> str:
+    content = nft.get("content") if isinstance(nft.get("content"), dict) else {}
+    meta = content.get("metadata") if isinstance(content.get("metadata"), dict) else {}
+    attrs = meta.get("attributes")
+    if not isinstance(attrs, list):
+        return ""
+    for row in attrs:
+        if isinstance(row, dict) and row.get("trait_type") == name:
+            return _text(row.get("value"))
+    return ""
+
+
+def _card_image(nft: dict[str, Any]) -> str:
+    content = nft.get("content") if isinstance(nft.get("content"), dict) else {}
+    files = content.get("files") if isinstance(content.get("files"), list) else []
+    front = next((row for row in files if isinstance(row, dict) and "/front/" in _text(row.get("uri"))), None)
+    pick = front or (files[0] if files and isinstance(files[0], dict) else None)
+    if isinstance(pick, dict):
+        url = _text(pick.get("cc_cdn")) or _text(pick.get("cdn_uri")) or _text(pick.get("uri"))
+        if url.startswith("http"):
+            return url
+    links = content.get("links") if isinstance(content.get("links"), dict) else {}
+    image = _text(links.get("image"))
+    return image if image.startswith("http") else ""
+
+
+def _epoch(value: str) -> float:
+    if not value:
+        return 0
+    try:
+        return datetime.fromisoformat(value.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0
+
+
+def _money(value: Any) -> str:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return ""
+    if number >= 100:
+        return f"{number:,.0f}"
+    if number >= 1:
+        return f"{number:,.2f}"
+    return f"{number:,.4f}"
+
+
+async def fetch_gacha() -> list[dict[str, Any]]:
+    async with aiohttp.ClientSession() as session:
+        async with session.get(GACHA_URL, headers={"accept": "application/json"}, timeout=aiohttp.ClientTimeout(total=20)) as res:
+            if res.status != 200:
+                return None
+            body = await res.json()
+    rows = body.get("data") if isinstance(body, dict) else []
+    pulls: list[dict[str, Any]] = []
+    if not isinstance(rows, list):
+        return pulls
+    for row in rows:
+        if not isinstance(row, dict) or row.get("memo_slug") != "rare":
+            continue
+        nft = row.get("nft") if isinstance(row.get("nft"), dict) else {}
+        mint = _text(row.get("nft_address"))
+        if not mint:
+            continue
+        stamp = _text(row.get("created_at"))
+        at = _epoch(stamp)
+        try:
+            usd = float(row.get("insuredValue") or 0)
+        except (TypeError, ValueError):
+            usd = 0
+        name = _trait(nft, "Card Name") or "Pulled card"
+        grade = " ".join(part for part in (_trait(nft, "Grading Company"), _trait(nft, "The Grade")) if part)
+        card_set = _trait(nft, "Set")
+        pulls.append(
+            {
+                "id": f"{mint}-{stamp}",
+                "at": at,
+                "name": name,
+                "grade": grade or "Ungraded",
+                "set": card_set,
+                "value": _money(row.get("insuredValue")),
+                "usd": usd if usd > 0 else 0,
+                "winner": _text(row.get("winner")),
+                "image": _card_image(nft),
+                "href": f"https://rarible.com/gacha/items/{mint}",
+                "offer": f"https://rwa.rarible.com/marketplace/{mint}",
+            }
+        )
+    pulls.sort(key=lambda item: item["at"])
+    return pulls
+
+
+def load_seen() -> float | None:
+    path = ROOT / "gacha-seen.json"
+    if not path.exists():
+        return None
+    try:
+        return float(json.loads(path.read_text()).get("at") or 0)
+    except (json.JSONDecodeError, TypeError, ValueError):
+        return None
+
+
+def save_seen(at: float) -> None:
+    (ROOT / "gacha-seen.json").write_text(json.dumps({"at": at}))
+
+
+async def gacha_channel(bot: discord.Client) -> discord.TextChannel | None:
+    raw = clean_snowflake(os.environ.get("GACHA_CHANNEL_ID", ""))
+    if not raw.isdigit():
+        client = supabase()
+        if client is not None:
+            res = client.table("channel_config").select("gacha_channel").limit(1).execute()
+            raw = str((res.data or [{}])[0].get("gacha_channel") or "")
+        else:
+            raw = str(MEM.data.get("channels", {}).get("gacha") or "")
+    if not str(raw).isdigit():
+        return None
+    found = bot.get_channel(int(raw))
+    if isinstance(found, discord.TextChannel):
+        return found
+    try:
+        fetched = await bot.fetch_channel(int(raw))
+    except discord.HTTPException:
+        return None
+    return fetched if isinstance(fetched, discord.TextChannel) else None
+
+
+SALES_URL = "https://api.rarible.org/v0.1/activities/search"
+BFF_URL = "https://bff.rarible.com/api/market"
+PAID_UNTIL = "2035-01-01T00:00:00+00:00"
+BFF_HEADERS = {
+    "accept": "application/json",
+    "content-type": "application/json",
+    "user-agent": "Mozilla/5.0",
+    "origin": "https://rarible.com",
+    "referer": "https://rarible.com/all",
+}
+
+
+def dollar_points(usd: float, minimum: float) -> int:
+    if usd < minimum:
+        return 0
+    points = int(usd) * 10
+    return 2_000_000_000 if points > 2_000_000_000 else points
+
+
+def paid_seen(key: str) -> bool:
+    client = supabase()
+    if client is None:
+        return key in MEM.data.setdefault("paid", {})
+    found = client.table("verify_nonces").select("nonce").eq("nonce", key).limit(1).execute()
+    return bool(found.data)
+
+
+def paid_mark(key: str, discord_id: str) -> bool:
+    if paid_seen(key):
+        return False
+    client = supabase()
+    if client is None:
+        MEM.data.setdefault("paid", {})[key] = discord_id
+        MEM.save()
+        return True
+    try:
+        client.table("verify_nonces").insert({"nonce": key, "discord_id": discord_id, "expires_at": PAID_UNTIL}).execute()
+    except Exception:
+        return False
+    return True
+
+
+def paid_clear(key: str) -> None:
+    client = supabase()
+    if client is None:
+        MEM.data.setdefault("paid", {}).pop(key, None)
+        MEM.save()
+        return
+    try:
+        client.table("verify_nonces").delete().eq("nonce", key).execute()
+    except Exception:
+        return
+
+
+def load_wallets() -> list[dict[str, Any]]:
+    client = supabase()
+    if client is None:
+        rows = list(MEM.data["profiles"].values())
+    else:
+        found = (
+            client.table("profiles")
+            .select("discord_id,wallet_evm,wallet_sol,created_at,country")
+            .limit(1000)
+            .execute()
+        )
+        rows = found.data or []
+    ready = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if not row.get("country"):
+            continue
+        if not (row.get("wallet_evm") or row.get("wallet_sol")):
+            continue
+        ready.append(row)
+    return ready
+
+
+def match_wallet(wallets: list[dict[str, Any]], raw: str) -> dict[str, Any] | None:
+    body = raw.split(":")[-1].strip() if raw else ""
+    if not body:
+        return None
+    if body.lower().startswith("0x"):
+        needle = body.lower()
+        for row in wallets:
+            evm = str(row.get("wallet_evm") or "").strip().lower()
+            if evm and evm == needle:
+                return row
+        return None
+    for row in wallets:
+        sol = str(row.get("wallet_sol") or "").strip()
+        if sol and sol == body:
+            return row
+    return None
+
+
+def _usd_amount(value: Any) -> float:
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return 0
+    if number != number or number < 0:
+        return 0
+    return number
+
+
+def price_usd(price: Any) -> float:
+    if not isinstance(price, dict):
+        return 0
+    try:
+        amount = float(price.get("amount"))
+        currency = price.get("currency") if isinstance(price.get("currency"), dict) else {}
+        rate = float(currency.get("usdExchangeRate"))
+    except (TypeError, ValueError):
+        return 0
+    if amount < 0 or rate < 0:
+        return 0
+    return amount * rate
+
+
+async def fetch_protocol_sales() -> list[dict[str, Any]] | None:
+    payload = {"size": 50, "filter": {"types": ["SELL"], "sources": ["RARIBLE"]}}
+    headers = {"accept": "application/json", "content-type": "application/json", "X-API-KEY": RARIBLE_KEY}
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(SALES_URL, json=payload, headers=headers, timeout=aiohttp.ClientTimeout(total=20)) as res:
+                if res.status != 200:
+                    print(f"rewards: rarible sales HTTP {res.status}")
+                    return None
+                body = await res.json(content_type=None)
+    except Exception as exc:
+        print(f"rewards: rarible sales {exc}")
+        return None
+    rows = []
+    if isinstance(body, dict):
+        rows = body.get("activities") if isinstance(body.get("activities"), list) else body.get("items")
+    if not isinstance(rows, list):
+        return []
+    sales = []
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        kind = _text(row.get("@type") or row.get("type")).upper()
+        if kind and "SELL" not in kind:
+            continue
+        buyer = row.get("buyer")
+        buyer_text = _text(buyer.get("wallet") or buyer.get("id")) if isinstance(buyer, dict) else _text(buyer)
+        usd = _usd_amount(row.get("priceUsd") if row.get("priceUsd") not in (None, "") else row.get("amountUsd"))
+        if usd <= 0:
+            usd = price_usd(row.get("price"))
+        ident = _text(row.get("id")) or f"{_text(row.get('date'))}:{buyer_text}:{usd}"
+        sales.append({"id": ident, "at": _epoch(_text(row.get("date"))), "buyer": buyer_text, "usd": usd})
+    return sales
+
+
+async def fetch_bff_sales() -> list[dict[str, Any]] | None:
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.post(
+                f"{BFF_URL}/collections/search",
+                json={"text": "", "size": 6, "blockchains": [], "sort": "VOLUME_DESC"},
+                headers=BFF_HEADERS,
+                timeout=aiohttp.ClientTimeout(total=20),
+            ) as res:
+                if res.status != 200:
+                    print(f"rewards: sales board HTTP {res.status}")
+                    return None
+                board = await res.json(content_type=None)
+            ids = [_text(row.get("id")) for row in board if isinstance(row, dict)] if isinstance(board, list) else []
+            ids = [item for item in ids if item][:6]
+            if not ids:
+                return []
+            sales = []
+            for collection in ids:
+                async with session.get(
+                    f"{BFF_URL}/collections/{quote(collection, safe='')}/activity",
+                    headers=BFF_HEADERS,
+                    timeout=aiohttp.ClientTimeout(total=20),
+                ) as res:
+                    if res.status != 200:
+                        continue
+                    body = await res.json(content_type=None)
+                rows = body.get("activities") if isinstance(body, dict) and isinstance(body.get("activities"), list) else []
+                for row in rows:
+                    if not isinstance(row, dict) or row.get("type") != "SELL":
+                        continue
+                    buyer = _text(row.get("buyer"))
+                    usd = price_usd(row.get("price"))
+                    ident = _text(row.get("id")) or f"{_text(row.get('date'))}:{buyer}:{usd}"
+                    sales.append({"id": ident, "at": _epoch(_text(row.get("date"))), "buyer": buyer, "usd": usd})
+    except Exception as exc:
+        print(f"rewards: sales board {exc}")
+        return None
+    return sales
+
+
+async def fetch_sales() -> list[dict[str, Any]] | None:
+    direct = await fetch_protocol_sales()
+    if direct is not None:
+        return direct
+    return await fetch_bff_sales()
+
+
+def grant_purchase(kind: str, item: dict[str, Any], wallets: list[dict[str, Any]], minimum: float) -> None:
+    key = f"paid:{kind}:{item['id']}"[:500]
+    if paid_seen(key):
+        return
+    row = match_wallet(wallets, str(item.get("buyer") or item.get("winner") or ""))
+    if row is None:
+        return
+    joined = _epoch(_text(row.get("created_at")))
+    at = float(item.get("at") or 0)
+    if not joined or not at or at < joined:
+        paid_mark(key, "skip")
+        return
+    points = dollar_points(float(item.get("usd") or 0), minimum)
+    if points <= 0:
+        paid_mark(key, str(row.get("discord_id") or "skip"))
+        return
+    dollars = int(float(item.get("usd") or 0))
+    label = "Marketplace" if kind == "sale" else "Gacha pull"
+    discord_id = str(row["discord_id"])
+    if not paid_mark(key, discord_id):
+        return
+    try:
+        award(discord_id, points, f"{label} ${dollars}", "earn")
+    except Exception as exc:
+        paid_clear(key)
+        print(f"rewards: {label} award failed: {exc}")
+        return
+    print(f"rewards: {discord_id} +{points} {label} ${dollars}")
+
+
+async def prime_rewards() -> None:
+    sales = await fetch_sales()
+    pulls = await fetch_gacha()
+    if sales is None or pulls is None:
+        print("rewards: waiting for the sales and gacha feeds before the starting line")
+        return
+    for sale in sales:
+        paid_mark(f"paid:sale:{sale['id']}"[:500], "skip")
+    for pull in pulls:
+        paid_mark(f"paid:gacha:{pull['id']}"[:500], "skip")
+    paid_mark("paid:cursor", "skip")
+    print(f"rewards: starting line set, left {len(sales)} current sales and {len(pulls)} current pulls unpaid")
+
+
+async def reward_once() -> None:
+    if not paid_seen("paid:cursor"):
+        await prime_rewards()
+        return
+    wallets = load_wallets()
+    sales = await fetch_sales()
+    if sales is not None:
+        for sale in sales:
+            grant_purchase("sale", sale, wallets, 0)
+    pulls = await fetch_gacha()
+    if pulls is not None:
+        for pull in pulls:
+            grant_purchase("gacha", pull, wallets, 10)
+
+
+async def reward_loop() -> None:
+    await asyncio.sleep(20)
+    while True:
+        try:
+            await reward_once()
+        except Exception as exc:
+            print(f"rewards: {exc}")
+        await asyncio.sleep(120)
+
+
+async def gacha_loop(bot: discord.Client) -> None:
+    seen = load_seen()
+    primed = seen is None
+    while not bot.is_closed():
+        try:
+            pulls = await fetch_gacha()
+            if not pulls:
+                await asyncio.sleep(45)
+                continue
+            newest = max(float(item["at"]) for item in pulls)
+            if primed:
+                save_seen(newest)
+                primed = False
+                seen = newest
+                await asyncio.sleep(45)
+                continue
+            channel = await gacha_channel(bot)
+            if channel is None:
+                print("gacha feed: GACHA_CHANNEL_ID is missing, or the bot cannot see that channel")
+                await asyncio.sleep(45)
+                continue
+            cursor = seen or 0
+            for item in pulls:
+                if float(item["at"]) <= cursor:
+                    continue
+                embed = discord.Embed(title=str(item["name"]), url=str(item["href"]), color=0xD6FF00)
+                detail = str(item["grade"])
+                if item["set"]:
+                    detail = f"{detail}\n{item['set']}"
+                if item["value"]:
+                    detail = f"{detail}\n${item['value']}"
+                offer = str(item.get("offer") or "")
+                if offer.startswith("https://"):
+                    detail = f"{detail}\n[Make an offer]({offer})"
+                embed.description = detail
+                if item["image"]:
+                    embed.set_image(url=str(item["image"]))
+                try:
+                    await channel.send(embed=embed)
+                except discord.HTTPException as exc:
+                    print(f"gacha feed: post failed: {exc}")
+                    break
+                cursor = float(item["at"])
+                save_seen(cursor)
+            seen = cursor
+        except Exception as exc:
+            print(f"gacha feed: {exc}")
+        await asyncio.sleep(45)
+
+
+def valid_evm(value: str) -> bool:
+    return value.startswith("0x") and len(value) == 42 and value[2:].isalnum()
+
+
+def valid_sol(value: str) -> bool:
+    return bool(re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", value))
+
+
+async def http_join(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"error": "bad request"}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    stamp = str(body.get("t") or "")
+    digest = str(body.get("s") or "")
+    if not signature_ok(discord_id, stamp, digest):
+        return web.json_response({"error": "bad signature"}, status=401)
+    username = " ".join(str(body.get("username") or "").split())[:32] or "collector"
+    evm = str(body.get("wallet_evm") or "").strip()
+    sol = str(body.get("wallet_sol") or "").strip()
+    country = str(body.get("country") or "").strip()[:8]
+    evm_ok = valid_evm(evm)
+    sol_ok = valid_sol(sol)
+    if not evm_ok and not sol_ok:
+        return web.json_response({"error": "bad wallet"}, status=400)
+    if not evm_ok:
+        evm = ""
+    if not sol_ok:
+        sol = ""
+    if not country:
+        return web.json_response({"error": "bad country"}, status=400)
+    row = {"discord_id": discord_id, "username": username, "wallet": evm or sol, "wallet_evm": evm, "wallet_sol": sol, "country": country}
+    client = supabase()
+    if client is None:
+        saved = MEM.profile(discord_id, username)
+        saved.update(row)
+        MEM.save()
+        return web.json_response({"ok": True, "is_admin": await member_is_staff(discord_id)})
+    client.table("profiles").upsert(row, on_conflict="discord_id").execute()
+    staff = await member_is_staff(discord_id)
+    client.table("profiles").update({"is_admin": staff}).eq("discord_id", discord_id).execute()
+    return web.json_response({"ok": True, "is_admin": staff})
+
+
+EVENT_URL = re.compile(r"discord(?:app)?\.com/events/(\d{15,22})/(\d{15,22})", re.I)
+
+
+async def discord_json(path: str) -> tuple[int, dict[str, Any]]:
+    if not TOKEN:
+        return 500, {}
+    async with aiohttp.ClientSession() as session:
+        async with session.get(
+            f"https://discord.com/api/v10{path}",
+            headers={"Authorization": f"Bot {TOKEN}"},
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as res:
+            try:
+                body = await res.json(content_type=None)
+            except Exception:
+                body = {}
+            return res.status, body if isinstance(body, dict) else {}
+
+
+def stage_task(event_id: str) -> dict[str, Any] | None:
+    client = supabase()
+    if client is None:
+        return next((row for row in MEM.data.get("stage_tasks", []) if row.get("discord_event_id") == event_id), None)
+    rows = client.table("stage_events").select("id,name,points,active,guild_id,discord_event_id").eq("discord_event_id", event_id).limit(1).execute().data or []
+    return rows[0] if rows else None
+
+
+def save_stage_task(row: dict[str, Any]) -> None:
+    client = supabase()
+    if client is None:
+        tasks = [item for item in MEM.data.get("stage_tasks", []) if item.get("discord_event_id") != row["discord_event_id"]]
+        tasks.append({**row, "id": row["discord_event_id"]})
+        MEM.data["stage_tasks"] = tasks
+        MEM.save()
+        return
+    found = client.table("stage_events").select("id").eq("discord_event_id", row["discord_event_id"]).limit(1).execute().data or []
+    if found:
+        client.table("stage_events").update(row).eq("id", found[0]["id"]).execute()
+    else:
+        client.table("stage_events").insert(row).execute()
+
+
+async def http_stage_open(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    match = EVENT_URL.search(str(body.get("url") or ""))
+    if not match:
+        return web.json_response({"ok": False, "error": "That is not a Discord event link."}, status=400)
+    guild_id, event_id = match.group(1), match.group(2)
+    if GUILD_ID and guild_id != GUILD_ID:
+        return web.json_response({"ok": False, "error": "That event is not in the Rarible server."}, status=400)
+    try:
+        points = int(body.get("points") or 0)
+    except (TypeError, ValueError):
+        points = 0
+    if points < 1 or points > 1000:
+        return web.json_response({"ok": False, "error": "Points must be from 1 to 1000."}, status=400)
+    status, member = await discord_json(f"/guilds/{guild_id}/members/{discord_id}")
+    roles = {str(role) for role in member.get("roles", [])} if isinstance(member.get("roles"), list) else set()
+    if status != 200 or not ADMIN_ROLE_ID or ADMIN_ROLE_ID not in roles:
+        return web.json_response({"ok": False, "error": "Only the staff role can publish a stage."}, status=403)
+    status, event = await discord_json(f"/guilds/{guild_id}/scheduled-events/{event_id}")
+    if status != 200:
+        return web.json_response({"ok": False, "error": "Discord could not find that event. The bot has to be in the server."}, status=400)
+    name = " ".join(str(body.get("name") or event.get("name") or "Stage").split())[:80] or "Stage"
+    try:
+        save_stage_task(
+            {
+                "name": name,
+                "points": points,
+                "active": body.get("active") is not False,
+                "event_url": str(body.get("url") or "").strip()[:300],
+                "guild_id": guild_id,
+                "discord_event_id": event_id,
+            }
+        )
+    except Exception:
+        return web.json_response({"ok": False, "error": "Could not save the event. Run the new stage columns in Supabase."}, status=500)
+    return web.json_response({"ok": True, "name": name})
+
+
+async def http_stage_claim(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    event_id = str(body.get("event_id") or "")
+    task = stage_task(event_id) if event_id.isdigit() else None
+    if not task or not task.get("active"):
+        return web.json_response({"ok": False, "error": "That stage is not open."}, status=404)
+    guild_id = str(task.get("guild_id") or "")
+    status, event = await discord_json(f"/guilds/{guild_id}/scheduled-events/{event_id}")
+    if status != 200:
+        return web.json_response({"ok": False, "error": "Discord could not see that event."}, status=400)
+    if event.get("status") != 2:
+        return web.json_response({"ok": False, "error": "That event is not live. Claim while you are in the stage."}, status=400)
+    channel_id = str(event.get("channel_id") or "")
+    if not channel_id:
+        return web.json_response({"ok": False, "error": "This event has no stage channel."}, status=400)
+    status, voice = await discord_json(f"/guilds/{guild_id}/voice-states/{discord_id}")
+    if status == 404 or str(voice.get("channel_id") or "") != channel_id:
+        return web.json_response({"ok": False, "error": "Join the live stage, then claim."}, status=400)
+    username = " ".join(str(body.get("username") or "").split())[:32] or "collector"
+    client = supabase()
+    if client is None:
+        seen = MEM.data.setdefault("stage_attendance", [])
+        if any(row.get("event_id") == task["id"] and row.get("discord_id") == discord_id for row in seen):
+            return web.json_response({"ok": False, "error": "Already claimed."}, status=400)
+        MEM.profile(discord_id, username)
+        try:
+            award(discord_id, int(task["points"]), f"Stage · {task['name']}", "earn")
+        except Exception:
+            return web.json_response({"ok": False, "error": "Could not add the points."}, status=400)
+        seen.append({"event_id": task["id"], "discord_id": discord_id})
+        MEM.save()
+        return web.json_response({"ok": True, "points": int(task["points"])})
+    already = (
+        client.table("stage_attendance")
+        .select("discord_id")
+        .eq("event_id", task["id"])
+        .eq("discord_id", discord_id)
+        .limit(1)
+        .execute()
+        .data
+        or []
+    )
+    if already:
+        return web.json_response({"ok": False, "error": "Already claimed."}, status=400)
+    client.table("profiles").upsert({"discord_id": discord_id, "username": username}, on_conflict="discord_id").execute()
+    try:
+        award(discord_id, int(task["points"]), f"Stage · {task['name']}", "earn")
+    except Exception:
+        return web.json_response({"ok": False, "error": "Could not add the points."}, status=400)
+    client.table("stage_attendance").insert({"event_id": task["id"], "discord_id": discord_id, "awarded": True}).execute()
+    return web.json_response({"ok": True, "points": int(task["points"])})
+
+
+def role_rule(value: Any) -> dict[str, Any]:
+    if isinstance(value, str):
+        try:
+            value = json.loads(value)
+        except json.JSONDecodeError:
+            return {"type": "manual"}
+    return value if isinstance(value, dict) else {"type": "manual"}
+
+
+def public_role(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": row.get("id"),
+        "group": row.get("role_group"),
+        "name": row.get("name"),
+        "blurb": row.get("blurb") or "",
+        "badge": bool(row.get("badge")),
+        "discordRoleId": row.get("discord_role_id") or "",
+        "rule": role_rule(row.get("rule")),
+    }
+
+
+async def member_is_staff(discord_id: str) -> bool:
+    if not GUILD_ID or not ADMIN_ROLE_ID or not str(discord_id).isdigit():
+        return False
+    status, member = await discord_json(f"/guilds/{GUILD_ID}/members/{discord_id}")
+    roles = {str(role) for role in member.get("roles", [])} if isinstance(member.get("roles"), list) else set()
+    return status == 200 and ADMIN_ROLE_ID in roles
+
+
+def load_roles() -> list[dict[str, Any]]:
+    client = supabase()
+    if client is None:
+        return MEM.data.get("role_defs") or []
+    return client.table("roles").select("id,role_group,name,blurb,badge,discord_role_id,rule").execute().data or []
+
+
+def valid_collection(chain: str, collection: str) -> bool:
+    if chain == "solana":
+        return bool(re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", collection))
+    return bool(re.fullmatch(r"0x[a-fA-F0-9]{40}", collection))
+
+
+def clean_role(body: dict[str, Any]) -> dict[str, Any] | None:
+    role = body.get("role") if isinstance(body.get("role"), dict) else None
+    if role is None:
+        return None
+    group = str(role.get("group") or "")
+    if group not in {"gacha", "trader", "partner", "verified"}:
+        return None
+    name = " ".join(str(role.get("name") or "").split())[:80]
+    role_id = str(role.get("id") or "").strip()[:64]
+    if not name or not role_id or not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", role_id):
+        return None
+    rule = role_rule(role.get("rule"))
+    kind = str(rule.get("type") or "manual")
+    if kind == "nft":
+        chain = str(rule.get("chain") or "")
+        collection = str(rule.get("collection") or "").strip()
+        if chain not in RPCS and chain != "solana":
+            return None
+        if not valid_collection(chain, collection):
+            return None
+        rule = {"type": "nft", "chain": chain, "collection": collection, "min": clamp_int(rule.get("min"), 1, 10000, 1), "points": clamp_int(rule.get("points"), 0, 10000, 0)}
+    elif kind == "gacha":
+        rule = {
+            "type": "gacha",
+            "min": clamp_int(rule.get("min"), 1, 10000, 1),
+            "points": clamp_int(rule.get("points"), 0, 10000, 0),
+            "days": clamp_int(rule.get("days"), 0, 365, 0),
+        }
+    elif kind == "og_verified":
+        rule = {"type": "og_verified", "points": clamp_int(rule.get("points"), 0, 10000, 0)}
+    elif kind == "min_points":
+        rule = {"type": "min_points", "min": clamp_int(rule.get("min"), 1, 1000000, 1)}
+    elif kind == "allowlist":
+        addresses = rule.get("addresses") if isinstance(rule.get("addresses"), list) else []
+        rule = {"type": "allowlist", "addresses": [str(item).strip() for item in addresses if str(item).strip()][:200]}
+    else:
+        rule = {"type": "manual"}
+    discord_role = str(role.get("discordRoleId") or "").strip()
+    if discord_role and not discord_role.isdigit():
+        return None
+    return {
+        "id": role_id,
+        "role_group": group,
+        "name": name,
+        "blurb": " ".join(str(role.get("blurb") or "").split())[:240],
+        "badge": bool(role.get("badge")),
+        "discord_role_id": discord_role,
+        "rule": rule,
+    }
+
+
+def clamp_int(value: Any, low: int, high: int, default: int) -> int:
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return default
+    return max(low, min(high, number))
+
+
+async def http_roles_list(_: web.Request) -> web.Response:
+    return web.json_response({"roles": [public_role(row) for row in load_roles()]})
+
+
+async def http_access(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    staff = await member_is_staff(discord_id)
+    username = " ".join(str(body.get("username") or "").split())[:32]
+    client = supabase()
+    row: dict[str, Any] = {}
+    ledger: list[dict[str, Any]] = []
+    if client is None:
+        row = MEM.profile(discord_id, username or "collector")
+        row["is_admin"] = staff
+    else:
+        seed = {"discord_id": discord_id, "is_admin": staff}
+        if username:
+            seed["username"] = username
+        client.table("profiles").upsert(seed, on_conflict="discord_id").execute()
+        found = client.table("profiles").select("username,avatar_url,wallet_evm,wallet_sol,country,points,weekly_points").eq("discord_id", discord_id).limit(1).execute()
+        row = (found.data or [{}])[0]
+        led = client.table("point_ledger").select("id,delta,reason,created_at").eq("discord_id", discord_id).order("created_at", desc=True).limit(12).execute()
+        ledger = led.data or []
+    evm = str(row.get("wallet_evm") or "")
+    sol = str(row.get("wallet_sol") or "")
+    country = str(row.get("country") or "")
+    picture = str(row.get("avatar_url") or "")
+    history = []
+    for item in ledger:
+        stamp = str(item.get("created_at") or "")
+        history.append(
+            {
+                "id": str(item.get("id") or ""),
+                "delta": int(item.get("delta") or 0),
+                "reason": str(item.get("reason") or ""),
+                "at": stamp,
+            }
+        )
+    return web.json_response(
+        {
+            "ok": True,
+            "is_admin": staff,
+            "username": str(row.get("username") or ""),
+            "avatar_url": picture if picture.startswith("https://") else "",
+            "wallet_evm": evm,
+            "wallet_sol": sol,
+            "country": country,
+            "points": int(row.get("points") or 0),
+            "weekly_points": int(row.get("weekly_points") or 0),
+            "onboarded": bool((valid_evm(evm) or valid_sol(sol)) and country),
+            "ledger": history,
+        }
+    )
+
+
+async def http_roles_save(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    if not await member_is_staff(discord_id):
+        return web.json_response({"ok": False, "error": "Only the staff role from Heroku can save roles."}, status=403)
+    row = clean_role(body)
+    if row is None:
+        return web.json_response({"ok": False, "error": "Check the chain, the collection address, and the amounts."}, status=400)
+    client = supabase()
+    if client is None:
+        defs = [item for item in MEM.data.get("role_defs", []) if item.get("id") != row["id"]]
+        defs.append(row)
+        MEM.data["role_defs"] = defs
+        MEM.save()
+        return web.json_response({"ok": True})
+    client.table("roles").upsert(row, on_conflict="id").execute()
+    return web.json_response({"ok": True})
+
+
+async def http_roles_delete(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    if not await member_is_staff(discord_id):
+        return web.json_response({"ok": False, "error": "Only the staff role from Heroku can remove roles."}, status=403)
+    role_id = str(body.get("role_id") or "")
+    client = supabase()
+    if client is None:
+        MEM.data["role_defs"] = [item for item in MEM.data.get("role_defs", []) if item.get("id") != role_id]
+        MEM.save()
+        return web.json_response({"ok": True})
+    client.table("roles").delete().eq("id", role_id).execute()
+    return web.json_response({"ok": True})
+
+
+def as_int(value: Any) -> int:
+    try:
+        return int(float(value or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def week_key(moment: datetime | None = None) -> str:
+    """ISO week in UTC. Same result as the website weekKey()."""
+    now = moment or datetime.now(timezone.utc)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=timezone.utc)
+    else:
+        now = now.astimezone(timezone.utc)
+    date = datetime(now.year, now.month, now.day, tzinfo=timezone.utc)
+    thursday = date + timedelta(days=4 - date.isoweekday())
+    year_start = datetime(thursday.year, 1, 1, tzinfo=timezone.utc)
+    week = ((thursday - year_start).days + 1 + 6) // 7
+    return f"{thursday.year}-W{week:02d}"
+
+
+BOARD_WEEK_NONCE = "board-week"
+
+
+def stored_board_week() -> str | None:
+    client_db = supabase()
+    if client_db is None:
+        raw = str(MEM.data.get("board_week") or "")
+        return raw if re.fullmatch(r"\d{4}-W\d{2}", raw) else None
+    found = client_db.table("verify_nonces").select("discord_id").eq("nonce", BOARD_WEEK_NONCE).limit(1).execute()
+    rows = found.data or []
+    if not rows:
+        return None
+    raw = str(rows[0].get("discord_id") or "")
+    return raw if re.fullmatch(r"\d{4}-W\d{2}", raw) else None
+
+
+def save_board_week(key: str) -> None:
+    client_db = supabase()
+    if client_db is None:
+        MEM.data["board_week"] = key
+        MEM.save()
+        return
+    client_db.table("verify_nonces").upsert(
+        {"nonce": BOARD_WEEK_NONCE, "discord_id": key, "expires_at": PAID_UNTIL},
+        on_conflict="nonce",
+    ).execute()
+
+
+def zero_weekly_points() -> None:
+    """Clears the weekly score only. The points balance stays."""
+    client_db = supabase()
+    if client_db is None:
+        for row in MEM.data["profiles"].values():
+            row["weekly_points"] = 0
+        MEM.save()
+        return
+    client_db.table("profiles").update({"weekly_points": 0}).neq("weekly_points", 0).execute()
+
+
+def roll_weekly() -> dict[str, Any]:
+    key = week_key()
+    previous = stored_board_week()
+    if previous == key:
+        return {"ok": True, "reset": False, "week": key}
+    zero_weekly_points()
+    save_board_week(key)
+    print(f"weekly board reset {previous or 'unset'} -> {key}")
+    return {"ok": True, "reset": True, "week": key}
+
+
+def board_rows() -> list[dict[str, Any]]:
+    roll_weekly()
+    client_db = supabase()
+    if client_db is None:
+        rows = list(MEM.data["profiles"].values())
+    else:
+        rows = (
+            client_db.table("profiles")
+            .select("discord_id,username,avatar_url,country,points,weekly_points,wallet_evm,wallet_sol")
+            .limit(100)
+            .execute()
+            .data
+            or []
+        )
+    board = []
+    for row in rows:
+        discord_id = str(row.get("discord_id") or "")
+        if not discord_id.isdigit():
+            continue
+        picture = str(row.get("avatar_url") or "")
+        board.append(
+            {
+                "discord_id": discord_id,
+                "username": str(row.get("username") or "").strip() or "collector",
+                "avatar_url": picture if picture.startswith("https://") else "",
+                "country": row.get("country"),
+                "points": as_int(row.get("points")),
+                "weekly_points": as_int(row.get("weekly_points")),
+            }
+        )
+    board.sort(key=lambda item: (item["weekly_points"], item["points"]), reverse=True)
+    return board
+
+
+async def http_leaderboard(_: web.Request) -> web.Response:
+    try:
+        return web.json_response({"ok": True, "rows": board_rows(), "week": week_key()})
+    except Exception as exc:
+        print(f"board: {exc}")
+        return web.json_response({"ok": False, "error": "The board could not be read.", "rows": []}, status=500)
+
+
+async def http_leaderboard_roll(_: web.Request) -> web.Response:
+    try:
+        return web.json_response(roll_weekly())
+    except Exception as exc:
+        print(f"weekly reset: {exc}")
+        return web.json_response({"ok": False, "error": "The weekly board could not be reset."}, status=500)
+
+
+async def http_avatar(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    picture = str(body.get("avatar_url") or "").strip()
+    if picture and (not picture.startswith("https://") or len(picture) > 500):
+        return web.json_response({"ok": False, "error": "Use an https image URL."}, status=400)
+    client = supabase()
+    if client is None:
+        saved = MEM.profile(discord_id, "collector")
+        saved["avatar_url"] = picture
+        MEM.save()
+        return web.json_response({"ok": True})
+    client.table("profiles").update({"avatar_url": picture or None}).eq("discord_id", discord_id).execute()
+    return web.json_response({"ok": True})
+
+
+async def erc721_balance(session: aiohttp.ClientSession, chain: str, contract: str, owner: str) -> int:
+    data = "0x70a08231" + owner.lower().removeprefix("0x").rjust(64, "0")
+    payload = {"jsonrpc": "2.0", "id": 1, "method": "eth_call", "params": [{"to": contract, "data": data}, "latest"]}
+    last = "RPC failed"
+    for url in RPCS.get(chain, []):
+        try:
+            async with session.post(url, json=payload, timeout=aiohttp.ClientTimeout(total=12)) as res:
+                body = await res.json(content_type=None)
+            if isinstance(body, dict) and isinstance(body.get("result"), str) and body["result"] not in {"0x", ""}:
+                return int(body["result"], 16)
+            if isinstance(body, dict) and body.get("error"):
+                last = "That contract did not answer balanceOf."
+                continue
+        except Exception:
+            last = "The chain RPC did not answer."
+    raise RuntimeError(last)
+
+
+async def solana_collection_count(session: aiohttp.ClientSession, collection: str, owner: str) -> int:
+    total = 0
+    continuation = None
+    for _ in range(5):
+        body: dict[str, Any] = {
+            "size": 50,
+            "filter": {"blockchains": ["SOLANA"], "collections": [f"SOLANA:{collection}"], "owners": [f"SOLANA:{owner}"]},
+        }
+        if continuation:
+            body["continuation"] = continuation
+        async with session.post(
+            "https://api.rarible.org/v0.1/items/search",
+            json=body,
+            headers={"accept": "application/json", "content-type": "application/json", "X-API-KEY": RARIBLE_KEY},
+            timeout=aiohttp.ClientTimeout(total=20),
+        ) as res:
+            payload = await res.json(content_type=None)
+            if res.status == 429:
+                raise RuntimeError("Rarible is rate limiting Solana checks.")
+            if res.status != 200 or not isinstance(payload, dict):
+                raise RuntimeError("Rarible could not read that Solana collection.")
+        items = payload.get("items") if isinstance(payload.get("items"), list) else []
+        total += len(items)
+        continuation = payload.get("continuation")
+        if not continuation or not items:
+            break
+    return total
+
+
+async def gacha_pulls(session: aiohttp.ClientSession, wallet: str, need: int, days: int = 0) -> int:
+    found = 0
+    cursor = ""
+    cutoff = time.time() - days * 86400 if days > 0 else 0
+    for _ in range(20):
+        if found >= need:
+            break
+        query = {"slug": "rare", "count": 100}
+        if cursor:
+            query["cursor"] = cursor
+        async with session.get(f"{GACHA_PAGES}?{urlencode(query)}", timeout=aiohttp.ClientTimeout(total=20)) as res:
+            if res.status != 200:
+                break
+            body = await res.json(content_type=None)
+        rows = body.get("data") if isinstance(body, dict) and isinstance(body.get("data"), list) else []
+        older = False
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if cutoff:
+                at = _epoch(_text(row.get("created_at")))
+                if at and at < cutoff:
+                    older = True
+                    break
+            if _text(row.get("winner")) == wallet:
+                found += 1
+                if found >= need:
+                    break
+        if older or not isinstance(body, dict) or not body.get("hasMore"):
+            break
+        cursor = str(body.get("nextCursor") or "")
+        if not cursor:
+            break
+    return found
+
+
+async def og_rarible_verified(session: aiohttp.ClientSession, evm: str) -> tuple[bool, str]:
+    url = f"https://og.rarible.com/marketplace/api/v4/users/{evm}"
+    async with session.get(url, headers={"accept": "application/json", "user-agent": "RaribleDroid/1.0"}, timeout=aiohttp.ClientTimeout(total=15)) as res:
+        if res.status != 200:
+            raise RuntimeError("OG Rarible did not answer.")
+        body = await res.json(content_type=None)
+    if not isinstance(body, dict):
+        raise RuntimeError("OG Rarible did not answer.")
+    if body.get("blacklisted") is True:
+        return False, "That OG Rarible profile is blacklisted."
+    badges = {str(item).upper() for item in body.get("badges") or []} if isinstance(body.get("badges"), list) else set()
+    name = str(body.get("username") or body.get("shortUrl") or "").strip()
+    if "VERIFIED" in badges:
+        who = f" ({name})" if name else ""
+        return True, f"Yellow check on OG Rarible{who}."
+    if not name:
+        return False, "No OG Rarible profile on this EVM wallet."
+    return False, f"{name} has no yellow check."
+
+
+async def holding_count(chain: str, collection: str, evm: str, sol: str) -> int:
+    async with aiohttp.ClientSession() as session:
+        if chain == "solana":
+            return await solana_collection_count(session, collection, sol)
+        return await erc721_balance(session, chain, collection, evm)
+
+
+def already_paid(discord_id: str, reason: str) -> bool:
+    client = supabase()
+    if client is None:
+        return any(row.get("discord_id") == discord_id and row.get("reason") == reason for row in MEM.data["ledger"])
+    rows = client.table("point_ledger").select("id").eq("discord_id", discord_id).eq("reason", reason).limit(1).execute().data or []
+    return bool(rows)
+
+
+async def set_discord_role(discord_id: str, role_id: str, grant: bool) -> str:
+    if not GUILD_ID or not role_id.isdigit() or not TOKEN:
+        return ""
+    path = f"/guilds/{GUILD_ID}/members/{discord_id}/roles/{role_id}"
+    async with aiohttp.ClientSession() as session:
+        method = session.put if grant else session.delete
+        async with method(
+            f"https://discord.com/api/v10{path}",
+            headers={"Authorization": f"Bot {TOKEN}"},
+            timeout=aiohttp.ClientTimeout(total=15),
+        ) as res:
+            if res.status in {200, 204}:
+                return ""
+            return "Discord did not change that role. The bot needs Manage Roles, above the role it assigns."
+
+
+def assigned_message(role_ids: list[str]) -> str:
+    ids = [role_id for role_id in role_ids if role_id.isdigit()]
+    if not ids:
+        return "No roles were added."
+    return "Roles added:\n" + "\n".join(f"<@&{role_id}>" for role_id in ids)
+
+
+async def edit_verify_reply(discord_id: str, role_ids: list[str]) -> str:
+    saved = VERIFY_REPLIES.get(discord_id)
+    if not saved:
+        return "Run /verify again, then check roles. I can only update that message."
+    if time.time() - float(saved.get("at") or 0) > 14 * 60:
+        return "That /verify message is older than 15 minutes. Run /verify again, then check roles."
+    app_id = str(saved.get("app_id") or "")
+    token = str(saved.get("token") or "")
+    if not app_id.isdigit() or not token:
+        return "Run /verify again, then check roles."
+    ids = [role_id for role_id in role_ids if role_id.isdigit()]
+    payload = {
+        "content": assigned_message(ids),
+        "embeds": [],
+        "allowed_mentions": {"parse": [], "roles": ids},
+    }
+    url = f"https://discord.com/api/v10/webhooks/{app_id}/{quote(token, safe='')}/messages/@original"
+    try:
+        async with aiohttp.ClientSession() as session:
+            async with session.patch(url, json=payload, timeout=aiohttp.ClientTimeout(total=15)) as res:
+                if res.status in {200, 204}:
+                    return ""
+    except aiohttp.ClientError:
+        return "I could not update the /verify message. Run /verify again, then check roles."
+    return "I could not update the /verify message. Run /verify again, then check roles."
+
+
+async def http_roles_check(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    evm = str(body.get("wallet_evm") or "").strip()
+    sol = str(body.get("wallet_sol") or "").strip()
+    country = str(body.get("country") or "").strip()[:8]
+    username = " ".join(str(body.get("username") or "").split())[:32] or "collector"
+    evm_ok = valid_evm(evm)
+    sol_ok = valid_sol(sol)
+    if not evm_ok and not sol_ok:
+        return web.json_response({"ok": False, "error": "Save an EVM or a Solana wallet before roles can be checked."}, status=400)
+    if not evm_ok:
+        evm = ""
+    if not sol_ok:
+        sol = ""
+    client = supabase()
+    profile = {"discord_id": discord_id, "username": username, "wallet": evm or sol, "wallet_evm": evm, "wallet_sol": sol}
+    if country:
+        profile["country"] = country
+    if client is None:
+        saved = MEM.profile(discord_id, username)
+        saved.update(profile)
+        points = int(saved.get("points") or 0)
+    else:
+        client.table("profiles").upsert(profile, on_conflict="discord_id").execute()
+        points = int((profile_row(discord_id).get("points") or 0))
+    staff = await member_is_staff(discord_id)
+    if client is not None:
+        client.table("profiles").update({"is_admin": staff}).eq("discord_id", discord_id).execute()
+    hits = []
+    awarded = []
+    added_names: list[str] = []
+    added_roles: list[str] = []
+    blocked_names: list[str] = []
+    for role in load_roles():
+        rule = role_rule(role.get("rule"))
+        kind = str(rule.get("type") or "manual")
+        granted = False
+        why = "Not matched."
+        pay = 0
+        try:
+            if kind == "manual":
+                continue
+            if kind == "min_points":
+                need = int(rule.get("min") or 0)
+                granted = points >= need
+                why = f"{points} points, needs {need}."
+            elif kind == "allowlist":
+                addresses = [str(item).strip().lower() for item in rule.get("addresses") or [] if str(item).strip()]
+                owned = {item.lower() for item in (evm, sol) if item}
+                granted = bool(owned & set(addresses))
+                why = "Wallet is on the list." if granted else "Wallet is not on the list."
+            elif kind == "nft":
+                chain = str(rule.get("chain") or "")
+                if chain == "solana" and not sol:
+                    why = "No Solana wallet on this account."
+                elif chain != "solana" and not evm:
+                    why = "No EVM wallet on this account."
+                else:
+                    count = await holding_count(chain, str(rule.get("collection")), evm, sol)
+                    need = int(rule.get("min") or 1)
+                    granted = count >= need
+                    pay = int(rule.get("points") or 0)
+                    why = f"Holds {count}. Needs {need}."
+            elif kind == "gacha":
+                need = int(rule.get("min") or 1)
+                days = int(rule.get("days") or 0)
+                if not sol:
+                    why = "No Solana wallet on this account."
+                else:
+                    async with aiohttp.ClientSession() as session:
+                        count = await gacha_pulls(session, sol, need, days)
+                    granted = count >= need
+                    pay = int(rule.get("points") or 0)
+                    window = f" in the last {days} days" if days else ""
+                    why = f"{count} rare pulls{window} on the Solana wallet. Needs {need}."
+            elif kind == "og_verified":
+                if not evm:
+                    why = "No EVM wallet on this account."
+                else:
+                    async with aiohttp.ClientSession() as session:
+                        granted, why = await og_rarible_verified(session, evm)
+                    pay = int(rule.get("points") or 0)
+        except Exception as exc:
+            hits.append(
+                {
+                    "id": str(role.get("id")),
+                    "name": role.get("name") or str(role.get("id")),
+                    "granted": False,
+                    "why": str(exc),
+                    "points": 0,
+                }
+            )
+            continue
+        role_id = str(role.get("id"))
+        reason = f"Role {role_id}"
+        given = 0
+        if granted and pay > 0 and not already_paid(discord_id, reason):
+            try:
+                award(discord_id, pay, reason, "earn")
+                given = pay
+                awarded.append({"reason": str(role.get("name") or role_id), "points": pay})
+            except Exception:
+                why = f"{why} Points could not be added."
+        if client is not None:
+            client.table("user_roles").upsert(
+                {"discord_id": discord_id, "role_id": role_id, "granted": granted},
+                on_conflict="discord_id,role_id",
+            ).execute()
+        label = str(role.get("name") or role_id)
+        discord_role = str(role.get("discord_role_id") or "")
+        note = await set_discord_role(discord_id, discord_role, granted)
+        if granted:
+            if not discord_role.isdigit():
+                blocked_names.append(f"{label} (no Discord role is linked to this rule)")
+            elif note:
+                blocked_names.append(f"{label} ({note})")
+                why = f"{why} {note}"
+            else:
+                added_names.append(label)
+                added_roles.append(discord_role)
+        hits.append({"id": role_id, "name": label, "granted": granted, "why": why, "points": given})
+    notice = await edit_verify_reply(discord_id, added_roles)
+    return web.json_response({"ok": True, "is_admin": staff, "hits": hits, "awarded": awarded, "added": added_names, "dm": notice})
+
+
+async def env_channel(name: str) -> discord.TextChannel | None:
+    raw = clean_snowflake(os.environ.get(name, ""))
+    if not raw.isdigit():
+        return None
+    found = client.get_channel(int(raw))
+    if isinstance(found, discord.TextChannel):
+        return found
+    try:
+        fetched = await client.fetch_channel(int(raw))
+    except discord.HTTPException:
+        return None
+    return fetched if isinstance(fetched, discord.TextChannel) else None
+
+
+async def http_raffle_open(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    if not await member_is_staff(discord_id):
+        return web.json_response({"ok": False, "error": "Only the staff role from Heroku can open a raffle."}, status=403)
+    title = " ".join(str(body.get("title") or "").split())[:80]
+    detail = " ".join(str(body.get("detail") or "").split())[:400]
+    image = str(body.get("image") or "").strip()
+    link = str(body.get("link") or "").strip()
+    try:
+        ends = int(body.get("ends_at") or 0)
+    except (TypeError, ValueError):
+        ends = 0
+    if not title or not image.startswith("https://") or not link.startswith("https://") or ends <= int(time.time() * 1000):
+        return web.json_response({"ok": False, "error": "The raffle needs a name, two https links, and a future draw."}, status=400)
+    channel = await env_channel("RAFFLE_CHANNEL_ID")
+    if channel is None:
+        return web.json_response({"ok": False, "error": "Set RAFFLE_CHANNEL_ID on Heroku to a text channel the bot can post in."}, status=400)
+    when = datetime.fromtimestamp(ends / 1000).strftime("%d %b %Y %H:%M UTC")
+    embed = discord.Embed(title=title, url=link, description=detail or "A floor raffle is open.", color=0xD6FF00)
+    embed.set_image(url=image)
+    embed.add_field(name="Draw", value=when, inline=True)
+    embed.add_field(name="Ticket", value="100 points", inline=True)
+    if SITE_URL:
+        embed.add_field(name="Enter", value=f"{SITE_URL}/raffles", inline=False)
+    try:
+        await channel.send(embed=embed)
+    except discord.HTTPException:
+        return web.json_response({"ok": False, "error": "Discord refused the post. The bot needs Send Messages and Embed Links in that channel."}, status=400)
+    return web.json_response({"ok": True})
+
+
+_board_message_id: int | None = None
+
+
+async def leaderboard_loop(bot: discord.Client) -> None:
+    await bot.wait_until_ready()
+    while not bot.is_closed():
+        try:
+            await publish_board(bot)
+        except Exception as exc:
+            print(f"leaderboard: {exc}")
+        await asyncio.sleep(600)
+
+
+async def publish_board(bot: discord.Client) -> None:
+    global _board_message_id
+    channel = await env_channel("LEADERBOARD_CHANNEL_ID")
+    if channel is None:
+        print("leaderboard: LEADERBOARD_CHANNEL_ID is missing, or the bot cannot see that channel")
+        return
+    rows = board_rows()[:10]
+    lines = [f"**{i}.** {str(row['username']).replace('`', '')} — {int(row['weekly_points'])}" for i, row in enumerate(rows, 1)]
+    embed = discord.Embed(title="Weekly board", description="\n".join(lines) or "No registered collectors yet.", color=0xD6FF00)
+    embed.set_footer(text=f"{week_key()} · Top 10 · updates every 10 minutes")
+    message = None
+    if _board_message_id:
+        try:
+            message = await channel.fetch_message(_board_message_id)
+        except discord.HTTPException:
+            message = None
+    if message is None and bot.user is not None:
+        try:
+            async for old in channel.history(limit=20):
+                if old.author.id == bot.user.id and old.embeds and old.embeds[0].title == "Weekly board":
+                    message = old
+                    break
+        except discord.HTTPException:
+            message = None
+    if message is not None:
+        await message.edit(embed=embed)
+        _board_message_id = message.id
+        return
+    sent = await channel.send(embed=embed)
+    _board_message_id = sent.id
+
+
+async def http_points(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    kind = str(body.get("kind") or "")
+    if kind not in {"earn", "spend", "refund"}:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    try:
+        delta = int(body.get("delta"))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    if delta == 0 or abs(delta) > 100000:
+        return web.json_response({"ok": False, "error": "Bad amount."}, status=400)
+    if kind == "spend" and delta > 0:
+        delta = -delta
+    if kind != "spend" and delta < 0:
+        return web.json_response({"ok": False, "error": "Bad amount."}, status=400)
+    reason = " ".join(str(body.get("reason") or "Table").split())[:80] or "Table"
+    try:
+        balance = award(discord_id, delta, reason, kind)
+    except Exception:
+        return web.json_response({"ok": False, "error": "Not enough points."}, status=400)
+    weekly = int(profile_row(discord_id).get("weekly_points") or 0)
+    return web.json_response({"ok": True, "points": balance, "weekly_points": weekly})
+
+
+async def http_points_adjust(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    if not await member_is_staff(discord_id):
+        return web.json_response({"ok": False, "error": "Only the staff role from Heroku can adjust points."}, status=403)
+    target = str(body.get("target") or "")
+    if not target.isdigit():
+        return web.json_response({"ok": False, "error": "That member is not a Discord account."}, status=400)
+    try:
+        delta = int(body.get("delta"))
+    except (TypeError, ValueError):
+        return web.json_response({"ok": False, "error": "Bad amount."}, status=400)
+    if delta == 0 or abs(delta) > 100000:
+        return web.json_response({"ok": False, "error": "Bad amount."}, status=400)
+    reason = " ".join(str(body.get("reason") or "Staff adjustment").split())[:80] or "Staff adjustment"
+    if delta < 0 and int(profile_row(target).get("points") or 0) + delta < 0:
+        return web.json_response({"ok": False, "error": "That would take the balance below zero."}, status=400)
+    try:
+        balance = award(target, delta, reason, "admin")
+    except Exception:
+        return web.json_response({"ok": False, "error": "That account could not be updated."}, status=400)
+    weekly = int(profile_row(target).get("weekly_points") or 0)
+    return web.json_response({"ok": True, "points": balance, "weekly_points": weekly, "discord_id": target})
+
+
+async def room_loop() -> None:
+    if rooms is None:
+        return
+    while True:
+        try:
+            rooms.tick()
+        except Exception as exc:
+            print(f"rooms: {exc}")
+        await asyncio.sleep(0.25)
+
+
+async def http_room(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    game = str(body.get("game") or "")
+    action = str(body.get("action") or "state")
+    if rooms is None:
+        return web.json_response({"ok": False, "error": "Tables run on the website."}, status=404)
+    if rooms.SETTLE is None:
+        rooms.configure(award)
+    try:
+        view = rooms.act(game, discord_id, str(body.get("username") or ""), action, body)
+    except Exception as exc:
+        print(f"rooms: {exc}")
+        return web.json_response({"ok": False, "error": "The table stalled."}, status=500)
+    return web.json_response(view)
+
+
+B58_ALPHABET = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
+AUDIENCE_EVM_RE = re.compile(r"0x[a-fA-F0-9]{40}")
+AUDIENCE_SOL_RE = re.compile(r"(?<![1-9A-HJ-NP-Za-km-z])[1-9A-HJ-NP-Za-km-z]{32,44}(?![1-9A-HJ-NP-Za-km-z])")
+PENDING_DRAWS: dict[int, "PendingAudience"] = {}
+DRAW_TOKEN = 0
+EXPIRY_TASKS: set[asyncio.Task[None]] = set()
+
+
+class PendingAudience:
+    def __init__(
+        self,
+        draw_id: str,
+        user_id: int,
+        winner_name: str,
+        stage_name: str,
+        stage_id: int,
+        drawn_by_id: int,
+        audience_size: int,
+        created_at: str,
+        expires_at: float,
+        token: int,
+    ) -> None:
+        self.draw_id = draw_id
+        self.user_id = user_id
+        self.winner_name = winner_name
+        self.stage_name = stage_name
+        self.stage_id = stage_id
+        self.drawn_by_id = drawn_by_id
+        self.audience_size = audience_size
+        self.created_at = created_at
+        self.expires_at = expires_at
+        self.token = token
+        self.solana = ""
+        self.evm = ""
+        self.submitted = False
+
+
+def wallet_minutes() -> int:
+    raw = os.environ.get("WALLET_TIMEOUT_MINUTES", "30").strip()
+    try:
+        minutes = int(raw)
+    except ValueError:
+        minutes = 30
+    return max(5, min(minutes, 180))
+
+
+def iso_now() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
+
+def stamp_of(value: Any) -> float:
+    if isinstance(value, (int, float)):
+        return float(value)
+    text = str(value or "")
+    if not text:
+        return 0
+    try:
+        return datetime.fromisoformat(text.replace("Z", "+00:00")).timestamp()
+    except ValueError:
+        return 0
+
+
+def audience_solana(value: str) -> bool:
+    if not 32 <= len(value) <= 44 or any(ch not in B58_ALPHABET for ch in value):
+        return False
+    number = 0
+    for ch in value:
+        number = number * 58 + B58_ALPHABET.index(ch)
+    body = number.to_bytes((number.bit_length() + 7) // 8, "big") if number else b""
+    padding = 0
+    for ch in value:
+        if ch == "1":
+            padding += 1
+        else:
+            break
+    return len(b"\x00" * padding + body) == 32
+
+
+def parse_audience_wallets(text: str) -> tuple[str | None, str | None]:
+    cleaned = "".join(ch for ch in text if ch.isprintable() or ch in "\n\t ")
+    evm_match = AUDIENCE_EVM_RE.search(cleaned)
+    evm = evm_match.group(0) if evm_match else None
+    if evm_match:
+        cleaned = cleaned[: evm_match.start()] + " " + cleaned[evm_match.end() :]
+    solana = None
+    for candidate in AUDIENCE_SOL_RE.findall(cleaned):
+        if audience_solana(candidate):
+            solana = candidate
+            break
+    return solana, evm
+
+
+def draw_record(pending: PendingAudience, status: str) -> dict[str, Any]:
+    return {
+        "id": pending.draw_id,
+        "winner_id": str(pending.user_id),
+        "winner_name": pending.winner_name[:80],
+        "stage_name": pending.stage_name[:80],
+        "stage_id": str(pending.stage_id),
+        "drawn_by_id": str(pending.drawn_by_id),
+        "audience_size": int(pending.audience_size),
+        "solana": pending.solana,
+        "evm": pending.evm,
+        "status": status,
+        "created_at": pending.created_at,
+        "expires_at": datetime.fromtimestamp(pending.expires_at, timezone.utc).isoformat(),
+        "submitted_at": iso_now() if status == "submitted" else None,
+    }
+
+
+def store_audience_draw(row: dict[str, Any]) -> None:
+    rows = MEM.data.setdefault("audience_draws", [])
+    for index, existing in enumerate(rows):
+        if existing.get("id") == row["id"]:
+            rows[index] = {**existing, **row}
+            break
+    else:
+        rows.insert(0, row)
+    del rows[200:]
+    MEM.save()
+    sb_client = supabase()
+    if sb_client is None:
+        return
+    try:
+        sb_client.table("audience_draws").upsert(row, on_conflict="id").execute()
+    except Exception as exc:
+        print(f"audience draw store failed: {exc}")
+
+
+def load_audience_draws() -> list[dict[str, Any]]:
+    sb_client = supabase()
+    if sb_client is not None:
+        try:
+            data = (
+                sb_client.table("audience_draws")
+                .select("id,winner_id,winner_name,stage_name,stage_id,drawn_by_id,audience_size,solana,evm,status,created_at,expires_at,submitted_at")
+                .order("created_at", desc=True)
+                .limit(200)
+                .execute()
+                .data
+            )
+            if isinstance(data, list):
+                return data
+        except Exception as exc:
+            print(f"audience draw list failed: {exc}")
+    return list(MEM.data.get("audience_draws") or [])
+
+
+def is_stage_audience(state: discord.VoiceState, stage_id: int) -> bool:
+    if state.channel is None or state.channel.id != stage_id:
+        return False
+    return bool(state.suppress)
+
+
+def audience_ids(stage: discord.StageChannel) -> list[int]:
+    me_id = stage.guild.me.id if stage.guild.me else None
+    found: list[int] = []
+    for user_id, state in stage.voice_states.items():
+        if user_id == me_id:
+            continue
+        if is_stage_audience(state, stage.id):
+            found.append(user_id)
+    return found
+
+
+def infer_stage(interaction: discord.Interaction) -> discord.StageChannel | str:
+    guild = interaction.guild
+    if guild is None:
+        return "This command only works inside the server."
+    actor = interaction.user
+    if isinstance(actor, discord.Member):
+        channel = actor.voice.channel if actor.voice else None
+        if isinstance(channel, discord.StageChannel):
+            return channel
+    live = [channel for channel in guild.stage_channels if channel.instance is not None]
+    if not live:
+        live = [channel for channel in guild.stage_channels if audience_ids(channel)]
+    if not live:
+        return "No live stage found. Start the stage event, or join it, then run /audiencedraw again. You can also pass the stage channel."
+    if len(live) == 1:
+        return live[0]
+    names = ", ".join(f"**{channel.name}**" for channel in live)
+    return f"More than one stage is live ({names}). Pass the stage option, or join the right one and run it again."
+
+
+async def pick_audience_winner(stage: discord.StageChannel, ids: list[int]) -> discord.Member | None:
+    order = list(ids)
+    random.shuffle(order)
+    for user_id in order:
+        person = stage.guild.get_member(user_id)
+        if person is None:
+            try:
+                person = await stage.guild.fetch_member(user_id)
+            except discord.HTTPException:
+                continue
+        if person.bot:
+            continue
+        return person
+    return None
+
+
+def audience_dm(stage_name: str, guild_name: str) -> str:
+    minutes = wallet_minutes()
+    return (
+        f"You were drawn from the audience of **{stage_name}** in **{guild_name}**.\n\n"
+        "Reply in this DM with both wallet addresses:\n"
+        "1. Your Solana wallet\n"
+        "2. Your EVM wallet (it starts with `0x`)\n\n"
+        "One message is enough.\n\n"
+        f"You have **{minutes} minutes**. Do not paste the wallets in the server."
+    )
+
+
+def schedule_audience_expiry(user_id: int, token: int, delay: float) -> None:
+    async def run() -> None:
+        await asyncio.sleep(max(0, delay))
+        await expire_audience_draw(user_id, token)
+
+    task = asyncio.create_task(run())
+    EXPIRY_TASKS.add(task)
+    task.add_done_callback(EXPIRY_TASKS.discard)
+
+
+async def audience_admin_channel() -> discord.TextChannel | discord.Thread | None:
+    if not ADMIN_CHANNEL_ID.isdigit():
+        return None
+    channel_id = int(ADMIN_CHANNEL_ID)
+    channel = client.get_channel(channel_id)
+    if channel is None:
+        try:
+            channel = await client.fetch_channel(channel_id)
+        except discord.HTTPException:
+            return None
+    if isinstance(channel, (discord.TextChannel, discord.Thread)):
+        return channel
+    return None
+
+
+async def post_audience_wallets(user: discord.abc.User, pending: PendingAudience) -> bool:
+    channel = await audience_admin_channel()
+    if channel is None:
+        print(f"ADMIN_CHANNEL_ID is missing or not a text channel ({ADMIN_CHANNEL_ID or 'unset'})")
+        return False
+    stage = pending.stage_name.replace("`", "")
+    title = "Audience draw wallets updated" if pending.submitted else "Audience draw wallets"
+    embed = discord.Embed(title=title, color=0xFBF000)
+    embed.add_field(name="Winner", value=f"<@{user.id}>\n`{user}`\n`{user.id}`", inline=False)
+    embed.add_field(name="Solana", value=f"`{pending.solana}`", inline=False)
+    embed.add_field(name="EVM", value=f"`{pending.evm}`", inline=False)
+    embed.add_field(name="Stage", value=stage, inline=True)
+    embed.add_field(name="Drawn by", value=f"<@{pending.drawn_by_id}>", inline=True)
+    mentions = discord.AllowedMentions(users=True, roles=False, everyone=False)
+    try:
+        await channel.send(
+            content=(
+                f"{title} for <@{user.id}>\n"
+                f"Solana: `{pending.solana}`\n"
+                f"EVM: `{pending.evm}`\n"
+                f"Stage: {stage}\n"
+                f"Drawn by: <@{pending.drawn_by_id}>"
+            ),
+            embed=embed,
+            allowed_mentions=mentions,
+        )
+    except discord.HTTPException:
+        print(f"Could not post audience wallets for {user.id}")
+        return False
+    return True
+
+
+async def expire_audience_draw(user_id: int, token: int) -> None:
+    pending = PENDING_DRAWS.get(user_id)
+    if pending is None or pending.token != token or pending.submitted:
+        return
+    PENDING_DRAWS.pop(user_id, None)
+    store_audience_draw(draw_record(pending, "timeout"))
+    channel = await audience_admin_channel()
+    if channel is None:
+        return
+    try:
+        await channel.send(
+            f"Audience draw timed out. <@{user_id}> did not send both wallet addresses "
+            f"within {wallet_minutes()} minutes. Stage: **{pending.stage_name}**.",
+            allowed_mentions=discord.AllowedMentions(users=True, roles=False, everyone=False),
+        )
+    except discord.HTTPException:
+        print(f"Could not post audience timeout for {user_id}")
+
+
+async def run_audience_draw(interaction: discord.Interaction, stage: discord.StageChannel) -> None:
+    global DRAW_TOKEN
+    ids = audience_ids(stage)
+    if not ids:
+        await interaction.followup.send(
+            f"**{stage.name}** has no audience to draw from. Speakers are excluded. Start the stage and wait until listeners have joined."
+        )
+        return
+    winner = await pick_audience_winner(stage, ids)
+    if winner is None:
+        await interaction.followup.send(
+            f"I could see {len(ids)} audience connection(s) in **{stage.name}**, but I couldn't resolve a real user to message."
+        )
+        return
+    DRAW_TOKEN += 1
+    minutes = wallet_minutes()
+    pending = PendingAudience(
+        draw_id=secrets.token_hex(16),
+        user_id=winner.id,
+        winner_name=winner.display_name,
+        stage_name=stage.name,
+        stage_id=stage.id,
+        drawn_by_id=interaction.user.id,
+        audience_size=len(ids),
+        created_at=iso_now(),
+        expires_at=time.time() + minutes * 60,
+        token=DRAW_TOKEN,
+    )
+    PENDING_DRAWS[winner.id] = pending
+    store_audience_draw(draw_record(pending, "pending"))
+    schedule_audience_expiry(winner.id, pending.token, minutes * 60)
+    guild_name = interaction.guild.name if interaction.guild else "the server"
+    try:
+        await winner.send(audience_dm(stage.name, guild_name))
+    except discord.Forbidden:
+        PENDING_DRAWS.pop(winner.id, None)
+        store_audience_draw(draw_record(pending, "dm_closed"))
+        await interaction.followup.send(
+            f"Drew {winner.mention} (`{winner.id}`) from **{stage.name}**, but their DMs are closed.\n"
+            "Ask them to allow DMs from server members, then draw again."
+        )
+        return
+    except discord.HTTPException:
+        PENDING_DRAWS.pop(winner.id, None)
+        await interaction.followup.send(f"Drew {winner.mention} but Discord rejected the DM. Draw again in a moment.")
+        return
+    await interaction.followup.send(
+        f"Audience draw in **{stage.name}** — {len(ids)} in the audience.\n"
+        f"Winner: {winner.mention}\n"
+        "I DMed them for a Solana wallet and an EVM wallet. Both addresses are saved for the staff deck."
+    )
+
+
+async def audience_on_dm(message: discord.Message) -> None:
+    pending = PENDING_DRAWS.get(message.author.id)
+    if pending is None:
+        return
+    if time.time() > pending.expires_at:
+        PENDING_DRAWS.pop(message.author.id, None)
+        store_audience_draw(draw_record(pending, "timeout"))
+        await message.channel.send("That draw has expired. Ask a moderator to draw again.")
+        return
+    if not message.content.strip():
+        await message.channel.send("Type both addresses as text. I can't read screenshots.")
+        return
+    solana, evm = parse_audience_wallets(message.content)
+    if solana:
+        pending.solana = solana
+    if evm:
+        pending.evm = evm
+    if not pending.solana or not pending.evm:
+        missing = []
+        if not pending.solana:
+            missing.append("a Solana address")
+        if not pending.evm:
+            missing.append("an EVM address starting with 0x")
+        got = []
+        if pending.solana:
+            got.append(f"Solana `{pending.solana}`")
+        if pending.evm:
+            got.append(f"EVM `{pending.evm}`")
+        saved = f" Saved so far: {', '.join(got)}." if got else ""
+        store_audience_draw(draw_record(pending, "pending"))
+        await message.channel.send("I still need " + " and ".join(missing) + "." + saved + "\nReply with the missing address.")
+        return
+    already = pending.submitted
+    store_audience_draw(draw_record(pending, "submitted"))
+    posted = await post_audience_wallets(message.author, pending)
+    if not posted:
+        await message.channel.send(
+            "I read both addresses and saved them for staff, but I couldn't post them in the admin channel. "
+            "A moderator can read them on the admin deck."
+        )
+        pending.submitted = True
+        return
+    pending.submitted = True
+    lead = "Updated." if already else "Got them."
+    await message.channel.send(
+        f"{lead} I sent these to the team:\n"
+        f"Solana: `{pending.solana}`\n"
+        f"EVM: `{pending.evm}`\n"
+        "If either one is wrong, reply again with both corrected addresses "
+        f"before the {wallet_minutes()} minute window ends."
+    )
+
+
+async def resume_audience_draws() -> None:
+    global DRAW_TOKEN
+    now = time.time()
+    for row in load_audience_draws():
+        if str(row.get("status") or "") != "pending":
+            continue
+        winner = str(row.get("winner_id") or "")
+        if not winner.isdigit() or int(winner) in PENDING_DRAWS:
+            continue
+        expires = stamp_of(row.get("expires_at"))
+        DRAW_TOKEN += 1
+        pending = PendingAudience(
+            draw_id=str(row.get("id") or secrets.token_hex(16)),
+            user_id=int(winner),
+            winner_name=str(row.get("winner_name") or ""),
+            stage_name=str(row.get("stage_name") or ""),
+            stage_id=int(row["stage_id"]) if str(row.get("stage_id") or "").isdigit() else 0,
+            drawn_by_id=int(row["drawn_by_id"]) if str(row.get("drawn_by_id") or "").isdigit() else 0,
+            audience_size=int(row.get("audience_size") or 0),
+            created_at=str(row.get("created_at") or iso_now()),
+            expires_at=expires or now,
+            token=DRAW_TOKEN,
+        )
+        pending.solana = str(row.get("solana") or "")
+        pending.evm = str(row.get("evm") or "")
+        if expires and expires <= now:
+            store_audience_draw(draw_record(pending, "timeout"))
+            continue
+        PENDING_DRAWS[pending.user_id] = pending
+        schedule_audience_expiry(pending.user_id, pending.token, (expires - now) if expires else wallet_minutes() * 60)
+
+
+ANALYTICS_RANGES = ("24h", "7d", "30d", "365d")
+GAME_NAMES = (
+    ("blackjack", "Blackjack"),
+    ("poker", "Poker"),
+    ("roulette", "Roulette"),
+    ("slots", "Slots"),
+    ("mint rush", "Mint Rush"),
+    ("orbit", "Orbit Rush"),
+    ("snakes", "Snakes"),
+    ("klondike", "Klondike"),
+    ("freecell", "FreeCell"),
+    ("tripeaks", "TriPeaks"),
+    ("tic tac toe", "Tic Tac Toe"),
+    ("raffle", "Raffles"),
+    ("stage", "Stage"),
+    ("floor", "Floor"),
+)
+
+
+def analytics_edges(range_key: str, now: float) -> list[datetime]:
+    clock = datetime.fromtimestamp(now, timezone.utc)
+    if range_key == "24h":
+        end = clock.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        return [end - timedelta(hours=24 - i) for i in range(25)]
+    if range_key == "365d":
+        month = clock.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+        start_index = month.month - 1 - 11
+        year = month.year + start_index // 12
+        month_no = start_index % 12 + 1
+        cursor = month.replace(year=year, month=month_no)
+        edges = []
+        for _ in range(13):
+            edges.append(cursor)
+            month_no += 1
+            if month_no == 13:
+                month_no = 1
+                year += 1
+            cursor = cursor.replace(year=year, month=month_no)
+        return edges
+    days = 7 if range_key == "7d" else 30
+    end = clock.replace(hour=0, minute=0, second=0, microsecond=0) + timedelta(days=1)
+    return [end - timedelta(days=days - i) for i in range(days + 1)]
+
+
+def analytics_label(range_key: str, start: datetime) -> str:
+    if range_key == "24h":
+        return start.strftime("%H:%M")
+    if range_key == "365d":
+        return start.strftime("%b %Y")
+    return start.strftime("%d %b")
+
+
+def game_name(reason: str) -> str:
+    text = reason.lower()
+    for needle, name in GAME_NAMES:
+        if needle in text:
+            return name
+    return "Other"
+
+
+def page_rows(client: Any, table: str, columns: str, since_iso: str | None = None) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    start = 0
+    while start < 8000:
+        try:
+            query = client.table(table).select(columns)
+            if since_iso:
+                query = query.gte("created_at", since_iso)
+            batch = query.range(start, start + 999).execute().data or []
+        except Exception as exc:
+            print(f"analytics: {table} {exc}")
+            return out
+        out.extend(batch)
+        if len(batch) < 1000:
+            return out
+        start += 1000
+    return out
+
+
+def analytics_sources(since_iso: str) -> tuple[list[dict[str, Any]], ...]:
+    client = supabase()
+    if client is None:
+        return (
+            list(MEM.data.get("profiles", {}).values()),
+            list(MEM.data.get("ledger", [])),
+            list(MEM.data.get("tickets", [])),
+            list(MEM.data.get("raffles", [])),
+            list(MEM.data.get("audience_draws", [])),
+            list(MEM.data.get("attendance", [])),
+            list(MEM.data.get("feed", [])),
+        )
+    return (
+        page_rows(client, "profiles", "discord_id,created_at,points,wallet_evm,wallet_sol,country,banned_until"),
+        page_rows(client, "point_ledger", "discord_id,delta,kind,reason,created_at", since_iso),
+        page_rows(client, "raffle_tickets", "raffle_id,discord_id"),
+        page_rows(client, "raffles", "id,status,ends_at"),
+        page_rows(client, "audience_draws", "id,status,created_at,audience_size", since_iso),
+        page_rows(client, "stage_attendance", "event_id,discord_id,awarded"),
+        page_rows(client, "feed_events", "kind,created_at", since_iso),
+    )
+
+
+def analytics_report(range_key: str) -> dict[str, Any]:
+    key = range_key if range_key in ANALYTICS_RANGES else "7d"
+    edges = analytics_edges(key, time.time())
+    since = edges[0].timestamp()
+    until = edges[-1].timestamp()
+    profiles, ledger, tickets, raffles, draws, attendance, feed = analytics_sources(edges[0].isoformat())
+    buckets: list[dict[str, Any]] = [
+        {"at": int(edges[i].timestamp() * 1000), "label": analytics_label(key, edges[i]), "active": set(), "signups": 0, "earned": 0, "spent": 0}
+        for i in range(len(edges) - 1)
+    ]
+
+    def slot(at: float) -> int:
+        if at < since or at >= until:
+            return -1
+        for i in range(len(edges) - 1):
+            if edges[i].timestamp() <= at < edges[i + 1].timestamp():
+                return i
+        return -1
+
+    active: set[str] = set()
+    signups = earned = spent = wallets = evm = sol = paused = 0
+    seen_countries: set[str] = set()
+    now = time.time()
+    for row in profiles:
+        discord_id = str(row.get("discord_id") or "")
+        created = stamp_of(row.get("created_at"))
+        index = slot(created) if created else -1
+        if index >= 0:
+            signups += 1
+            buckets[index]["signups"] += 1
+            if discord_id:
+                buckets[index]["active"].add(discord_id)
+                active.add(discord_id)
+        has_evm = bool(str(row.get("wallet_evm") or "").strip())
+        has_sol = bool(str(row.get("wallet_sol") or "").strip())
+        if has_evm:
+            evm += 1
+        if has_sol:
+            sol += 1
+        if has_evm or has_sol:
+            wallets += 1
+        country = str(row.get("country") or "").strip()
+        if country:
+            seen_countries.add(country.lower())
+        if stamp_of(row.get("banned_until")) > now:
+            paused += 1
+    games: dict[str, dict[str, int]] = {}
+    for row in ledger:
+        at = stamp_of(row.get("created_at") or row.get("at"))
+        index = slot(at)
+        if index < 0:
+            continue
+        discord_id = str(row.get("discord_id") or "")
+        delta = int(row.get("delta") or 0)
+        kind = str(row.get("kind") or "")
+        if discord_id:
+            buckets[index]["active"].add(discord_id)
+            active.add(discord_id)
+        if kind == "earn" and delta > 0:
+            earned += delta
+            buckets[index]["earned"] += delta
+        elif kind == "spend" and delta < 0:
+            spent += -delta
+            buckets[index]["spent"] += -delta
+        name = game_name(str(row.get("reason") or ""))
+        stat = games.setdefault(name, {"plays": 0, "earned": 0, "spent": 0})
+        stat["plays"] += 1
+        if delta > 0:
+            stat["earned"] += delta
+        elif delta < 0:
+            stat["spent"] += -delta
+    draw_count = sum(1 for row in draws if since <= stamp_of(row.get("created_at")) < until)
+    sales = gacha = 0
+    for row in feed:
+        at = stamp_of(row.get("created_at") or row.get("at"))
+        if not (since <= at < until):
+            continue
+        kind = str(row.get("kind") or "")
+        if kind == "sale":
+            sales += 1
+        elif kind == "gacha":
+            gacha += 1
+    game_rows = [
+        {"name": name, "plays": stat["plays"], "earned": stat["earned"], "spent": stat["spent"]}
+        for name, stat in games.items()
+        if stat["plays"]
+    ]
+    game_rows.sort(key=lambda item: item["plays"], reverse=True)
+    return {
+        "ok": True,
+        "range": key,
+        "buckets": [
+            {
+                "at": bucket["at"],
+                "label": bucket["label"],
+                "active": len(bucket["active"]),
+                "signups": bucket["signups"],
+                "earned": bucket["earned"],
+                "spent": bucket["spent"],
+            }
+            for bucket in buckets
+        ],
+        "active": len(active),
+        "signups": signups,
+        "earned": earned,
+        "spent": spent,
+        "net": earned - spent,
+        "collectors": len(profiles),
+        "wallets": wallets,
+        "evm": evm,
+        "sol": sol,
+        "countries": len(seen_countries),
+        "paused": paused,
+        "tickets": len(tickets),
+        "raffles_open": sum(1 for row in raffles if str(row.get("status") or "") == "open"),
+        "draws": draw_count,
+        "stage_claims": sum(1 for row in attendance if row.get("awarded") in {True, "true", 1}),
+        "sales": sales,
+        "gacha": gacha,
+        "games": game_rows[:12],
+    }
+
+
+async def http_analytics(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    if not await member_is_staff(discord_id):
+        return web.json_response({"ok": False, "error": "Only staff can read analytics."}, status=403)
+    return web.json_response(analytics_report(str(body.get("range") or "7d")))
+
+
+def public_audience_draw(row: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": str(row.get("id") or ""),
+        "winner_id": str(row.get("winner_id") or ""),
+        "winner_name": str(row.get("winner_name") or ""),
+        "stage_name": str(row.get("stage_name") or ""),
+        "drawn_by_id": str(row.get("drawn_by_id") or ""),
+        "audience_size": int(row.get("audience_size") or 0),
+        "solana": str(row.get("solana") or ""),
+        "evm": str(row.get("evm") or ""),
+        "status": str(row.get("status") or "pending"),
+        "created_at": str(row.get("created_at") or ""),
+        "submitted_at": str(row.get("submitted_at") or ""),
+    }
+
+
+async def http_audience_draws(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    if not await member_is_staff(discord_id):
+        return web.json_response({"ok": False, "error": "Only staff can read audience draws."}, status=403)
+    return web.json_response({"ok": True, "draws": [public_audience_draw(row) for row in load_audience_draws()]})
+
+
+def _member_query(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9 .-]", "", str(value or ""))[:32].strip()
+
+
+def _public_member(row: dict[str, Any], roles: list[str]) -> dict[str, Any]:
+    picture = str(row.get("avatar_url") or "")
+    evm = str(row.get("wallet_evm") or "").strip()
+    sol = str(row.get("wallet_sol") or "").strip()
+    legacy = str(row.get("wallet") or "").strip()
+    if legacy and not evm and legacy.lower().startswith("0x"):
+        evm = legacy
+    elif legacy and not sol and not legacy.lower().startswith("0x"):
+        sol = legacy
+    return {
+        "discord_id": str(row.get("discord_id") or ""),
+        "username": str(row.get("username") or "").strip() or "collector",
+        "avatar_url": picture if picture.startswith("https://") else "",
+        "country": str(row.get("country") or ""),
+        "points": as_int(row.get("points")),
+        "weekly_points": as_int(row.get("weekly_points")),
+        "wallet_evm": evm,
+        "wallet_sol": sol,
+        "roles": [role for role in roles if role],
+    }
+
+
+def member_page(page: int, size: int, role_id: str, query: str) -> dict[str, Any]:
+    start = (page - 1) * size
+    client_db = supabase()
+    if client_db is None:
+        rows = list(MEM.data.get("profiles", {}).values())
+        if query:
+            needle = query.lower()
+            rows = [row for row in rows if needle in str(row.get("username") or "").lower() or needle in str(row.get("discord_id") or "")]
+        rows.sort(key=lambda row: str(row.get("username") or "").lower())
+        return {"total": len(rows), "members": [_public_member(row, []) for row in rows[start : start + size]]}
+    holders: list[str] | None = None
+    if role_id:
+        granted = (
+            client_db.table("user_roles")
+            .select("discord_id")
+            .eq("role_id", role_id)
+            .eq("granted", True)
+            .limit(1000)
+            .execute()
+            .data
+            or []
+        )
+        holders = [str(row.get("discord_id")) for row in granted if str(row.get("discord_id") or "").isdigit()]
+        if not holders:
+            return {"total": 0, "members": []}
+    request = client_db.table("profiles").select(
+        "discord_id,username,avatar_url,country,points,weekly_points,wallet,wallet_evm,wallet_sol",
+        count="exact",
+    )
+    if holders is not None:
+        request = request.in_("discord_id", holders)
+    if query:
+        request = request.or_(f"username.ilike.%{query}%,discord_id.ilike.%{query}%")
+    found = request.order("username").range(start, start + size - 1).execute()
+    rows = found.data or []
+    ids = [str(row.get("discord_id")) for row in rows if str(row.get("discord_id") or "").isdigit()]
+    grants: dict[str, list[str]] = {}
+    if ids:
+        try:
+            role_rows = (
+                client_db.table("user_roles")
+                .select("discord_id,role_id")
+                .in_("discord_id", ids)
+                .eq("granted", True)
+                .execute()
+                .data
+                or []
+            )
+        except Exception as exc:
+            print(f"members roles: {exc}")
+            role_rows = []
+        for row in role_rows:
+            grants.setdefault(str(row.get("discord_id")), []).append(str(row.get("role_id") or ""))
+    return {
+        "total": int(found.count or 0),
+        "members": [_public_member(row, grants.get(str(row.get("discord_id")), [])) for row in rows],
+    }
+
+
+async def http_members(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    if not await member_is_staff(discord_id):
+        return web.json_response({"ok": False, "error": "Only staff can read the member list."}, status=403)
+    try:
+        page = max(1, int(body.get("page") or 1))
+    except (TypeError, ValueError):
+        page = 1
+    try:
+        size = int(body.get("size") or 10)
+    except (TypeError, ValueError):
+        size = 10
+    if size not in {10, 25, 100}:
+        size = 10
+    role_id = re.sub(r"[^A-Za-z0-9_-]", "", str(body.get("role") or ""))[:64]
+    try:
+        result = member_page(page, size, role_id, _member_query(str(body.get("q") or "")))
+    except Exception as exc:
+        print(f"members: {exc}")
+        return web.json_response({"ok": False, "error": "The member list could not be read."}, status=500)
+    return web.json_response({"ok": True, "page": page, "size": size, **result})
+
+
+async def start_http() -> None:
+    app = web.Application(client_max_size=16_384)
+    app.router.add_get("/health", health)
+    app.router.add_get("/v1/leaderboard", http_leaderboard)
+    app.router.add_post("/v1/leaderboard/roll", http_leaderboard_roll)
+    app.router.add_get("/v1/roles", http_roles_list)
+    app.router.add_post("/v1/join", http_join)
+    app.router.add_post("/v1/access", http_access)
+    app.router.add_post("/v1/avatar", http_avatar)
+    app.router.add_post("/v1/roles/save", http_roles_save)
+    app.router.add_post("/v1/roles/delete", http_roles_delete)
+    app.router.add_post("/v1/roles/check", http_roles_check)
+    app.router.add_post("/v1/raffles/open", http_raffle_open)
+    app.router.add_post("/v1/points", http_points)
+    app.router.add_post("/v1/points/adjust", http_points_adjust)
+    app.router.add_post("/v1/rooms", http_room)
+    app.router.add_post("/v1/stage/open", http_stage_open)
+    app.router.add_post("/v1/stage/claim", http_stage_claim)
+    app.router.add_post("/v1/audience/draws", http_audience_draws)
+    app.router.add_post("/v1/members", http_members)
+    app.router.add_post("/v1/analytics", http_analytics)
+    app.router.add_post("/v1/games/slots", http_slots)
+    app.router.add_post("/v1/games/roulette", http_roulette)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, "0.0.0.0", API_PORT)
+    await site.start()
+
+
+async def main() -> None:
+    if not TOKEN:
+        # Still prove the draw and the HTTP app can be imported. Do not listen forever.
+        sample = draw_raffle([1, 2, 3, 4, 5])
+        print(json.dumps({"draw_ok": sample["ticket"] in sample["order"], "hash": sample["hash"][:12]}))
+        print("DISCORD_TOKEN is not set. Bot did not log in.")
+        return
+    async with aiohttp.ClientSession():
+        await start_http()
+        await client.start(TOKEN)
+
+
+if __name__ == "__main__":
+    asyncio.run(main())

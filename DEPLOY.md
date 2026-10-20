@@ -1,0 +1,123 @@
+# Deploy Rarible Droid
+
+Three pieces. Do them in this order.
+
+| Piece | Where | What it does |
+| --- | --- | --- |
+| Database | Supabase | Points, wallets, country, stage claims |
+| Bot | Heroku | `/verify`, `!balance`, gacha posts, stage check |
+| Website | Publish in this Grok chat | The live site at https://rarible-droid.grok.me |
+
+No Discord OAuth. `/verify` sends a personal link that already contains the Discord ID. People only connect an EVM wallet, a Solana wallet, and a country.
+
+The zip is the bot, the SQL, and a copy of the site. Do not upload that zip to a web host. Heroku only gets the `deploy/bot` folder. The website goes live with Publish.
+
+## 1. Discord application
+
+1. Open [Discord Developer Portal](https://discord.com/developers/applications) → **New Application**. Name it Rarible Droid.
+2. **General Information**. Copy the **Application ID**. You need it for the invite link below.
+3. **Bot** → **Reset Token**. Copy the token once. This is `DISCORD_TOKEN`. Never put it in the website.
+4. On that same Bot page, privileged intents. Your screenshot is already correct:
+   - **Presence Intent**: leave OFF. The bot does not read online status.
+   - **Server Members Intent**: leave OFF. Staff role checks use one member lookup, which does not need this.
+   - **Message Content Intent**: ON. `!balance` cannot read the message without it. Slash commands still work if this is off, but `!balance` will not.
+   There is no voice switch on this page. The bot asks for voice states itself. Click **Save Changes**.
+5. Invite the bot. Replace `APPLICATION_ID` with the id from step 2. Permissions in this link are already set. Do not tick Administrator.
+
+   https://discord.com/oauth2/authorize?client_id=APPLICATION_ID&permissions=1141760&scope=bot%20applications.commands&guild_id=722374645528920105
+
+   That number turns on only:
+
+   - View Channels
+   - Send Messages
+   - Embed Links (gacha card images)
+   - Read Message History
+   - Manage Messages (deletes `!balance` in the channel)
+   - Connect (so the bot can see who is actually in the stage)
+
+   Scopes are `bot` and `applications.commands`. The server `722374645528920105` is the Rarible server from your event link. You need Manage Server there to add it. If the stage channel blocks the bot, allow View Channel and Connect for the bot role on that channel.
+6. Discord → Settings → Advanced → **Developer Mode** on.
+7. Copy three ids:
+   - Server id: `722374645528920105` (right-click the server icon → Copy Server ID). This is `DISCORD_GUILD_ID`.
+   - Staff role id: Server Settings → Roles → right-click the staff role → Copy Role ID. This is `ADMIN_ROLE_ID`. Your Discord user must have this role, or publishing a stage from the website returns 403. Administrator alone is not enough for that button.
+   - Gacha channel id: right-click the channel where pulls should be posted → Copy Channel ID. This is `GACHA_CHANNEL_ID`.
+
+## 2. Supabase
+
+1. Open the project for johan@impossible.finance.
+2. SQL Editor → New query → paste all of `deploy/supabase/schema.sql` → Run. Safe to run again if the tables already exist. The stage columns are at the bottom of that file.
+3. Project Settings → API.
+   - Project URL → `SUPABASE_URL`
+   - `service_role` key → `SUPABASE_SERVICE_ROLE` on Heroku only. Never put this in the website or in Admin → Security.
+   - `anon` key stays in the website admin page if you want the Test read button. It can read. It cannot write points.
+
+## 3. Heroku
+
+Use a Basic dyno, not Eco. Eco sleeps, and a sleeping bot will not answer `/verify` or post gacha pulls.
+
+```bash
+cd deploy/bot
+heroku login
+heroku create rarible-droid-bot
+heroku ps:type basic
+```
+
+No slash at the end of the URLs. Make two long random strings yourself. Do not reuse the Discord token.
+
+```bash
+heroku config:set \
+  DISCORD_TOKEN="bot-token" \
+  DISCORD_GUILD_ID="722374645528920105" \
+  ADMIN_ROLE_ID="staff-role-id" \
+  GACHA_CHANNEL_ID="channel-id-for-pulls" \
+  SUPABASE_URL="https://xxxx.supabase.co" \
+  SUPABASE_SERVICE_ROLE="service-role" \
+  VERIFY_SECRET="make-a-long-random-string" \
+  SITE_URL="https://rarible-droid.grok.me" \
+  BOT_API_TOKEN="another-long-random-string"
+
+git init
+git add Procfile runtime.txt requirements.txt rarible_droid.py
+git commit -m "Rarible Droid bot"
+git push heroku HEAD:main
+heroku ps:scale web=1
+heroku logs --tail
+```
+
+`https://YOUR-APP.herokuapp.com/health` should return `{"ok": true, "supabase": true}`.
+
+In Discord, type `/` and you should see `/verify`, `/balance`, `/points`, `/leaderboard`, and `/raffle`. If they are missing, wait a minute and check `heroku logs`. Commands are registered to the guild in `DISCORD_GUILD_ID`.
+
+## 4. Website
+
+The site is already published at https://rarible-droid.grok.me. It cannot see the bot until the Heroku URL is in `public/deploy.json`.
+
+1. Send that Heroku URL back in this chat (`https://rarible-droid-bot-xxxxx.herokuapp.com`, no slash at the end).
+2. It gets written into `public/deploy.json` as `botUrl`.
+3. Press **Publish** in this Grok chat again. That is the upload. There is no FTP step.
+
+Wallets, country, and stage claims from every visitor go to that URL. Pasting the bot URL only under Admin → Security saves it in your browser, not for everyone else.
+
+## 5. What people do
+
+`/verify` replies with a link only that person can see. It looks like:
+
+`https://rarible-droid.grok.me/verify?d=DISCORD_ID&u=Name&t=...&s=...`
+
+The link is valid for 7 days. The site reads the Discord ID from it. They save an EVM address, a Solana address, and a country. The site tells the bot, and the bot writes the profile with the service role.
+
+`/balance` and `/points` are invisible replies, same as `/verify`. They show Rarible points, weekly points, then:
+
+- Wallets and country already saved → `https://rarible-droid.grok.me/play`
+- Not finished → a fresh verify link
+
+`!balance` does the same text as a DM, then deletes their channel message. Discord cannot hide a `!` reply. If their DMs are closed, the bot says to use `/balance` and removes that note after 12 seconds. This needs Message Content Intent and Manage Messages.
+
+The bot posts gacha pulls only, into `GACHA_CHANNEL_ID`. Marketplace sales stay on the website tape. The first boot marks pulls it already sees and does not dump old ones.
+
+## 6. Stage points
+
+1. You open your own `/verify` link once so the site has your signed Discord id.
+2. Admin → Stage. Paste the Discord event link and the points. Nothing is listed until you do this.
+3. Next event: https://discord.com/events/722374645528920105/1557391723154636850
+4. When Discord shows that event as live, people who are in that stage channel claim on the site. The bot checks the voice state. One claim each. Sitting in a channel does not pay by itself.

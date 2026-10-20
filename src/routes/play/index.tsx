@@ -1,0 +1,145 @@
+import { createFileRoute, Link } from "@tanstack/react-router";
+import { useEffect, useRef, useState } from "react";
+import { Shell, NeedLink } from "@/components/shell";
+import { warmCards } from "@/components/playing-card";
+
+export const Route = createFileRoute("/play/")({ component: PlayPage });
+
+type Card = { href: string; title: string; copy: string; video?: string; webm?: string; poster?: string };
+
+const promo = (id: string): Pick<Card, "video" | "webm" | "poster"> => ({
+  video: `/game-promos/media/${id}.mp4`,
+  webm: `/game-promos/media/${id}.webm`,
+  poster: `/game-promos/media/${id}.jpg`,
+});
+
+const originals = [
+  {
+    href: "/play/snakes",
+    title: "R-Snakes",
+    copy: "Chase cam, walls you can climb. Clear the nodes before the reactor blows. 10 points a run.",
+    video: "/games/r-snakes/assets/r-snakes-promo.mp4",
+    poster: "/games/r-snakes/assets/r-snakes-poster.jpg",
+  },
+] as const;
+
+const casino = [
+  { href: "/play/poker", title: "Poker", copy: "One hold'em table. Eight seats. House bots only if the felt is empty.", ...promo("poker") },
+  { href: "/play/blackjack", title: "Blackjack", copy: "Same eight-seat felt. Blackjack pays 3 to 2.", ...promo("blackjack") },
+  { href: "/play/roulette", title: "Roulette", copy: "European wheel. The ball stops on the number. Yellow is red.", ...promo("roulette") },
+  { href: "/play/slots", title: "Rarible Slots", copy: "Three reels. Middle line pays. Hold a reel after a miss.", ...promo("rarible-slots") },
+  { href: "/play/tictactoe", title: "Tic-Tac-Toe", copy: "Poker on a 3×3 grid. Two hole cards, best line wins.", ...promo("tic-tac-toe") },
+] as const;
+
+const arcade = [
+  {
+    href: "/play/bust-a-bot",
+    title: "Bust-A-Bot",
+    copy: "Bubble arcade. Match three, bank the shot. 10 points a run.",
+    video: "/games/bust-a-bot/assets/bust-a-bot-promo.mp4",
+    poster: "/games/bust-a-bot/assets/bust-a-bot-poster.jpg",
+  },
+  { href: "/play/orbit", title: "Orbit Rush", copy: "Spin the ship, break the rocks, grab weapons. 10 points a run.", ...promo("orbit-rush") },
+] as const;
+
+const relax = [
+  { href: "/play/klondike", title: "Solitaire", copy: "Klondike. Clear the deck for points.", ...promo("solitaire") },
+  { href: "/play/freecell", title: "FreeCell", copy: "Four cells. Build home by suit.", ...promo("freecell") },
+  { href: "/play/tripeaks", title: "TriPeaks Solitaire", copy: "Three peaks. One rank either way.", ...promo("tripeaks-solitaire") },
+] as const;
+
+function PlayPage() {
+  useEffect(() => {
+    warmCards();
+  }, []);
+  return (
+    <Shell>
+      <p className="text-xs font-semibold uppercase tracking-widest text-volt">Tables</p>
+      <h1 className="mt-2 font-wordmark text-4xl">Play</h1>
+      <p className="mt-2 max-w-xl text-sm text-mute">Wins add points. 100 points buys a raffle ticket. Points also rank the weekly board. They are not a cash reward. Packs and sales open from Live Activity.</p>
+      <div className="mt-6">
+        <NeedLink>
+          <Group title="Rarible Originals" items={originals} />
+          <Group title="Casino" items={casino} />
+          <Group title="Arcade" items={arcade} />
+          <Group title="Relaxation" items={relax} />
+        </NeedLink>
+      </div>
+    </Shell>
+  );
+}
+
+function Group({ title, items }: { title: string; items: readonly Card[] }) {
+  return (
+    <section className="mb-8">
+      <h2 className="font-wordmark text-xl text-volt">{title}</h2>
+      <div className="mt-3 grid gap-3 sm:grid-cols-2">
+        {items.map((g) => (
+          <Link key={g.href} to={g.href} className="overflow-hidden rounded-card border border-line bg-ink-2 hover:border-volt">
+            {g.poster ? <CardPreview video={g.video} webm={"webm" in g ? g.webm : undefined} poster={g.poster} /> : null}
+            <span className="block p-4">
+              <h3 className="font-wordmark text-2xl">{g.title}</h3>
+              <p className="mt-1 text-sm text-mute">{g.copy}</p>
+            </span>
+          </Link>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function CardPreview({ video, webm, poster }: { video?: string; webm?: string; poster: string }) {
+  const ref = useRef<HTMLVideoElement>(null);
+  const [motion, setMotion] = useState(false);
+  useEffect(() => {
+    const reduce = window.matchMedia("(prefers-reduced-motion: reduce)");
+    const save = (navigator as Navigator & { connection?: { saveData?: boolean } }).connection?.saveData === true;
+    setMotion(!reduce.matches && !save);
+  }, []);
+  useEffect(() => {
+    const el = ref.current;
+    if (!motion || !el) return;
+    let visible = false;
+    const refresh = () => {
+      if (visible && !document.hidden) {
+        for (const source of el.querySelectorAll("source[data-src]")) {
+          const node = source as HTMLSourceElement;
+          if (!node.dataset.src) continue;
+          node.src = node.dataset.src;
+          node.removeAttribute("data-src");
+        }
+        if (!el.dataset.loaded) {
+          el.load();
+          el.dataset.loaded = "true";
+        }
+        void el.play().catch(() => undefined);
+      } else el.pause();
+    };
+    const observer = new IntersectionObserver(
+      (entries) => {
+        visible = Boolean(entries[0]?.isIntersecting);
+        refresh();
+      },
+      { threshold: 0.2 },
+    );
+    observer.observe(el);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      observer.disconnect();
+      el.pause();
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [motion, video, webm]);
+  return (
+    <span className="block aspect-[16/9] bg-ink">
+      {motion ? (
+        <video ref={ref} className="pointer-events-none h-full w-full object-cover" poster={poster} muted loop playsInline preload="none" aria-hidden>
+          {video ? <source data-src={video} type="video/mp4" /> : null}
+          {webm ? <source data-src={webm} type="video/webm" /> : null}
+        </video>
+      ) : (
+        <img className="h-full w-full object-cover" src={poster} alt="" />
+      )}
+    </span>
+  );
+}

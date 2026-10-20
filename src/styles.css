@@ -1,0 +1,55 @@
+@import "tailwindcss";
+@import "./game.css";
+
+@theme {
+  --color-ink: #000000;
+  --color-ink-2: #111111;
+  --color-ink-3: #1a1a1a;
+  --color-line: #2c2c2c;
+  --color-mute: #a6a6a6;
+  --color-paper: #ffffff;
+  --color-volt: #fbf000;
+  --font-sans: "Outfit", ui-sans-serif, system-ui, sans-serif;
+  --font-wordmark: "Syne", "Arial Black", ui-sans-serif, sans-serif;
+  --radius-card: 0.9rem;
+}
+
+@layer base {
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
+    cursor: pointer;
+  }
+  html,
+  body {
+    background: var(--color-ink);
+    color: var(--color-paper);
+    font-family: var(--font-sans);
+  }
+  h1,
+  h2,
+  h3,
+  .font-wordmark {
+    font-family: var(--font-wordmark);
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-volt);
+    outline-offset: 2px;
+  }
+  ::selection {
+    background: var(--color-volt);
+    color: var(--color-ink);
+  }
+}
+
+@layer utilities {
+  .card-face {
+    border-radius: 0.45rem;
+    box-shadow: 0 6px 16px rgb(0 0 0 / 0.35);
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .motion-ok {
+      animation: none !important;
+      transition: none !important;
+    }
+  }
+}

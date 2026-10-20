@@ -1,0 +1,14 @@
+node_modules
+attachments
+screenshots
+.vercel
+artifacts
+.grok
+.tanstack
+Rarible-Droid.zip
+.env
+.env.*
+__pycache__/
+*.pyc
+.project_id
+.DS_Store
