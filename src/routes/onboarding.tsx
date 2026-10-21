@@ -1,5 +1,5 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button, Panel } from "@/components/bits";
 import { Shell } from "@/components/shell";
@@ -8,277 +8,17 @@ import { assignedRoles, useFloor, useMe } from "@/lib/store";
 import { checkRoles, pullAccount, type RoleHit } from "@/lib/floor-api";
 import { pushJoin } from "@/lib/join";
 import { isEvmAddress, isSolAddress } from "@/lib/wallets";
+import { connectWallet, discoverWallets, hasWalletProvider, WALLETS } from "@/lib/wallet-connect";
+import { isMobileBrowser, walletBrowseLink, walletIcon, walletTarget } from "@/lib/wallet-mobile";
 
-export const Route = createFileRoute("/onboarding")({ component: OnboardPage });
-
-type Chain = "evm" | "solana";
-
-const WALLETS: { id: string; name: string; chain: Chain; phone?: boolean }[] = [
-  { id: "metamask", name: "MetaMask", chain: "evm" },
-  { id: "metamask-sol", name: "MetaMask", chain: "solana" },
-  { id: "zerion", name: "Zerion", chain: "evm" },
-  { id: "zerion-sol", name: "Zerion", chain: "solana" },
-  { id: "ronin", name: "Ronin Wallet", chain: "evm" },
-  { id: "ronin-sol", name: "Ronin Wallet", chain: "solana" },
-  { id: "phantom-evm", name: "Phantom", chain: "evm" },
-  { id: "phantom", name: "Phantom", chain: "solana" },
-  { id: "rainbow", name: "Rainbow", chain: "evm" },
-  { id: "coinbase", name: "Coinbase Wallet", chain: "evm" },
-  { id: "rabby", name: "Rabby", chain: "evm" },
-  { id: "solflare", name: "Solflare", chain: "solana" },
-  { id: "backpack", name: "Backpack", chain: "solana" },
-  { id: "walletconnect", name: "WalletConnect", chain: "evm", phone: true },
-];
-
-type EthProvider = {
-  request: (args: { method: string }) => Promise<string[]>;
-  isZerion?: boolean;
-  isMetaMask?: boolean;
-  isPhantom?: boolean;
-  isRonin?: boolean;
-  providers?: EthProvider[];
-};
-type SolProvider = { connect: () => Promise<{ publicKey: { toString: () => string } }> };
-
-const EVM_RDNS: Record<string, string> = {
-  metamask: "io.metamask",
-  rainbow: "me.rainbow",
-  coinbase: "com.coinbase.wallet",
-  rabby: "io.rabby",
-  "phantom-evm": "app.phantom",
-  zerion: "io.zerion.wallet",
-};
-
-type Announced = { rdns: string; name: string; provider: EthProvider };
-const announced = new Map<string, EthProvider>();
-const announcedList: Announced[] = [];
-
-function requestWallets() {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new Event("eip6963:requestProvider"));
-}
-
-type StandardAccount = {
-  address?: string;
-  publicKey?: Uint8Array;
-  chains?: readonly string[];
-};
-type StandardConnect = {
-  connect: (input?: { silent?: boolean }) => Promise<{ accounts?: readonly StandardAccount[] }>;
-};
-type StandardWallet = {
-  name?: string;
-  chains?: readonly string[];
-  accounts?: readonly StandardAccount[];
-  features?: Record<string, { connect?: StandardConnect["connect"] } | undefined>;
-};
-
-const standardWallets: StandardWallet[] = [];
-
-function registerStandard(...incoming: StandardWallet[]) {
-  for (const wallet of incoming) {
-    if (!wallet || standardWallets.includes(wallet)) continue;
-    standardWallets.push(wallet);
-  }
-}
-
-function requestStandard() {
-  if (typeof window === "undefined") return;
-  window.dispatchEvent(new Event("wallet-standard:app-ready"));
-}
-
-if (typeof window !== "undefined") {
-  window.addEventListener("eip6963:announceProvider", (event) => {
-    const detail = (event as CustomEvent<{ info?: { rdns?: string; name?: string }; provider?: EthProvider }>).detail;
-    const rdns = detail?.info?.rdns;
-    if (!rdns || !detail.provider) return;
-    announced.set(rdns, detail.provider);
-    if (!announcedList.some((item) => item.rdns === rdns && item.provider === detail.provider)) {
-      announcedList.push({ rdns, name: detail.info?.name ?? "", provider: detail.provider });
-    }
-  });
-  window.addEventListener("wallet-standard:register-wallet", (event) => {
-    const detail = (event as Event & { detail?: unknown }).detail;
-    if (typeof detail !== "function") return;
-    try {
-      (detail as (api: { register: (...wallets: StandardWallet[]) => void }) => void)({ register: registerStandard });
-    } catch {
-      /* not a standard wallet */
-    }
-  });
-  requestWallets();
-  requestStandard();
-}
-
-function providers(): { eth?: EthProvider; sol?: SolProvider; phantomEth?: EthProvider } {
-  const w = window as unknown as {
-    ethereum?: EthProvider;
-    solana?: SolProvider & { isPhantom?: boolean };
-    phantom?: { solana?: SolProvider; ethereum?: EthProvider };
-    solflare?: SolProvider;
-    backpack?: SolProvider;
-  };
-  return { eth: w.ethereum, sol: w.solana ?? w.phantom?.solana, phantomEth: w.phantom?.ethereum };
-}
-
-function solProvider(id: string): SolProvider | undefined {
-  const w = window as unknown as {
-    solana?: SolProvider & { isPhantom?: boolean };
-    phantom?: { solana?: SolProvider };
-    solflare?: SolProvider;
-    backpack?: SolProvider;
-  };
-  if (id === "phantom") return w.phantom?.solana ?? (w.solana?.isPhantom ? w.solana : undefined);
-  if (id === "solflare") return w.solflare;
-  if (id === "backpack") return w.backpack;
-  return w.solana ?? w.phantom?.solana;
-}
-
-function zerionEthereum(): EthProvider | undefined {
-  const byRdns = announced.get("io.zerion.wallet") ?? announced.get("io.zerion");
-  if (byRdns) return byRdns;
-  const named = announcedList.find((item) => /zerion/i.test(item.rdns) || /zerion/i.test(item.name));
-  if (named) return named.provider;
-  const w = window as unknown as {
-    ethereum?: EthProvider;
-    zerionWallet?: { ethereum?: EthProvider };
-    zerion?: { ethereum?: EthProvider };
-  };
-  const injected = w.zerionWallet?.ethereum ?? w.zerion?.ethereum;
-  if (injected?.request) return injected;
-  const list = w.ethereum?.providers ?? [];
-  const flagged = list.find((provider) => provider.isZerion);
-  if (flagged) return flagged;
-  if (w.ethereum?.isZerion) return w.ethereum;
-  return undefined;
-}
-
-function roninEthereum(): EthProvider | undefined {
-  const byRdns = announced.get("com.roninchain.wallet") ?? announced.get("xyz.ronin.wallet");
-  if (byRdns) return byRdns;
-  const named = announcedList.find((item) => /ronin/i.test(item.rdns) || /ronin/i.test(item.name));
-  if (named) return named.provider;
-  const w = window as unknown as {
-    ethereum?: EthProvider;
-    ronin?: { provider?: EthProvider; ethereum?: EthProvider };
-  };
-  const injected = w.ronin?.provider ?? w.ronin?.ethereum;
-  if (injected?.request) return injected;
-  const list = w.ethereum?.providers ?? [];
-  const flagged = list.find((provider) => provider.isRonin);
-  if (flagged) return flagged;
-  if (w.ethereum?.isRonin) return w.ethereum;
-  return undefined;
-}
-
-function evmProvider(id: string): EthProvider | undefined {
-  if (id === "zerion") return zerionEthereum();
-  if (id === "ronin") return roninEthereum();
-  const rdns = EVM_RDNS[id];
-  if (rdns && announced.has(rdns)) return announced.get(rdns);
-  const p = providers();
-  if (id === "phantom-evm") return p.phantomEth;
-  if (id === "metamask") {
-    const eth = p.eth;
-    if (eth?.isMetaMask && !eth.isPhantom && !eth.isZerion) return eth;
-    return undefined;
-  }
-  return p.eth;
-}
-
-const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
-
-function base58Encode(bytes: Uint8Array): string {
-  if (!bytes.length) return "";
-  let zeroes = 0;
-  while (zeroes < bytes.length && bytes[zeroes] === 0) zeroes += 1;
-  const digits = [0];
-  for (let i = zeroes; i < bytes.length; i += 1) {
-    let carry = bytes[i];
-    for (let j = 0; j < digits.length; j += 1) {
-      carry += digits[j] << 8;
-      digits[j] = carry % 58;
-      carry = (carry / 58) | 0;
-    }
-    while (carry > 0) {
-      digits.push(carry % 58);
-      carry = (carry / 58) | 0;
-    }
-  }
-  let out = "1".repeat(zeroes);
-  if (zeroes === bytes.length) return out;
-  for (let i = digits.length - 1; i >= 0; i -= 1) out += BASE58[digits[i]];
-  return out;
-}
-
-function accountSol(account: StandardAccount): string {
-  const chains = account.chains ?? [];
-  const solChain = chains.length === 0 || chains.some((chain) => chain.startsWith("solana"));
-  if (!solChain) return "";
-  if (account.address && isSolAddress(account.address)) return account.address;
-  if (account.publicKey?.length) {
-    const encoded = base58Encode(account.publicKey);
-    if (isSolAddress(encoded)) return encoded;
-  }
-  return "";
-}
-
-function pickStandard(kind: "zerion" | "metamask" | "ronin"): StandardWallet | undefined {
-  const matches = standardWallets.filter((wallet) => (wallet.name ?? "").toLowerCase().includes(kind));
-  const withSol = matches.filter((wallet) => {
-    const chains = [...(wallet.chains ?? []), ...(wallet.accounts ?? []).flatMap((account) => account.chains ?? [])];
-    return chains.some((chain) => chain.startsWith("solana"));
-  });
-  return withSol[0] ?? matches[0];
-}
-
-function legacySol(kind: "zerion" | "metamask" | "ronin"): SolProvider | undefined {
-  const w = window as unknown as {
-    solana?: SolProvider & { isZerion?: boolean; isMetaMask?: boolean; isPhantom?: boolean; isRonin?: boolean; providers?: SolProvider[] };
-    zerionWallet?: { solana?: SolProvider };
-    zerion?: { solana?: SolProvider };
-    ronin?: { solana?: SolProvider };
-  };
-  if (kind === "zerion") {
-    const direct = w.zerionWallet?.solana ?? w.zerion?.solana;
-    if (direct) return direct;
-    if (w.solana?.isZerion) return w.solana;
-    return undefined;
-  }
-  if (kind === "ronin") {
-    if (w.ronin?.solana) return w.ronin.solana;
-    if (w.solana?.isRonin) return w.solana;
-    const list = [w.solana, ...(w.solana?.providers ?? [])].filter(Boolean) as Array<SolProvider & { isRonin?: boolean }>;
-    return list.find((provider) => provider.isRonin);
-  }
-  const list = [w.solana, ...(w.solana?.providers ?? [])].filter(Boolean) as Array<SolProvider & { isMetaMask?: boolean; isPhantom?: boolean }>;
-  return list.find((provider) => provider.isMetaMask && !provider.isPhantom);
-}
-
-async function connectNamedSolana(kind: "zerion" | "metamask" | "ronin"): Promise<string> {
-  requestStandard();
-  const wallet = pickStandard(kind);
-  if (wallet) {
-    const connectFeature = wallet.features?.["standard:connect"]?.connect;
-    let accounts = [...(wallet.accounts ?? [])];
-    if (connectFeature) {
-      const result = await connectFeature();
-      if (result?.accounts?.length) accounts = [...result.accounts];
-    }
-    const address = accounts.map(accountSol).find(Boolean);
-    if (address) return address;
-    throw new Error("no account");
-  }
-  const legacy = legacySol(kind);
-  if (!legacy) throw new Error("missing");
-  const res = await legacy.connect();
-  const address = res.publicKey.toString();
-  if (!isSolAddress(address)) throw new Error("no account");
-  return address;
-}
+export const Route = createFileRoute("/onboarding")({
+  validateSearch: (search: Record<string, unknown>): { wallet?: string } => ({ wallet: typeof search.wallet === "string" ? search.wallet : undefined }),
+  component: OnboardPage,
+});
 
 function OnboardPage() {
   const navigate = useNavigate();
+  const selected = Route.useSearch().wallet;
   const complete = useFloor((s) => s.completeOnboarding);
   const roles = useFloor((s) => s.roles);
   const me = useMe();
@@ -292,7 +32,16 @@ function OnboardPage() {
   const [sol, setSol] = useState("");
   const [evmPreview, setEvmPreview] = useState(false);
   const [solPreview, setSolPreview] = useState(false);
-  const [phone, setPhone] = useState(false);
+  const [mobile, setMobile] = useState(false);
+  const [pending, setPending] = useState("");
+  const connecting = useRef(false);
+  const [handoff, setHandoff] = useState("");
+  const [openLink, setOpenLink] = useState("");
+  const [copyLink, setCopyLink] = useState("");
+  useEffect(() => {
+    setMobile(isMobileBrowser(navigator.userAgent, navigator.maxTouchPoints));
+    discoverWallets();
+  }, []);
   const [walletNote, setWalletNote] = useState("");
   const [retryId, setRetryId] = useState("");
   const [country, setCountry] = useState("");
@@ -337,59 +86,74 @@ function OnboardPage() {
   }
 
   async function connect(w: (typeof WALLETS)[number]) {
-    setPhone(false);
+    if (connecting.current) return;
     setWalletNote("");
+    setHandoff("");
+    setOpenLink("");
+    setCopyLink("");
     setRetryId(w.id);
-    if (w.phone) {
-      setPhone(true);
+    discoverWallets();
+    if (w.id !== "walletconnect" && !hasWalletProvider(w)) {
+      const state = useFloor.getState();
+      const member = state.members.find((item) => item.id === "me");
+      const target = walletTarget(window.location.origin, w.id, {
+        discordId: state.discordLinked ? member?.discordId : undefined,
+        name: member?.name,
+        stamp: state.verifyT,
+        signature: state.verifyS,
+      });
+      const link = walletBrowseLink(w.id, target);
+      setCopyLink(target);
+      setOpenLink(link ?? "");
+      if (mobile && selected === w.id) {
+        setWalletNote(`${w.name} has not made a ${w.chain === "evm" ? "EVM" : "Solana"} account available here. Unlock or update the wallet and try again, or choose another wallet. If you are still in your regular browser, use Open in wallet app below.`);
+        return;
+      }
+      if (mobile && link) {
+        setHandoff(w.id);
+        // Stay inside the user's tap: awaiting before this can block app opening on iOS.
+        window.location.assign(link);
+        return;
+      }
+      setWalletNote(link
+        ? `Open this site in ${w.name} on your phone, or enable its browser extension and try again.`
+        : `${w.name} is not available in this browser. Enable its extension, or copy your private continuation link into its in-app browser if supported. You can also choose MetaMask or Phantom on your phone.`);
       return;
     }
-    requestWallets();
-    requestStandard();
-    await new Promise((resolve) => window.setTimeout(resolve, 80));
+    connecting.current = true;
+    setPending(w.id);
     try {
-      if (w.id === "zerion-sol" || w.id === "metamask-sol" || w.id === "ronin-sol") {
-        const kind = w.id === "zerion-sol" ? "zerion" : w.id === "metamask-sol" ? "metamask" : "ronin";
-        const address = await connectNamedSolana(kind);
+      const address = w.id === "walletconnect"
+        ? await (await import("@/lib/walletconnect")).connectWithWalletConnect()
+        : await connectWallet(w);
+      if (w.chain === "evm") {
+        setEvm(address);
+        setEvmPreview(false);
+      } else {
         setSol(address);
         setSolPreview(false);
-        setWalletNote("");
-        toast("Solana address saved");
-        return;
       }
-      if (w.chain === "evm") {
-        const eth = evmProvider(w.id);
-        if (!eth) throw new Error("missing");
-        const accounts = await eth.request({ method: "eth_requestAccounts" });
-        if (!accounts[0] || !isEvmAddress(accounts[0])) throw new Error("no account");
-        setEvm(accounts[0]);
-        setEvmPreview(false);
-        setWalletNote("");
-        toast("EVM address saved");
-        return;
-      }
-      const solWallet = solProvider(w.id);
-      if (!solWallet) throw new Error("missing");
-      const res = await solWallet.connect();
-      const address = res.publicKey.toString();
-      if (!isSolAddress(address)) throw new Error("bad solana address");
-      setSol(address);
-      setSolPreview(false);
-      setWalletNote("");
-      toast("Solana address saved");
+      setHandoff("");
+      toast(`${w.chain === "evm" ? "EVM" : "Solana"} address saved`);
     } catch (err) {
       const rec = typeof err === "object" && err ? (err as { message?: unknown; code?: unknown }) : undefined;
       const msg = (err instanceof Error ? err.message : String(rec?.message ?? "")).toLowerCase();
       const code = String(rec?.code ?? "");
       const rejected = msg.includes("reject") || msg.includes("denied") || msg.includes("4001") || code === "4001";
+      const busy = code === "-32002" || msg.includes("already pending");
       const empty = msg.includes("no account") || msg.includes("bad solana");
       setWalletNote(
-        rejected
+        busy ? `A request is already open in ${w.name}. Open the wallet and approve or cancel it before retrying.` : rejected
           ? `${w.name} closed the request. Try again, or use another wallet.`
           : empty
             ? `${w.name} opened, but no ${w.chain === "evm" ? "EVM" : "Solana"} address came back. Switch to that account in ${w.name} and try again.`
-            : `${w.name} is not in this browser. Install it and try again, or use another wallet.`,
+            : w.id === "walletconnect"
+              ? "Could not complete WalletConnect. Check your connection and try again. If it keeps failing, use a direct wallet option below."
+              : `Could not connect to ${w.name}. Unlock it, check its connection permissions, and try again.`,
       );
+    } finally {
+      connecting.current = false;
+      setPending("");
     }
   }
 
@@ -419,22 +183,33 @@ function OnboardPage() {
           <p className="max-w-xl text-sm text-mute">
             We only store your public address to check role eligibility. No signature is required.
           </p>
-          <div className="grid gap-2 sm:grid-cols-2">
+          <Panel className="space-y-2">
+            <p className="text-sm font-semibold">Connecting on your phone?</p>
+            <p className="text-sm text-mute">Use WalletConnect to choose an EVM wallet and approve on your phone, then return here. On a computer, scan its QR code. For Solana, choose a wallet below to connect directly.</p>
+            <details className="text-xs text-mute"><summary className="cursor-pointer py-2">Opening from Discord?</summary><p>Choose Open in browser from Discord’s menu, then select your wallet here. Your original browser will not connect automatically.</p></details>
+          </Panel>
+          {selected && WALLETS.some((w) => w.id === selected) ? <p className="text-sm text-volt" role="status">You’re back. Tap {WALLETS.find((w) => w.id === selected)?.name} below to connect your {WALLETS.find((w) => w.id === selected)?.chain === "evm" ? "EVM" : "Solana"} account.</p> : null}
+          <div className="grid grid-cols-2 gap-2" aria-label="Choose a wallet">
             {WALLETS.map((w) => (
-              <button key={w.id} type="button" onClick={() => void connect(w)} className="min-h-11 rounded-lg border border-line bg-ink-2 px-3 text-left text-sm font-semibold hover:border-volt">
-                {w.name}
-                <span className="mt-0.5 block text-xs font-normal text-mute">{w.phone ? "Phone handoff" : w.chain === "evm" ? "EVM" : "Solana"}</span>
+              <button key={w.id} type="button" disabled={Boolean(pending)} onClick={() => void connect(w)} aria-label={`Connect ${w.name} ${w.chain === "evm" ? "EVM" : "Solana"}`} className={`flex min-h-16 items-center gap-3 rounded-lg border bg-ink-2 px-3 py-2 text-left text-sm font-semibold hover:border-volt focus-visible:outline-2 focus-visible:outline-volt disabled:opacity-50 ${selected === w.id ? "border-volt" : "border-line"}`}>
+                <img src={walletIcon(w.id)} alt="" width="32" height="32" className="h-8 w-8 shrink-0 rounded-lg object-contain" />
+                <span className="min-w-0">{w.name}<span className="mt-0.5 block text-xs font-normal text-mute">{pending === w.id ? "Approve in your wallet…" : w.chain === "evm" ? "EVM" : "Solana"}</span></span>
               </button>
             ))}
           </div>
-          {phone ? (
-            <Panel>
-              <p className="text-sm">On a phone, open MetaMask, Zerion, Rainbow, or Phantom and connect from this page. Typing an address is not accepted.</p>
-            </Panel>
-          ) : null}
+          {handoff ? <Panel className="space-y-3">
+            <p className="text-sm" role="status">Continue in {WALLETS.find((w) => w.id === handoff)?.name}. If it didn’t open, tap below. You may need to install the wallet first.</p>
+            <a href={openLink} rel="noreferrer" className="inline-flex min-h-11 items-center rounded-lg bg-volt px-4 text-sm font-semibold text-ink">Open wallet app</a>
+          </Panel> : null}
           {walletNote ? (
             <Panel className="space-y-3">
-              <p className="text-sm">{walletNote}</p>
+              <p className="text-sm" role="status">{walletNote}</p>
+              {openLink ? <a href={openLink} rel="noreferrer" className="inline-flex min-h-11 items-center rounded-lg bg-volt px-4 text-sm font-semibold text-ink">Open in wallet app</a> : null}
+              {copyLink ? <div className="space-y-2">
+                <Button variant="ghost" onClick={() => { void navigator.clipboard?.writeText(copyLink).then(() => toast("Private continuation link copied")).catch(() => toast("Select and copy the link below")); }}>Copy continuation link</Button>
+                <p className="text-xs text-mute">This link includes your Discord verification. Keep it private.</p>
+                <input aria-label="Private continuation link" readOnly value={copyLink} onFocus={(event) => event.target.select()} className="min-h-11 w-full min-w-0 rounded-lg border border-line bg-ink px-3 text-xs" />
+              </div> : null}
               <Button
                 variant="ghost"
                 onClick={() => {

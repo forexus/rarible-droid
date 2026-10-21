@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Panel } from "@/components/bits";
-import { DISCORD_SERVER, Shell } from "@/components/shell";
+import { DISCORD_SERVER, Shell, useReady } from "@/components/shell";
 import { pullAccount } from "@/lib/floor-api";
 import { useFloor } from "@/lib/store";
 
@@ -12,18 +12,34 @@ const APP = "discord://discord.com/channels/722374645528920105";
 function VerifyPage() {
   const navigate = useNavigate();
   const linkDiscord = useFloor((s) => s.linkDiscord);
+  const ready = useReady();
   const [waiting, setWaiting] = useState(true);
 
   useEffect(() => {
+    if (!ready) return;
     const q = new URLSearchParams(window.location.search);
+    const fragment = new URLSearchParams(window.location.hash.slice(1));
+    if (fragment.has("d")) {
+      for (const key of ["d", "u", "t", "s", "wallet"]) {
+        const value = fragment.get(key);
+        if (value !== null) q.set(key, value);
+      }
+    }
     const id = q.get("d") ?? "";
     if (!/^\d{15,22}$/.test(id)) {
       setWaiting(false);
       return;
     }
     const name = (q.get("u") || "collector").replace(/\s+/g, " ").trim().slice(0, 32) || "collector";
+    const wallet = q.get("wallet") ?? "";
+    // Remove verification credentials from the address bar before any API call.
+    window.history.replaceState(window.history.state, "", "/verify");
     linkDiscord(id, name, false, null, q.get("t") ?? "", q.get("s") ?? "");
     void pullAccount().then((account) => {
+      if (wallet) {
+        void navigate({ to: "/onboarding", search: { wallet }, replace: true });
+        return;
+      }
       if (account?.onboarded) {
         void navigate({ to: "/play", replace: true });
         return;
@@ -36,7 +52,7 @@ function VerifyPage() {
       }
       void navigate({ to: "/onboarding", replace: true });
     });
-  }, [linkDiscord, navigate]);
+  }, [ready, linkDiscord, navigate]);
 
   return (
     <Shell>

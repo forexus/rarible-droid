@@ -1,0 +1,314 @@
+import { isEvmAddress, isSolAddress } from "./wallets.ts";
+
+export type Chain = "evm" | "solana";
+
+export const WALLETS: { id: string; name: string; chain: Chain }[] = [
+  { id: "walletconnect", name: "WalletConnect", chain: "evm" },
+  { id: "metamask", name: "MetaMask", chain: "evm" },
+  { id: "metamask-sol", name: "MetaMask", chain: "solana" },
+  { id: "zerion", name: "Zerion", chain: "evm" },
+  { id: "zerion-sol", name: "Zerion", chain: "solana" },
+  { id: "ronin", name: "Ronin Wallet", chain: "evm" },
+  { id: "ronin-sol", name: "Ronin Wallet", chain: "solana" },
+  { id: "phantom-evm", name: "Phantom", chain: "evm" },
+  { id: "phantom", name: "Phantom", chain: "solana" },
+  { id: "rainbow", name: "Rainbow", chain: "evm" },
+  { id: "coinbase", name: "Coinbase Wallet", chain: "evm" },
+  { id: "rabby", name: "Rabby", chain: "evm" },
+  { id: "solflare", name: "Solflare", chain: "solana" },
+  { id: "backpack", name: "Backpack", chain: "solana" },
+];
+
+type EthProvider = {
+  request: (args: { method: string }) => Promise<string[]>;
+  isZerion?: boolean;
+  isMetaMask?: boolean;
+  isPhantom?: boolean;
+  isRonin?: boolean;
+  isCoinbaseWallet?: boolean;
+  isRabby?: boolean;
+  isRainbow?: boolean;
+  providers?: EthProvider[];
+};
+type SolProvider = { connect: () => Promise<{ publicKey: { toString: () => string } }> };
+
+const EVM_RDNS: Record<string, string> = {
+  metamask: "io.metamask",
+  rainbow: "me.rainbow",
+  coinbase: "com.coinbase.wallet",
+  rabby: "io.rabby",
+  "phantom-evm": "app.phantom",
+  zerion: "io.zerion.wallet",
+};
+
+type Announced = { rdns: string; name: string; provider: EthProvider };
+const announced = new Map<string, EthProvider>();
+const announcedList: Announced[] = [];
+
+function requestWallets() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new Event("eip6963:requestProvider"));
+}
+
+type StandardAccount = {
+  address?: string;
+  publicKey?: Uint8Array;
+  chains?: readonly string[];
+};
+type StandardConnect = {
+  connect: (input?: { silent?: boolean }) => Promise<{ accounts?: readonly StandardAccount[] }>;
+};
+type StandardWallet = {
+  name?: string;
+  chains?: readonly string[];
+  accounts?: readonly StandardAccount[];
+  features?: Record<string, { connect?: StandardConnect["connect"] } | undefined>;
+};
+
+const standardWallets: StandardWallet[] = [];
+
+function registerStandard(...incoming: StandardWallet[]) {
+  for (const wallet of incoming) {
+    if (!wallet || standardWallets.includes(wallet)) continue;
+    standardWallets.push(wallet);
+  }
+  return () => {
+    for (const wallet of incoming) {
+      const index = standardWallets.indexOf(wallet);
+      if (index >= 0) standardWallets.splice(index, 1);
+    }
+  };
+}
+
+const standardApi = Object.freeze({ register: registerStandard });
+
+function requestStandard() {
+  if (typeof window === "undefined") return;
+  window.dispatchEvent(new CustomEvent("wallet-standard:app-ready", { detail: standardApi }));
+}
+
+if (typeof window !== "undefined") {
+  window.addEventListener("eip6963:announceProvider", (event) => {
+    const detail = (event as CustomEvent<{ info?: { rdns?: string; name?: string }; provider?: EthProvider }>).detail;
+    const rdns = detail?.info?.rdns;
+    if (!rdns || !detail.provider) return;
+    announced.set(rdns, detail.provider);
+    if (!announcedList.some((item) => item.rdns === rdns && item.provider === detail.provider)) {
+      announcedList.push({ rdns, name: detail.info?.name ?? "", provider: detail.provider });
+    }
+  });
+  window.addEventListener("wallet-standard:register-wallet", (event) => {
+    const detail = (event as Event & { detail?: unknown }).detail;
+    if (typeof detail !== "function") return;
+    try {
+      (detail as (api: { register: (...wallets: StandardWallet[]) => void }) => void)({ register: registerStandard });
+    } catch {
+      /* not a standard wallet */
+    }
+  });
+  requestWallets();
+  requestStandard();
+}
+
+function providers(): { eth?: EthProvider; sol?: SolProvider; phantomEth?: EthProvider } {
+  const w = window as unknown as {
+    ethereum?: EthProvider;
+    solana?: SolProvider & { isPhantom?: boolean };
+    phantom?: { solana?: SolProvider; ethereum?: EthProvider };
+    solflare?: SolProvider;
+    backpack?: SolProvider;
+  };
+  return { eth: w.ethereum, sol: w.solana ?? w.phantom?.solana, phantomEth: w.phantom?.ethereum };
+}
+
+function solProvider(id: string): SolProvider | undefined {
+  const w = window as unknown as {
+    solana?: SolProvider & { isPhantom?: boolean };
+    phantom?: { solana?: SolProvider };
+    solflare?: SolProvider;
+    backpack?: SolProvider;
+  };
+  if (id === "phantom") return w.phantom?.solana ?? (w.solana?.isPhantom ? w.solana : undefined);
+  if (id === "solflare") return w.solflare;
+  if (id === "backpack") return w.backpack;
+  return w.solana ?? w.phantom?.solana;
+}
+
+function zerionEthereum(): EthProvider | undefined {
+  const byRdns = announced.get("io.zerion.wallet") ?? announced.get("io.zerion");
+  if (byRdns) return byRdns;
+  const named = announcedList.find((item) => /zerion/i.test(item.rdns) || /zerion/i.test(item.name));
+  if (named) return named.provider;
+  const w = window as unknown as {
+    ethereum?: EthProvider;
+    zerionWallet?: { ethereum?: EthProvider };
+    zerion?: { ethereum?: EthProvider };
+  };
+  const injected = w.zerionWallet?.ethereum ?? w.zerion?.ethereum;
+  if (injected?.request) return injected;
+  const list = w.ethereum?.providers ?? [];
+  const flagged = list.find((provider) => provider.isZerion);
+  if (flagged) return flagged;
+  if (w.ethereum?.isZerion) return w.ethereum;
+  return undefined;
+}
+
+function roninEthereum(): EthProvider | undefined {
+  const byRdns = announced.get("com.roninchain.wallet") ?? announced.get("xyz.ronin.wallet");
+  if (byRdns) return byRdns;
+  const named = announcedList.find((item) => /ronin/i.test(item.rdns) || /ronin/i.test(item.name));
+  if (named) return named.provider;
+  const w = window as unknown as {
+    ethereum?: EthProvider;
+    ronin?: { provider?: EthProvider; ethereum?: EthProvider };
+  };
+  const injected = w.ronin?.provider ?? w.ronin?.ethereum;
+  if (injected?.request) return injected;
+  const list = w.ethereum?.providers ?? [];
+  const flagged = list.find((provider) => provider.isRonin);
+  if (flagged) return flagged;
+  if (w.ethereum?.isRonin) return w.ethereum;
+  return undefined;
+}
+
+export function evmProvider(id: string): EthProvider | undefined {
+  if (id === "zerion") return zerionEthereum();
+  if (id === "ronin") return roninEthereum();
+  const rdns = EVM_RDNS[id];
+  if (rdns && announced.has(rdns)) return announced.get(rdns);
+  const p = providers();
+  if (id === "phantom-evm") return p.phantomEth;
+  const list = [...(p.eth?.providers ?? []), ...(p.eth ? [p.eth] : [])];
+  if (id === "metamask") return list.find((eth) => eth.isMetaMask && !eth.isPhantom && !eth.isZerion && !eth.isRonin && !eth.isRabby && !eth.isCoinbaseWallet && !eth.isRainbow);
+  if (id === "coinbase") return list.find((eth) => eth.isCoinbaseWallet);
+  if (id === "rabby") return list.find((eth) => eth.isRabby);
+  if (id === "rainbow") return list.find((eth) => eth.isRainbow);
+  return undefined;
+}
+
+const BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz";
+
+function base58Encode(bytes: Uint8Array): string {
+  if (!bytes.length) return "";
+  let zeroes = 0;
+  while (zeroes < bytes.length && bytes[zeroes] === 0) zeroes += 1;
+  const digits = [0];
+  for (let i = zeroes; i < bytes.length; i += 1) {
+    let carry = bytes[i];
+    for (let j = 0; j < digits.length; j += 1) {
+      carry += digits[j] << 8;
+      digits[j] = carry % 58;
+      carry = (carry / 58) | 0;
+    }
+    while (carry > 0) {
+      digits.push(carry % 58);
+      carry = (carry / 58) | 0;
+    }
+  }
+  let out = "1".repeat(zeroes);
+  if (zeroes === bytes.length) return out;
+  for (let i = digits.length - 1; i >= 0; i -= 1) out += BASE58[digits[i]];
+  return out;
+}
+
+function accountSol(account: StandardAccount): string {
+  const chains = account.chains ?? [];
+  const solChain = chains.length === 0 || chains.some((chain) => chain.startsWith("solana"));
+  if (!solChain) return "";
+  if (account.address && isSolAddress(account.address)) return account.address;
+  if (account.publicKey?.length) {
+    const encoded = base58Encode(account.publicKey);
+    if (isSolAddress(encoded)) return encoded;
+  }
+  return "";
+}
+
+function pickStandard(kind: "zerion" | "metamask" | "ronin"): StandardWallet | undefined {
+  const matches = standardWallets.filter((wallet) => (wallet.name ?? "").toLowerCase().includes(kind));
+  const withSol = matches.filter((wallet) => {
+    const chains = [...(wallet.chains ?? []), ...(wallet.accounts ?? []).flatMap((account) => account.chains ?? [])];
+    return chains.some((chain) => chain.startsWith("solana"));
+  });
+  return withSol[0] ?? matches[0];
+}
+
+function legacySol(kind: "zerion" | "metamask" | "ronin"): SolProvider | undefined {
+  const w = window as unknown as {
+    solana?: SolProvider & { isZerion?: boolean; isMetaMask?: boolean; isPhantom?: boolean; isRonin?: boolean; providers?: SolProvider[] };
+    zerionWallet?: { solana?: SolProvider };
+    zerion?: { solana?: SolProvider };
+    ronin?: { solana?: SolProvider };
+  };
+  if (kind === "zerion") {
+    const direct = w.zerionWallet?.solana ?? w.zerion?.solana;
+    if (direct) return direct;
+    if (w.solana?.isZerion) return w.solana;
+    return undefined;
+  }
+  if (kind === "ronin") {
+    if (w.ronin?.solana) return w.ronin.solana;
+    if (w.solana?.isRonin) return w.solana;
+    const list = [w.solana, ...(w.solana?.providers ?? [])].filter(Boolean) as Array<SolProvider & { isRonin?: boolean }>;
+    return list.find((provider) => provider.isRonin);
+  }
+  const list = [w.solana, ...(w.solana?.providers ?? [])].filter(Boolean) as Array<SolProvider & { isMetaMask?: boolean; isPhantom?: boolean }>;
+  return list.find((provider) => provider.isMetaMask && !provider.isPhantom);
+}
+
+async function connectNamedSolana(kind: "zerion" | "metamask" | "ronin"): Promise<string> {
+  requestStandard();
+  const wallet = pickStandard(kind);
+  if (wallet) {
+    const connectFeature = wallet.features?.["standard:connect"]?.connect;
+    let accounts = [...(wallet.accounts ?? [])];
+    if (connectFeature) {
+      const result = await connectFeature();
+      if (result?.accounts?.length) accounts = [...result.accounts];
+    }
+    const address = accounts.map(accountSol).find(Boolean);
+    if (address) return address;
+    throw new Error("no account");
+  }
+  const legacy = legacySol(kind);
+  if (!legacy) throw new Error("missing");
+  const res = await legacy.connect();
+  const address = res.publicKey.toString();
+  if (!isSolAddress(address)) throw new Error("no account");
+  return address;
+}
+
+
+export type WalletOption = (typeof WALLETS)[number];
+
+export function discoverWallets() {
+  requestWallets();
+  requestStandard();
+}
+
+export function hasWalletProvider(wallet: WalletOption): boolean {
+  if (wallet.chain === "evm") return Boolean(evmProvider(wallet.id));
+  if (wallet.id.endsWith("-sol")) {
+    const kind = wallet.id.replace("-sol", "") as "zerion" | "metamask" | "ronin";
+    return Boolean(pickStandard(kind) || legacySol(kind));
+  }
+  return Boolean(solProvider(wallet.id));
+}
+
+export async function connectWallet(wallet: WalletOption): Promise<string> {
+  if (wallet.id.endsWith("-sol")) {
+    return connectNamedSolana(wallet.id.replace("-sol", "") as "zerion" | "metamask" | "ronin");
+  }
+  if (wallet.chain === "evm") {
+    const provider = evmProvider(wallet.id);
+    if (!provider) throw new Error("missing");
+    const accounts = await provider.request({ method: "eth_requestAccounts" });
+    if (!accounts[0] || !isEvmAddress(accounts[0])) throw new Error("no account");
+    return accounts[0];
+  }
+  const provider = solProvider(wallet.id);
+  if (!provider) throw new Error("missing");
+  const result = await provider.connect();
+  const address = result.publicKey.toString();
+  if (!isSolAddress(address)) throw new Error("no account");
+  return address;
+}
