@@ -517,6 +517,7 @@ async def http_slots(request: web.Request) -> web.Response:
     result = spin_slots(bet)
     if result["total"] > 0:
         award(discord_id, int(result["total"]), "Slots win", "earn")
+    await check_recorded_game_roles(discord_id, "slots")
     return web.json_response(result)
 
 
@@ -553,6 +554,7 @@ async def http_roulette(request: web.Request) -> web.Response:
         award(discord_id, back, "Roulette stake", "refund")
     if win:
         award(discord_id, win, "Roulette win", "earn")
+    await check_recorded_game_roles(discord_id, "roulette")
     return web.json_response({"number": number, "returned": back, "won": win})
 
 
@@ -577,7 +579,7 @@ def profile_row(discord_id: str) -> dict[str, Any]:
     client = supabase()
     if client is None:
         return MEM.profile(discord_id)
-    res = client.table("profiles").select("points,weekly_points,wallet,wallet_evm,wallet_sol,country,username").eq("discord_id", discord_id).limit(1).execute()
+    res = client.table("profiles").select("points,weekly_points,wallet,wallet_evm,wallet_sol,country,username,banned_until").eq("discord_id", discord_id).limit(1).execute()
     rows = res.data or []
     return rows[0] if rows else {}
 
@@ -1274,6 +1276,51 @@ async def member_is_staff(discord_id: str) -> bool:
     return status == 200 and ADMIN_ROLE_ID in roles
 
 
+
+GAME_ROLE_IDS = {'hex-match','klondike','freecell','tripeaks','snakes','bust-a-bot','orbit','mint-rush','r-hunt','slots','roulette'}
+GAME_ROLE_REASONS = {'klondike':'Klondike','freecell':'FreeCell','tripeaks':'TriPeaks','snakes':'R-Snakes','bust-a-bot':'Bust','orbit':'Orbit','mint-rush':'Mint Rush','r-hunt':'R-Hunt','slots':'Slots','roulette':'Roulette'}
+
+def game_play_count(discord_id: str, game_id: str) -> int:
+    db = supabase()
+    if game_id == 'hex-match':
+        if db is None: return 0
+        import hex_http
+        return hex_http.saved_plays(db, discord_id)
+    needle = GAME_ROLE_REASONS.get(game_id)
+    if not needle: return 0
+    kind = 'spend' if game_id in {'slots','roulette'} else 'earn'
+    if db is None:
+        return sum(1 for r in MEM.data.get('ledger',[]) if str(r.get('discord_id'))==discord_id and r.get('kind')==kind and needle.lower() in str(r.get('reason','')).lower())
+    response = db.table('point_ledger').select('id',count='exact').eq('discord_id',discord_id).eq('kind',kind).ilike('reason','%'+needle+'%').limit(1).execute()
+    return int(response.count or 0)
+
+async def grant_game_roles(discord_id: str, game_id: str, plays: int) -> list[str]:
+    notices = []
+    db = supabase()
+    for role in load_roles():
+        rule = role_rule(role.get('rule'))
+        if rule.get('type') != 'game_played' or rule.get('game') != game_id or plays < int(rule.get('min') or 1): continue
+        role_id = str(role.get('discord_role_id') or '')
+        if not role_id.isdigit():
+            notices.append(str(role.get('name') or 'Game')+' role earned; staff must link its Discord role ID in Admin → Roles.')
+            continue
+        note = await set_discord_role(discord_id,role_id,True)
+        if note:
+            notices.append('Role grant pending: '+note)
+        else:
+            if db is not None: db.table('user_roles').upsert({'discord_id':discord_id,'role_id':str(role['id']),'granted':True},on_conflict='discord_id,role_id').execute()
+            notices.append(str(role.get('name') or 'Game role')+' role unlocked.')
+    return notices
+
+async def check_recorded_game_roles(discord_id: str, game_id: str) -> None:
+    # A failed Discord request must not roll back an already completed game.
+    try:
+        if any(role_rule(r.get('rule')).get('type') == 'game_played' and role_rule(r.get('rule')).get('game') == game_id for r in load_roles()):
+            await grant_game_roles(discord_id, game_id, game_play_count(discord_id, game_id))
+    except Exception as exc:
+        print(f"Game role check pending for {game_id}: {type(exc).__name__}")
+
+
 def load_roles() -> list[dict[str, Any]]:
     client = supabase()
     if client is None:
@@ -1292,7 +1339,7 @@ def clean_role(body: dict[str, Any]) -> dict[str, Any] | None:
     if role is None:
         return None
     group = str(role.get("group") or "")
-    if group not in {"gacha", "trader", "partner", "verified"}:
+    if group not in {"gacha", "trader", "partner", "verified", "gaming"}:
         return None
     name = " ".join(str(role.get("name") or "").split())[:80]
     role_id = str(role.get("id") or "").strip()[:64]
@@ -1315,6 +1362,10 @@ def clean_role(body: dict[str, Any]) -> dict[str, Any] | None:
             "points": clamp_int(rule.get("points"), 0, 10000, 0),
             "days": clamp_int(rule.get("days"), 0, 365, 0),
         }
+    elif kind == "game_played":
+        game_id = str(rule.get("game") or "")
+        if game_id not in GAME_ROLE_IDS: return None
+        rule = {"type": "game_played", "game": game_id, "min": clamp_int(rule.get("min"), 1, 10000, 1)}
     elif kind == "og_verified":
         rule = {"type": "og_verified", "points": clamp_int(rule.get("points"), 0, 10000, 0)}
     elif kind == "min_points":
@@ -1809,7 +1860,12 @@ async def http_roles_check(request: web.Request) -> web.Response:
         try:
             if kind == "manual":
                 continue
-            if kind == "min_points":
+            if kind == "game_played":
+                count = game_play_count(discord_id, str(rule.get("game") or ""))
+                need = int(rule.get("min") or 1)
+                granted = count >= need
+                why = f"{count} recorded plays; needs {need}."
+            elif kind == "min_points":
                 need = int(rule.get("min") or 0)
                 granted = points >= need
                 why = f"{points} points, needs {need}."
@@ -2014,6 +2070,12 @@ async def http_points(request: web.Request) -> web.Response:
         balance = award(discord_id, delta, reason, kind)
     except Exception:
         return web.json_response({"ok": False, "error": "Not enough points."}, status=400)
+    if kind in {"earn","spend"}:
+        for game_id, needle in GAME_ROLE_REASONS.items():
+            expected = "spend" if game_id in {"slots","roulette"} else "earn"
+            if kind == expected and needle.lower() in reason.lower():
+                await check_recorded_game_roles(discord_id, game_id)
+                break
     weekly = int(profile_row(discord_id).get("weekly_points") or 0)
     return web.json_response({"ok": True, "points": balance, "weekly_points": weekly})
 
@@ -2561,6 +2623,7 @@ def analytics_label(range_key: str, start: datetime) -> str:
 
 
 def game_name(reason: str) -> str:
+    if "hex & match" in reason.lower(): return "Hex & Match"
     text = reason.lower()
     for needle, name in GAME_NAMES:
         if needle in text:
@@ -2910,6 +2973,8 @@ async def start_http() -> None:
     app.router.add_post("/v1/audience/draws", http_audience_draws)
     app.router.add_post("/v1/members", http_members)
     app.router.add_post("/v1/analytics", http_analytics)
+    import hex_http
+    hex_http.register(app, signature_ok, profile_row, supabase, grant_game_roles, award)
     app.router.add_post("/v1/games/slots", http_slots)
     app.router.add_post("/v1/games/roulette", http_roulette)
     runner = web.AppRunner(app)
