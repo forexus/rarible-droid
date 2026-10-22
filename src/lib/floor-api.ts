@@ -45,6 +45,7 @@ function asRule(raw: unknown): RoleRule {
       points: Number(rule.points) || 0,
     };
   }
+  if (type === "game_played") return { type: "game_played", game: String(rule.game || "hex-match"), min: Math.max(1, Number(rule.min) || 1) };
   if (type === "gacha") return { type: "gacha", min: Number(rule.min) || 1, points: Number(rule.points) || 0, days: Number(rule.days) || 0 };
   if (type === "og_verified") return { type: "og_verified", points: Number(rule.points) || 0 };
   if (type === "min_points") return { type: "min_points", min: Number(rule.min) || 1 };
@@ -56,7 +57,7 @@ function asRole(raw: unknown): RoleDef | null {
   const row = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
   if (!row) return null;
   const group = String(row.group || "");
-  if (group !== "gacha" && group !== "trader" && group !== "partner" && group !== "verified") return null;
+  if (group !== "gacha" && group !== "trader" && group !== "partner" && group !== "verified" && group !== "gaming") return null;
   const id = String(row.id || "");
   const name = String(row.name || "");
   if (!id || !name) return null;

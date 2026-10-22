@@ -1,12 +1,13 @@
 export type Suit = 0 | 1 | 2 | 3;
 export type Card = { r: number; s: Suit };
 
-export type RoleGroup = "gacha" | "trader" | "partner" | "verified";
+export type RoleGroup = "gacha" | "trader" | "partner" | "verified" | "gaming";
 
 export type NftChain = "ethereum" | "base" | "polygon" | "robinhood" | "solana";
 
 export type RoleRule =
   | { type: "manual" }
+  | { type: "game_played"; game: string; min: number }
   | { type: "allowlist"; addresses: string[] }
   | { type: "min_points"; min: number }
   | { type: "nft"; chain: NftChain; collection: string; min: number; points: number }

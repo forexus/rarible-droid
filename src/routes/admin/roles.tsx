@@ -9,7 +9,7 @@ import type { NftChain, RoleDef, RoleGroup, RoleRule } from "@/lib/types";
 
 export const Route = createFileRoute("/admin/roles")({ component: RolesPage });
 
-const groups: RoleGroup[] = ["gacha", "trader", "partner", "verified"];
+const groups: RoleGroup[] = ["gacha", "trader", "partner", "verified", "gaming"];
 const chains: { id: NftChain; label: string }[] = [
   { id: "ethereum", label: "Ethereum" },
   { id: "base", label: "Base" },
@@ -50,6 +50,7 @@ function RolesPage() {
     <div className="space-y-4">
       <Panel className="space-y-3">
         <h2 className="font-wordmark text-2xl">New role</h2>
+        <Button variant="ghost" onClick={() => setDraft({ ...blank(), name: "Halloween", group: "gaming", blurb: "Played Hex & Match during Halloween.", rule: { type: "game_played", game: "hex-match", min: 1 } })}>Halloween game role preset</Button>
         <p className="text-sm text-mute">NFT and gacha rules are checked against the wallets saved at onboarding. Points are awarded once, by the bot.</p>
         <Field label="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
         <label className="block text-sm">
@@ -107,6 +108,7 @@ function RoleCard({
   setRole: (memberId: string, roleId: string, value: boolean) => void;
 }) {
   const [rule, setRule] = useState(role.rule);
+  const [discordRoleId, setDiscordRoleId] = useState(role.discordRoleId);
   return (
     <Panel className="space-y-3">
       <div className="flex items-start justify-between gap-3">
@@ -131,8 +133,9 @@ function RoleCard({
           Remove
         </Button>
       </div>
+      <Field label="Discord role ID" value={discordRoleId} onChange={(e) => setDiscordRoleId(e.target.value.trim())} />
       <RuleEditor rule={rule} onChange={setRule} />
-      <Button onClick={() => void onSave({ ...role, rule })}>Save rule</Button>
+      <Button onClick={() => void onSave({ ...role, rule, discordRoleId })}>Save rule</Button>
       {rule.type === "manual" ? (
         <ul className="space-y-1">
           {members.filter((m) => m.id === "me" || /^\d{15,22}$/.test(m.discordId)).map((m) => (
@@ -145,7 +148,7 @@ function RoleCard({
           ))}
         </ul>
       ) : (
-        <p className="text-xs text-mute">Members use Check roles. The bot reads the wallet and writes the result.</p>
+        <p className="text-xs text-mute">Game roles are checked after validated play. Check roles on the profile retries pending grants. Wallet rules keep their existing checks.</p>
       )}
     </Panel>
   );
@@ -159,6 +162,7 @@ function RuleEditor({ rule, onChange }: { rule: RoleRule; onChange: (rule: RoleR
         value={rule.type}
         onChange={(e) => {
           const type = e.target.value;
+          if (type === "game_played") onChange({ type: "game_played", game: "hex-match", min: 1 });
           if (type === "manual") onChange({ type: "manual" });
           if (type === "min_points") onChange({ type: "min_points", min: 100 });
           if (type === "allowlist") onChange({ type: "allowlist", addresses: [] });
@@ -168,12 +172,20 @@ function RuleEditor({ rule, onChange }: { rule: RoleRule; onChange: (rule: RoleR
         }}
       >
         <option value="manual">Manual</option>
+        <option value="game_played">Played a game</option>
         <option value="min_points">Minimum points</option>
         <option value="allowlist">Wallet allowlist</option>
         <option value="nft">NFT holding</option>
         <option value="gacha">Rare gacha pulls</option>
         <option value="og_verified">OG Rarible yellow check</option>
       </select>
+      {rule.type === "game_played" ? (<>
+        <label className="block text-sm"><span className="mb-1 block text-mute">Game</span><select className="min-h-11 w-full rounded-lg border border-line bg-ink px-3" value={rule.game} onChange={(e) => onChange({ ...rule, game: e.target.value })}>
+          {[["hex-match","Hex & Match"],["klondike","Solitaire"],["freecell","FreeCell"],["tripeaks","TriPeaks Solitaire"],["snakes","R-Snakes"],["bust-a-bot","Bust-A-Bot"],["orbit","Orbit Rush"],["mint-rush","Mint Rush+"],["r-hunt","R-Hunt"],["slots","Rarible Slots"],["roulette","Roulette"]].map(([id,label]) => <option value={id} key={id}>{label}</option>)}
+        </select></label>
+        <Field label="Minimum recorded plays" type="number" min={1} max={10000} value={rule.min} onChange={(e) => onChange({ ...rule, min: Math.max(1, Math.min(10000, Number(e.target.value) || 1)) })} />
+        <p className="text-xs text-mute">Hex & Match counts the first valid swap on each attempt, not opening the page. Other games use their recorded game rewards or wagers. Enter the existing Discord role ID above. The bot needs Manage Roles and a higher role position.</p>
+      </>) : null}
       {rule.type === "min_points" ? (
         <Field label="Minimum points" type="number" value={rule.min} onChange={(e) => onChange({ type: "min_points", min: Number(e.target.value) })} />
       ) : null}

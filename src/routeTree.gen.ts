@@ -33,6 +33,7 @@ import { Route as PlayIndexRouteImport } from './routes/play/index'
 import { Route as PlayBlackjackRouteImport } from './routes/play/blackjack'
 import { Route as PlayBustABotRouteImport } from './routes/play/bust-a-bot'
 import { Route as PlayFreecellRouteImport } from './routes/play/freecell'
+import { Route as PlayHexMatchRouteImport } from './routes/play/hex-match'
 import { Route as PlayKlondikeRouteImport } from './routes/play/klondike'
 import { Route as PlayMintRushRouteImport } from './routes/play/mint-rush'
 import { Route as PlayOrbitRouteImport } from './routes/play/orbit'
@@ -164,6 +165,11 @@ const PlayFreecellRoute = PlayFreecellRouteImport.update({
   path: '/play/freecell',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayHexMatchRoute = PlayHexMatchRouteImport.update({
+  id: '/play/hex-match',
+  path: '/play/hex-match',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayKlondikeRoute = PlayKlondikeRouteImport.update({
   id: '/play/klondike',
   path: '/play/klondike',
@@ -238,6 +244,7 @@ export interface FileRoutesByFullPath {
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/freecell': typeof PlayFreecellRoute
+  '/play/hex-match': typeof PlayHexMatchRoute
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/mint-rush': typeof PlayMintRushRoute
   '/play/orbit': typeof PlayOrbitRoute
@@ -273,6 +280,7 @@ export interface FileRoutesByTo {
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/freecell': typeof PlayFreecellRoute
+  '/play/hex-match': typeof PlayHexMatchRoute
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/mint-rush': typeof PlayMintRushRoute
   '/play/orbit': typeof PlayOrbitRoute
@@ -310,6 +318,7 @@ export interface FileRoutesById {
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/freecell': typeof PlayFreecellRoute
+  '/play/hex-match': typeof PlayHexMatchRoute
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/mint-rush': typeof PlayMintRushRoute
   '/play/orbit': typeof PlayOrbitRoute
@@ -348,6 +357,7 @@ export interface FileRouteTypes {
     | '/play/blackjack'
     | '/play/bust-a-bot'
     | '/play/freecell'
+    | '/play/hex-match'
     | '/play/klondike'
     | '/play/mint-rush'
     | '/play/orbit'
@@ -383,6 +393,7 @@ export interface FileRouteTypes {
     | '/play/blackjack'
     | '/play/bust-a-bot'
     | '/play/freecell'
+    | '/play/hex-match'
     | '/play/klondike'
     | '/play/mint-rush'
     | '/play/orbit'
@@ -419,6 +430,7 @@ export interface FileRouteTypes {
     | '/play/blackjack'
     | '/play/bust-a-bot'
     | '/play/freecell'
+    | '/play/hex-match'
     | '/play/klondike'
     | '/play/mint-rush'
     | '/play/orbit'
@@ -445,6 +457,7 @@ export interface RootRouteChildren {
   PlayBlackjackRoute: typeof PlayBlackjackRoute
   PlayBustABotRoute: typeof PlayBustABotRoute
   PlayFreecellRoute: typeof PlayFreecellRoute
+  PlayHexMatchRoute: typeof PlayHexMatchRoute
   PlayKlondikeRoute: typeof PlayKlondikeRoute
   PlayMintRushRoute: typeof PlayMintRushRoute
   PlayOrbitRoute: typeof PlayOrbitRoute
@@ -628,6 +641,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayFreecellRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/hex-match': {
+      id: '/play/hex-match'
+      path: '/play/hex-match'
+      fullPath: '/play/hex-match'
+      preLoaderRoute: typeof PlayHexMatchRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/play/klondike': {
       id: '/play/klondike'
       path: '/play/klondike'
@@ -747,6 +767,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlayBlackjackRoute: PlayBlackjackRoute,
   PlayBustABotRoute: PlayBustABotRoute,
   PlayFreecellRoute: PlayFreecellRoute,
+  PlayHexMatchRoute: PlayHexMatchRoute,
   PlayKlondikeRoute: PlayKlondikeRoute,
   PlayMintRushRoute: PlayMintRushRoute,
   PlayOrbitRoute: PlayOrbitRoute,

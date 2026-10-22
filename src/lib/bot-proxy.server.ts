@@ -5,6 +5,7 @@ const ROUTES = new Set([
   "GET /v1/leaderboard",
   "POST /v1/leaderboard/roll",
   "POST /v1/access",
+  "POST /v1/games/hex-match",
   "POST /v1/avatar",
   "POST /v1/join",
   "POST /v1/roles/save",

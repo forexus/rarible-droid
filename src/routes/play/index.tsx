@@ -5,7 +5,7 @@ import { warmCards } from "@/components/playing-card";
 
 export const Route = createFileRoute("/play/")({ component: PlayPage });
 
-type Card = { href: string; title: string; copy: string; video?: string; webm?: string; poster?: string };
+type Card = { href: string; title: string; copy: string; video?: string; webm?: string; poster?: string; hidden?: boolean };
 
 const promo = (id: string): Pick<Card, "video" | "webm" | "poster"> => ({
   video: `/game-promos/media/${id}.mp4`,
@@ -14,6 +14,15 @@ const promo = (id: string): Pick<Card, "video" | "webm" | "poster"> => ({
 });
 
 const originals = [
+  {
+    href: "/play/hex-match",
+    title: "Hex & Match",
+    copy: "Halloween crystals. Spectral chains. Clear levels to earn points.",
+    poster: "/games/hex-match/assets/game-card.jpg",
+    video: "/games/hex-match/assets/Hex-and-Match-promo.mp4",
+    webm: "/games/hex-match/assets/Hex-and-Match-promo.webm",
+    hidden: true,
+  },
   {
     href: "/play/snakes",
     title: "R-Snakes",
@@ -74,7 +83,7 @@ function Group({ title, items }: { title: string; items: readonly Card[] }) {
     <section className="mb-8">
       <h2 className="font-wordmark text-xl text-volt">{title}</h2>
       <div className="mt-3 grid gap-3 sm:grid-cols-2">
-        {items.map((g) => (
+        {items.filter((g) => !g.hidden).map((g) => (
           <Link key={g.href} to={g.href} className="overflow-hidden rounded-card border border-line bg-ink-2 hover:border-volt">
             {g.poster ? <CardPreview video={g.video} webm={"webm" in g ? g.webm : undefined} poster={g.poster} /> : null}
             <span className="block p-4">
