@@ -1,6 +1,21 @@
 /** One hundred Rarible Points lock one raffle ticket. */
 export const TICKET_COST = 100;
 
+/** Used when a raffle was opened before each draw had its own cap. */
+export const MAX_TICKETS = 20;
+
+export function raffleRoleIds(raffle: { roleId?: string; roleIds?: string[] }): string[] {
+  const listed = Array.isArray(raffle.roleIds) ? raffle.roleIds.map((id) => id.trim()).filter(Boolean) : [];
+  if (listed.length) return [...new Set(listed)];
+  return raffle.roleId ? [raffle.roleId] : [];
+}
+
+export function raffleCap(raffle: { maxTickets?: number }): number {
+  const n = Math.trunc(Number(raffle.maxTickets));
+  if (!Number.isFinite(n) || n < 1) return MAX_TICKETS;
+  return Math.min(100, n);
+}
+
 /** Two independent draws: shuffle, then an index into the shuffled order. */
 
 function randBelow(n: number): number {

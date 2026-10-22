@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { Avatar, Button } from "@/components/bits";
 import { NeedLink, Shell } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
-import { TICKET_COST } from "@/lib/raffle";
+import { raffleCap, raffleRoleIds, TICKET_COST } from "@/lib/raffle";
 import { banActive, useFloor, useMe } from "@/lib/store";
 import type { Member, Raffle } from "@/lib/types";
 import { hasWallet } from "@/lib/wallets";
@@ -53,7 +53,7 @@ function RafflesPage() {
         One hundred points locks one ticket. Press to enter. Press again before the clock dies to add more. When it hits zero the tickets are shuffled, then one number is drawn.
       </p>
       <NeedLink>
-        <div className="mt-6 grid items-start gap-4 md:grid-cols-3">
+        <div className="mt-6 grid items-stretch gap-4 md:grid-cols-3">
           {live.map((raffle) => (
             <Machine
               key={raffle.id}
@@ -62,7 +62,8 @@ function RafflesPage() {
               me={me}
               now={now}
               linked={linked}
-              roleName={roles.find((role) => role.id === raffle.roleId)?.name ?? ""}
+              roleNames={raffleRoleIds(raffle).map((id) => roles.find((role) => role.id === id)?.name || "a role")}
+              cap={raffleCap(raffle)}
               afford={afford}
               onBuy={(n) => {
                 const res = buy(raffle.id, n);
@@ -73,7 +74,7 @@ function RafflesPage() {
             />
           ))}
           {Array.from({ length: Math.max(0, 3 - live.length) }, (_, i) => (
-            <article key={`idle-${i}`} className="rounded-2xl border border-dashed border-line bg-ink-2 p-3.5 opacity-70">
+            <article key={`idle-${i}`} className="flex flex-col rounded-2xl border border-dashed border-line bg-ink-2 p-3.5">
               <p className="text-center text-[11px] font-semibold tracking-[0.18em] text-volt">SLOT {live.length + i + 1}</p>
               <div className="mt-2 grid aspect-square place-items-center rounded-xl border border-line bg-ink">
                 <span className="font-wordmark text-2xl text-mute">Open</span>
@@ -86,10 +87,10 @@ function RafflesPage() {
         <section className="mt-6 rounded-card border border-line bg-ink-2 p-4">
           <h2 className="font-wordmark text-2xl">House rules</h2>
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
-            <Rule title="Tickets" copy={`${formatPts(TICKET_COST)} points buy one ticket. Points leave your stack when you press.`} />
+            <Rule title="Tickets" copy={`${formatPts(TICKET_COST)} points buy one ticket. Each raffle sets how many one person can hold. Points leave your stack when you press.`} />
             <Rule title="Press" copy="Tickets lock when you press. Press again before the clock dies to add more." />
             <Rule title="Draw" copy="At zero the tickets are shuffled, then one index is drawn. That collector wins." />
-            <Rule title="Gate" copy="A machine can ask for a role. Roles are checked against the wallet you saved." />
+            <Rule title="Gate" copy="A machine can ask for one or more roles. You need every role it lists." />
             <Rule title="Prize" copy="Staff sends the NFT, then releases the machine. Three raffles run at once." />
           </div>
         </section>
@@ -113,7 +114,8 @@ function Machine({
   me,
   now,
   linked,
-  roleName,
+  roleNames,
+  cap,
   afford,
   onBuy,
 }: {
@@ -122,18 +124,20 @@ function Machine({
   me: Member | undefined;
   now: number;
   linked: boolean;
-  roleName: string;
+  roleNames: string[];
+  cap: number;
   afford: number;
   onBuy: (n: number) => void;
 }) {
   const drawn = raffle.status === "drawn";
   const mine = raffle.entries.filter((e) => e.memberId === "me");
+  const room = Math.max(0, cap - mine.length);
   const winner = members.find((m) => m.id === raffle.draw?.winnerId);
-  const gated = Boolean(raffle.roleId);
-  const hasRole = !gated || Boolean(me?.roles[raffle.roleId]);
+  const gated = roleNames.length > 0;
+  const hasRole = !gated || raffleRoleIds(raffle).every((id) => Boolean(me?.roles[id]));
   const ready = linked && Boolean(me?.discordId) && hasWallet(me ?? {}) && !banActive(me) && hasRole;
   const [n, setN] = useState(1);
-  const count = Math.min(Math.max(1, n), Math.max(1, afford));
+  const count = Math.min(Math.max(1, n), Math.max(1, Math.min(afford, room || 1)));
   const left = raffle.endsAt - now;
 
   const groups = new Map<string, number>();
@@ -150,11 +154,12 @@ function Machine({
     label = "Add a wallet";
     blocked = "wallets";
   } else if (banActive(me)) label = "Paused";
-  else if (!hasRole) label = roleName ? `Need ${roleName}` : "Need a role";
+  else if (!hasRole) label = roleNames.length ? `Need ${roleNames.join(", ")}` : "Need a role";
+  else if (room < 1) label = `${cap} ticket cap`;
   else if (afford < 1) label = `Need ${formatPts(TICKET_COST)} pts`;
   else if (mine.length > 0) label = "Add tickets";
 
-  const canPress = !drawn && ready && afford >= 1 && left > 0;
+  const canPress = !drawn && ready && afford >= 1 && room >= 1 && left > 0;
 
   return (
     <article className={`relative rounded-2xl border bg-ink-2 p-3.5 max-md:pr-16 ${drawn ? "border-volt" : "border-volt/40"}`}>
@@ -188,13 +193,13 @@ function Machine({
           </a>
         ) : null}
         {raffle.detail ? <p className="mt-1 line-clamp-3 text-sm text-mute">{raffle.detail}</p> : null}
-        {gated ? <p className="mt-1 text-xs text-volt">Role · {roleName || "removed"}</p> : null}
+        {gated ? <p className="mt-1 text-xs text-volt">Needs {roleNames.join(" · ")}</p> : null}
       </div>
       <dl className="mt-3 space-y-1 font-mono text-xs">
         <Row k="Clock" v={drawn ? "DRAWN" : left > 0 ? fmtTime(left) : "00:00"} />
         <Row k="Joined" v={String(groups.size)} />
         <Row k="Tickets" v={String(raffle.entries.length)} />
-        <Row k="You" v={mine.length > 0 ? `${mine.length} tickets` : "—"} />
+        <Row k="You" v={mine.length > 0 ? `${mine.length}/${cap}` : `0/${cap}`} />
       </dl>
       {canPress ? (
         <div className="mt-3 flex items-center gap-2">
@@ -202,7 +207,7 @@ function Machine({
             −
           </button>
           <span className="min-w-16 text-center text-sm">{count} · {formatPts(count * TICKET_COST)}</span>
-          <button type="button" className="min-h-11 min-w-11 rounded-lg border border-line" onClick={() => setN(Math.min(afford, count + 1))} aria-label="More tickets">
+          <button type="button" className="min-h-11 min-w-11 rounded-lg border border-line" onClick={() => setN(Math.min(afford, room, count + 1))} aria-label="More tickets">
             +
           </button>
         </div>

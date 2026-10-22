@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Button, Field, Panel } from "@/components/bits";
+import { Avatar, Button, Field, Panel } from "@/components/bits";
 import { uid } from "@/lib/cards";
-import { deleteRoleRemote, saveRoleRemote } from "@/lib/floor-api";
+import { deleteRoleRemote, listMembers, roleCensus, saveRoleRemote } from "@/lib/floor-api";
 import { useFloor } from "@/lib/store";
 import type { NftChain, RoleDef, RoleGroup, RoleRule } from "@/lib/types";
 
@@ -17,9 +17,45 @@ const chains: { id: NftChain; label: string }[] = [
   { id: "robinhood", label: "Robinhood" },
   { id: "solana", label: "Solana" },
 ];
+const games: Record<string, string> = {
+  "hex-match": "Hex & Match",
+  klondike: "Solitaire",
+  freecell: "FreeCell",
+  tripeaks: "TriPeaks Solitaire",
+  snakes: "R-Snakes",
+  "bust-a-bot": "Bust-A-Bot",
+  orbit: "Orbit Rush",
+  "mint-rush": "Mint Rush+",
+  "r-hunt": "R-Hunt",
+  slots: "Rarible Slots",
+  roulette: "Roulette",
+};
+
+type Holder = { discordId: string; username: string; avatarUrl: string };
+type Census = { total: number; people: Holder[] };
 
 function blank(): RoleDef {
   return { id: "", group: "gacha", name: "", blurb: "", badge: false, discordRoleId: "", rule: { type: "manual" } };
+}
+
+function chainLabel(id: NftChain): string {
+  return chains.find((chain) => chain.id === id)?.label ?? id;
+}
+
+function shortAddress(value: string): string {
+  const text = value.trim();
+  if (text.length <= 14) return text;
+  return `${text.slice(0, 6)}…${text.slice(-4)}`;
+}
+
+function ruleFacts(rule: RoleRule): { title: string; detail: string } {
+  if (rule.type === "manual") return { title: "Manual", detail: "Staff turns this on for a member." };
+  if (rule.type === "game_played") return { title: "Played a game", detail: `${games[rule.game] ?? rule.game} · ${rule.min} recorded play${rule.min === 1 ? "" : "s"}` };
+  if (rule.type === "min_points") return { title: "Points", detail: `${rule.min} points or more` };
+  if (rule.type === "allowlist") return { title: "Allowlist", detail: `${rule.addresses.length} wallet${rule.addresses.length === 1 ? "" : "s"}` };
+  if (rule.type === "nft") return { title: "NFT holding", detail: `${rule.min} on ${chainLabel(rule.chain)}${rule.collection ? ` · ${shortAddress(rule.collection)}` : ""}${rule.points ? ` · ${rule.points} pts once` : ""}` };
+  if (rule.type === "gacha") return { title: "Rare gacha", detail: `${rule.min} rare pull${rule.min === 1 ? "" : "s"}${rule.days ? ` in the last ${rule.days} days` : ""}${rule.points ? ` · ${rule.points} pts once` : ""}` };
+  return { title: "OG Rarible", detail: `Yellow verified check${rule.points ? ` · ${rule.points} pts once` : ""}` };
 }
 
 function RolesPage() {
@@ -30,6 +66,36 @@ function RolesPage() {
   const setRole = useFloor((s) => s.setRole);
   const [draft, setDraft] = useState<RoleDef>(blank());
   const [busy, setBusy] = useState(false);
+  const [census, setCensus] = useState<Record<string, Census>>({});
+  const roleKey = roles.map((role) => role.id).join("|");
+
+  useEffect(() => {
+    const ids = roleKey ? roleKey.split("|").filter(Boolean) : [];
+    if (!ids.length) return;
+    let on = true;
+    void (async () => {
+      const remote = await roleCensus(ids);
+      if (!on) return;
+      if (remote.ok) {
+        setCensus(remote.census);
+        return;
+      }
+      const next: Record<string, Census> = {};
+      for (const id of ids) {
+        const res = await listMembers({ page: 1, size: 10, role: id });
+        if (!on) return;
+        if (!res.ok) continue;
+        next[id] = {
+          total: res.total,
+          people: res.members.slice(0, 6).map((member) => ({ discordId: member.discordId, username: member.username, avatarUrl: member.avatarUrl })),
+        };
+        setCensus({ ...next });
+      }
+    })();
+    return () => {
+      on = false;
+    };
+  }, [roleKey]);
 
   async function commit(role: RoleDef): Promise<boolean> {
     const id = role.id || uid(role.group);
@@ -46,8 +112,22 @@ function RolesPage() {
     return true;
   }
 
+  const grants = Object.values(census).reduce((sum, row) => sum + row.total, 0);
+
   return (
     <div className="space-y-4">
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Panel>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-volt">Roles</p>
+          <p className="mt-1 font-wordmark text-4xl">{roles.length}</p>
+          <p className="text-sm text-mute">Rules that can grant a Discord role.</p>
+        </Panel>
+        <Panel>
+          <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-volt">Holders</p>
+          <p className="mt-1 font-wordmark text-4xl">{Object.keys(census).length ? grants : "—"}</p>
+          <p className="text-sm text-mute">Saved accounts with the role. Someone with two roles counts twice.</p>
+        </Panel>
+      </div>
       <Panel className="space-y-3">
         <h2 className="font-wordmark text-2xl">New role</h2>
         <Button variant="ghost" onClick={() => setDraft({ ...blank(), name: "Halloween", group: "gaming", blurb: "Played Hex & Match during Halloween.", rule: { type: "game_played", game: "hex-match", min: 1 } })}>Halloween game role preset</Button>
@@ -88,7 +168,7 @@ function RolesPage() {
         </Button>
       </Panel>
       {roles.map((role) => (
-        <RoleCard key={role.id} role={role} onSave={commit} onRemove={remove} members={members} setRole={setRole} />
+        <RoleCard key={role.id} role={role} census={census[role.id]} onSave={commit} onRemove={remove} members={members} setRole={setRole} />
       ))}
     </div>
   );
@@ -96,12 +176,14 @@ function RolesPage() {
 
 function RoleCard({
   role,
+  census,
   onSave,
   onRemove,
   members,
   setRole,
 }: {
   role: RoleDef;
+  census?: Census;
   onSave: (role: RoleDef) => Promise<boolean>;
   onRemove: (id: string) => void;
   members: { id: string; name: string; discordId: string; roles: Record<string, boolean> }[];
@@ -109,15 +191,54 @@ function RoleCard({
 }) {
   const [rule, setRule] = useState(role.rule);
   const [discordRoleId, setDiscordRoleId] = useState(role.discordRoleId);
+  const [open, setOpen] = useState(false);
+  const facts = ruleFacts(role.rule);
+  const holders = census?.total;
   return (
-    <Panel className="space-y-3">
-      <div className="flex items-start justify-between gap-3">
-        <div>
-          <p className="text-xs uppercase tracking-widest text-volt">{role.group}</p>
-          <h3 className="font-wordmark text-2xl">{role.name}</h3>
-          <p className="text-sm text-mute">{role.blurb}</p>
-          <p className="text-xs text-mute">Rule {rule.type}{role.discordRoleId ? ` · Discord ${role.discordRoleId}` : ""}</p>
+    <article className="overflow-hidden rounded-card border border-line bg-ink-2">
+      <div className="flex items-start justify-between gap-4 p-4">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-volt">{role.group}</p>
+            {role.badge ? <span className="rounded-full border border-volt px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-volt">Badge</span> : null}
+          </div>
+          <h3 className="mt-1 truncate font-wordmark text-3xl">{role.name}</h3>
+          {role.blurb ? <p className="mt-1 max-w-xl text-sm text-mute">{role.blurb}</p> : null}
         </div>
+        <div className="shrink-0 rounded-xl border border-volt/50 bg-ink px-4 py-2 text-right">
+          <p className="font-wordmark text-4xl leading-none text-volt">{holders === undefined ? "—" : holders}</p>
+          <p className="mt-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-mute">{holders === 1 ? "Holder" : "Holders"}</p>
+        </div>
+      </div>
+      <dl className="grid border-y border-line sm:grid-cols-3">
+        <div className="border-b border-line px-4 py-3 sm:border-b-0 sm:border-r">
+          <dt className="text-[10px] font-semibold uppercase tracking-[0.16em] text-mute">Rule</dt>
+          <dd className="mt-1 text-sm">{facts.title}</dd>
+        </div>
+        <div className="border-b border-line px-4 py-3 sm:border-b-0 sm:border-r">
+          <dt className="text-[10px] font-semibold uppercase tracking-[0.16em] text-mute">Unlock</dt>
+          <dd className="mt-1 text-sm">{facts.detail}</dd>
+        </div>
+        <div className="px-4 py-3">
+          <dt className="text-[10px] font-semibold uppercase tracking-[0.16em] text-mute">Discord role</dt>
+          <dd className="mt-1 break-all font-mono text-sm">{role.discordRoleId || "Not linked"}</dd>
+        </div>
+      </dl>
+      {census && census.people.length ? (
+        <div className="flex items-center gap-3 px-4 pt-4">
+          <div className="flex -space-x-2">
+            {census.people.map((person) => (
+              <Avatar key={person.discordId} seed={person.discordId} url={person.avatarUrl || null} className="h-8 w-8 ring-2 ring-ink-2" />
+            ))}
+          </div>
+          <p className="min-w-0 truncate text-xs text-mute">
+            {census.people.map((person) => person.username).join(", ")}
+            {holders !== undefined && holders > census.people.length ? ` · +${holders - census.people.length} more` : ""}
+          </p>
+        </div>
+      ) : null}
+      <div className="flex flex-wrap gap-2 p-4">
+        <Button variant="ghost" onClick={() => setOpen((value) => !value)}>{open ? "Close" : "Edit rule"}</Button>
         <Button
           variant="ghost"
           onClick={() => {
@@ -133,24 +254,28 @@ function RoleCard({
           Remove
         </Button>
       </div>
-      <Field label="Discord role ID" value={discordRoleId} onChange={(e) => setDiscordRoleId(e.target.value.trim())} />
-      <RuleEditor rule={rule} onChange={setRule} />
-      <Button onClick={() => void onSave({ ...role, rule, discordRoleId })}>Save rule</Button>
-      {rule.type === "manual" ? (
-        <ul className="space-y-1">
-          {members.filter((m) => m.id === "me" || /^\d{15,22}$/.test(m.discordId)).map((m) => (
-            <li key={m.id} className="flex items-center justify-between text-sm">
-              <span>{m.name}</span>
-              <button type="button" className="min-h-11 px-2 text-volt" onClick={() => setRole(m.id, role.id, !m.roles[role.id])}>
-                {m.roles[role.id] ? "On" : "Off"}
-              </button>
-            </li>
-          ))}
-        </ul>
-      ) : (
-        <p className="text-xs text-mute">Game roles are checked after validated play. Check roles on the profile retries pending grants. Wallet rules keep their existing checks.</p>
-      )}
-    </Panel>
+      {open ? (
+        <div className="space-y-3 border-t border-line p-4">
+          <Field label="Discord role ID" value={discordRoleId} onChange={(e) => setDiscordRoleId(e.target.value.trim())} />
+          <RuleEditor rule={rule} onChange={setRule} />
+          <Button onClick={() => void onSave({ ...role, rule, discordRoleId })}>Save rule</Button>
+          {rule.type === "manual" ? (
+            <ul className="space-y-1">
+              {members.filter((m) => m.id === "me" || /^\d{15,22}$/.test(m.discordId)).map((m) => (
+                <li key={m.id} className="flex items-center justify-between text-sm">
+                  <span>{m.name}</span>
+                  <button type="button" className="min-h-11 px-2 text-volt" onClick={() => setRole(m.id, role.id, !m.roles[role.id])}>
+                    {m.roles[role.id] ? "On" : "Off"}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          ) : (
+            <p className="text-xs text-mute">Game roles are checked after validated play. Check roles on the profile retries pending grants. Wallet rules keep their existing checks.</p>
+          )}
+        </div>
+      ) : null}
+    </article>
   );
 }
 

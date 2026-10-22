@@ -106,6 +106,8 @@ def setup(s):
     if s['goals']['drops']:
         for i in (2,5): s['board'][i]={'c':-1,'s':'d'};s['chain'][i]=s['ice'][i]=0
     if not hint(s): shuffle(s)
+    if int(s.get('inventory', {}).get('moves') or 0) < 1:
+        s.setdefault('inventory', {})['moves'] = 1
 
 def create(seed=123456, now=None):
     s={'rng':seed&0xffffffff, 'level':1, 'score':0, 'lives':5, 'refillAt':0,
@@ -255,9 +257,26 @@ def combine(s,a,b,frames):
     else:
         blast(s,{i for i in range(64) if i//8==b//8 or i%8==b%8},frames,combo=2)
 
+def ensure_move_charge(s):
+    # A new board starts with one +5. Using it locks the booster until the next board.
+    inv = s.setdefault('inventory', {'hammer': 2, 'shuffle': 1, 'moves': 1, 'erase': 1})
+    if not s.get('extra_used') and int(inv.get('moves') or 0) < 1:
+        inv['moves'] = 1
+
 def act(old,action,payload=None,now=None):
     s=deepcopy(old);refill_lives(s,now);payload=payload or {};frames=[];reward=0;participation=0
+    ensure_move_charge(s)
     if action=='state':return s,frames,0,0
+    if action=='new':
+        # A reload or a return to the page starts a new run. Lives stay, so a refresh cannot refill them.
+        s['level']=1
+        s['score']=0
+        s['inventory']={'hammer':2,'shuffle':1,'moves':1,'erase':1}
+        if int(s.get('lives') or 0)<=0:
+            s['phase']='waiting'
+            return s,frames,0,0
+        setup(s)
+        return s,[snap(s,'deal')],0,0
     if action=='next':
         if s['phase']!='won':raise ValueError('Finish this level first.')
         s['level']+=1;setup(s);return s,[snap(s,'deal')],0,0
@@ -266,6 +285,8 @@ def act(old,action,payload=None,now=None):
         if s['phase']=='out':
             if s['lives']==5:s['refillAt']=int(time.time() if now is None else now)+1800
             s['lives']=max(0,s['lives']-1)
+        s['score']=0
+        s['level']=1
         if not s['lives']:s['phase']='waiting'
         else:setup(s)
         return s,[snap(s,'deal')],0,0

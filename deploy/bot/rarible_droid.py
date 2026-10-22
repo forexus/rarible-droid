@@ -435,9 +435,9 @@ async def raffle_list(interaction: discord.Interaction) -> None:
     await interaction.response.send_message("\n".join(f"{r['title']} — {r['prize']}" for r in rows))
 
 
-@raffle_group.command(name="buy", description="Spend 1 point per ticket")
-@app_commands.describe(raffle_id="Raffle id", count="Tickets, 1 to 50")
-async def raffle_buy(interaction: discord.Interaction, raffle_id: str, count: app_commands.Range[int, 1, 50]) -> None:
+@raffle_group.command(name="buy", description="Spend 1 point per ticket, 20 max")
+@app_commands.describe(raffle_id="Raffle id", count="Tickets, 1 to 20")
+async def raffle_buy(interaction: discord.Interaction, raffle_id: str, count: app_commands.Range[int, 1, 20]) -> None:
     if not limited(f"raffle:{interaction.user.id}"):
         await interaction.response.send_message("Slow down a moment.", ephemeral=True)
         return
@@ -446,6 +446,22 @@ async def raffle_buy(interaction: discord.Interaction, raffle_id: str, count: ap
         await interaction.response.send_message("Buying tickets needs Supabase. The site demo can still sell them locally.", ephemeral=True)
         return
     ensure_profile(interaction.user)
+    held_rows = (
+        sb_client.table("raffle_tickets")
+        .select("ticket", count="exact")
+        .eq("raffle_id", raffle_id)
+        .eq("discord_id", str(interaction.user.id))
+        .limit(1)
+        .execute()
+    )
+    held = int(held_rows.count or 0)
+    if held + int(count) > 20:
+        left = max(0, 20 - held)
+        await interaction.response.send_message(
+            "You already have 20 tickets on this raffle." if left == 0 else f"20 tickets is the limit. You can buy {left} more.",
+            ephemeral=True,
+        )
+        return
     try:
         award(str(interaction.user.id), -int(count), f"Raffle {raffle_id}", "spend")
     except Exception:
@@ -2874,31 +2890,54 @@ def member_page(page: int, size: int, role_id: str, query: str) -> dict[str, Any
             rows = [row for row in rows if needle in str(row.get("username") or "").lower() or needle in str(row.get("discord_id") or "")]
         rows.sort(key=lambda row: str(row.get("username") or "").lower())
         return {"total": len(rows), "members": [_public_member(row, []) for row in rows[start : start + size]]}
-    holders: list[str] | None = None
     if role_id:
-        granted = (
-            client_db.table("user_roles")
-            .select("discord_id")
-            .eq("role_id", role_id)
-            .eq("granted", True)
-            .limit(1000)
-            .execute()
-            .data
-            or []
-        )
-        holders = [str(row.get("discord_id")) for row in granted if str(row.get("discord_id") or "").isdigit()]
-        if not holders:
-            return {"total": 0, "members": []}
+        return _members_for_role(client_db, role_id, start, size, query)
     request = client_db.table("profiles").select(
         "discord_id,username,avatar_url,country,points,weekly_points,wallet,wallet_evm,wallet_sol",
         count="exact",
     )
-    if holders is not None:
-        request = request.in_("discord_id", holders)
     if query:
         request = request.or_(f"username.ilike.%{query}%,discord_id.ilike.%{query}%")
     found = request.order("username").range(start, start + size - 1).execute()
-    rows = found.data or []
+    return _members_from_profiles(client_db, found.data or [], int(found.count or 0))
+
+
+def _members_for_role(client_db: Any, role_id: str, start: int, size: int, query: str) -> dict[str, Any]:
+    counted = (
+        client_db.table("user_roles")
+        .select("discord_id", count="exact")
+        .eq("role_id", role_id)
+        .eq("granted", True)
+        .limit(1)
+        .execute()
+    )
+    total = int(counted.count or 0)
+    if not total:
+        return {"total": 0, "members": []}
+    grant_rows = (
+        client_db.table("user_roles")
+        .select("discord_id")
+        .eq("role_id", role_id)
+        .eq("granted", True)
+        .range(start, start + size - 1)
+        .execute()
+        .data
+        or []
+    )
+    ids = [str(row.get("discord_id")) for row in grant_rows if str(row.get("discord_id") or "").isdigit()]
+    if not ids:
+        return {"total": total, "members": []}
+    request = client_db.table("profiles").select(
+        "discord_id,username,avatar_url,country,points,weekly_points,wallet,wallet_evm,wallet_sol",
+    ).in_("discord_id", ids)
+    if query:
+        request = request.or_(f"username.ilike.%{query}%,discord_id.ilike.%{query}%")
+    found = {str(row.get("discord_id")): row for row in (request.execute().data or [])}
+    rows = [found[discord_id] for discord_id in ids if discord_id in found]
+    return _members_from_profiles(client_db, rows, total if not query else len(rows))
+
+
+def _members_from_profiles(client_db: Any, rows: list[dict[str, Any]], total: int) -> dict[str, Any]:
     ids = [str(row.get("discord_id")) for row in rows if str(row.get("discord_id") or "").isdigit()]
     grants: dict[str, list[str]] = {}
     if ids:
@@ -2917,10 +2956,61 @@ def member_page(page: int, size: int, role_id: str, query: str) -> dict[str, Any
             role_rows = []
         for row in role_rows:
             grants.setdefault(str(row.get("discord_id")), []).append(str(row.get("role_id") or ""))
-    return {
-        "total": int(found.count or 0),
-        "members": [_public_member(row, grants.get(str(row.get("discord_id")), [])) for row in rows],
-    }
+    return {"total": total, "members": [_public_member(row, grants.get(str(row.get("discord_id")), [])) for row in rows]}
+
+
+def role_census(role_ids: list[str]) -> dict[str, Any]:
+    client_db = supabase()
+    counts: dict[str, int] = {}
+    samples: dict[str, list[str]] = {}
+    if client_db is None:
+        return {"counts": {role_id: 0 for role_id in role_ids}, "people": {role_id: [] for role_id in role_ids}}
+    for role_id in role_ids:
+        counted = (
+            client_db.table("user_roles")
+            .select("discord_id", count="exact")
+            .eq("role_id", role_id)
+            .eq("granted", True)
+            .limit(1)
+            .execute()
+        )
+        counts[role_id] = int(counted.count or 0)
+        sample = (
+            client_db.table("user_roles")
+            .select("discord_id")
+            .eq("role_id", role_id)
+            .eq("granted", True)
+            .limit(6)
+            .execute()
+            .data
+            or []
+        )
+        samples[role_id] = [str(row.get("discord_id")) for row in sample if str(row.get("discord_id") or "").isdigit()]
+    wanted = list(dict.fromkeys(discord_id for ids in samples.values() for discord_id in ids))[:80]
+    profiles: dict[str, dict[str, Any]] = {}
+    if wanted:
+        rows = (
+            client_db.table("profiles")
+            .select("discord_id,username,avatar_url")
+            .in_("discord_id", wanted)
+            .execute()
+            .data
+            or []
+        )
+        profiles = {str(row.get("discord_id")): row for row in rows}
+    people: dict[str, list[dict[str, str]]] = {}
+    for role_id, ids in samples.items():
+        faces = []
+        for discord_id in ids:
+            row = profiles.get(discord_id) or {}
+            picture = str(row.get("avatar_url") or "")
+            faces.append({
+                "discord_id": discord_id,
+                "username": str(row.get("username") or "").strip() or "collector",
+                "avatar_url": picture if picture.startswith("https://") else "",
+            })
+        people[role_id] = faces
+    return {"counts": counts, "people": people}
 
 
 async def http_members(request: web.Request) -> web.Response:
@@ -2952,6 +3042,30 @@ async def http_members(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "page": page, "size": size, **result})
 
 
+async def http_role_census(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    if not await member_is_staff(discord_id):
+        return web.json_response({"ok": False, "error": "Only staff can read role holders."}, status=403)
+    raw = body.get("roles") if isinstance(body.get("roles"), list) else []
+    role_ids = []
+    for item in raw[:40]:
+        role_id = re.sub(r"[^A-Za-z0-9_-]", "", str(item or ""))[:64]
+        if role_id and role_id not in role_ids:
+            role_ids.append(role_id)
+    try:
+        result = role_census(role_ids)
+    except Exception as exc:
+        print(f"role census: {exc}")
+        return web.json_response({"ok": False, "error": "Role holders could not be read."}, status=500)
+    return web.json_response({"ok": True, **result})
+
+
 async def start_http() -> None:
     app = web.Application(client_max_size=16_384)
     app.router.add_get("/health", health)
@@ -2972,6 +3086,7 @@ async def start_http() -> None:
     app.router.add_post("/v1/stage/claim", http_stage_claim)
     app.router.add_post("/v1/audience/draws", http_audience_draws)
     app.router.add_post("/v1/members", http_members)
+    app.router.add_post("/v1/roles/census", http_role_census)
     app.router.add_post("/v1/analytics", http_analytics)
     import hex_http
     hex_http.register(app, signature_ok, profile_row, supabase, grant_game_roles, award)

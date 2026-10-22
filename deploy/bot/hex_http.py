@@ -124,7 +124,7 @@ def register(app, signature_ok, profile_row, supabase, grant_roles, award=None):
         if db is None:
             return web.json_response({"ok": False, "error": "The game needs the bot database."}, status=503)
         action = str(body.get("action") or "state")
-        if action not in {"state", "swap", "next", "retry", "hammer", "erase", "shuffle", "moves"}:
+        if action not in {"state", "new", "swap", "next", "retry", "hammer", "erase", "shuffle", "moves"}:
             return web.json_response({"ok": False, "error": "Unknown game action."}, status=400)
         lock = locks.setdefault(uid, asyncio.Lock())
         async with lock:

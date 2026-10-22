@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { persist } from "zustand/middleware";
 import { toast } from "sonner";
 import { uid, weekKey } from "./cards";
-import { drawTickets, TICKET_COST } from "./raffle";
+import { drawTickets, raffleCap, raffleRoleIds, TICKET_COST } from "./raffle";
 import type {
   Channels,
   FeedItem,
@@ -64,6 +64,8 @@ export type FloorState = {
     image: string;
     link: string;
     roleId: string;
+    roleIds: string[];
+    maxTickets: number;
     endsAt: number;
   }) => { ok: boolean; note?: string };
   buyTickets: (raffleId: string, count: number) => { ok: boolean; note?: string };
@@ -316,41 +318,7 @@ export const useFloor = create<FloorState>()(
       members: initialMembers(),
       roles: defaultRoles,
       ledger: [],
-      raffles: [
-        {
-          id: "raffle-tcg",
-          title: "Volt Frame #214",
-          prize: "Volt Frame #214",
-          detail: "One piece from the floor drop. One hundred points locks one ticket.",
-          image: "/slots/7.png",
-          link: "https://rarible.com",
-          roleId: "",
-          endsAt: Date.now() + 1000 * 60 * 60 * 24 * 2,
-          status: "open",
-          entries: [
-            { memberId: "88421", ticket: 1 },
-            { memberId: "88422", ticket: 2 },
-            { memberId: "88424", ticket: 3 },
-          ],
-          nextTicket: 4,
-        },
-        {
-          id: "raffle-nft",
-          title: "Yellow Room relic",
-          prize: "Yellow Room relic",
-          detail: "Staff sends the NFT after the draw, then releases the machine. Floor Trader role required.",
-          image: "/rarible-mark.jpg",
-          link: "https://rarible.com",
-          roleId: "trader",
-          endsAt: Date.now() + 1000 * 60 * 60 * 24 * 5,
-          status: "open",
-          entries: [
-            { memberId: "88423", ticket: 1 },
-            { memberId: "88427", ticket: 2 },
-          ],
-          nextTicket: 3,
-        },
-      ],
+      raffles: [],
       feed: seedFeed(),
       events: [],
       channels: { verify: "", gacha: "", sales: "", leaderboard: "", raffles: "", stage: "" },
@@ -510,6 +478,8 @@ export const useFloor = create<FloorState>()(
         if (!/^https:\/\//.test(image)) return { ok: false, note: "Picture needs an https link." };
         if (!/^https:\/\//.test(link)) return { ok: false, note: "NFT link needs to be https." };
         if (input.endsAt <= Date.now()) return { ok: false, note: "The clock has to be in the future." };
+        const roleIds = [...new Set((input.roleIds.length ? input.roleIds : input.roleId ? [input.roleId] : []).map((id) => id.trim()).filter(Boolean))];
+        const maxTickets = Math.min(100, Math.max(1, Math.trunc(input.maxTickets) || 20));
         const raffle: Raffle = {
           id: uid("raffle"),
           title,
@@ -517,7 +487,9 @@ export const useFloor = create<FloorState>()(
           detail: input.detail.trim().slice(0, 400),
           image,
           link,
-          roleId: input.roleId,
+          roleId: roleIds[0] ?? "",
+          roleIds,
+          maxTickets,
           endsAt: input.endsAt,
           status: "open",
           entries: [],
@@ -535,14 +507,23 @@ export const useFloor = create<FloorState>()(
         if (banActive(me)) return { ok: false, note: "Paused accounts cannot buy tickets." };
         const n = Math.trunc(count);
         const afford = Math.floor(me.points / TICKET_COST);
-        if (n < 1 || n > afford) return { ok: false, note: afford < 1 ? "100 points buys one ticket." : `You can lock ${afford}.` };
         const raffle = get().raffles.find((r) => r.id === raffleId);
         if (!raffle || raffle.status !== "open" || raffle.endsAt <= Date.now()) {
           return { ok: false, note: "That raffle is closed." };
         }
-        if (raffle.roleId && !me.roles[raffle.roleId]) {
-          const role = get().roles.find((r) => r.id === raffle.roleId);
-          return { ok: false, note: role ? `Needs the ${role.name} role.` : "Needs a role you don't have." };
+        const held = raffle.entries.filter((entry) => entry.memberId === "me" || entry.discordId === me.discordId).length;
+        const cap = raffleCap(raffle);
+        const room = cap - held;
+        if (room < 1) return { ok: false, note: `${cap} tickets is the limit on this raffle.` };
+        if (n < 1 || n > afford || n > room) {
+          if (afford < 1) return { ok: false, note: "100 points buys one ticket." };
+          if (n > room) return { ok: false, note: room === 1 ? "You can lock 1 more ticket." : `You can lock ${room} more.` };
+          return { ok: false, note: `You can lock ${afford}.` };
+        }
+        const needed = raffleRoleIds(raffle).filter((id) => !me.roles[id]);
+        if (needed.length) {
+          const names = needed.map((id) => get().roles.find((role) => role.id === id)?.name || "a role");
+          return { ok: false, note: `Needs ${names.join(", ")}.` };
         }
         const spent = get().movePoints("me", -(n * TICKET_COST), `Raffle ticket · ${raffle.title}`, "spend");
         if (!spent.ok) return spent;
@@ -762,7 +743,10 @@ export const useFloor = create<FloorState>()(
     }),
     {
       name: "rarible-droid-v1",
+      version: 2,
       skipHydration: true,
+      migrate: (persisted) =>
+        ({ ...(persisted && typeof persisted === "object" ? persisted : {}), raffles: [] }) as never,
       partialize: (s) => ({
         discordLinked: s.discordLinked,
         onboarded: s.onboarded,

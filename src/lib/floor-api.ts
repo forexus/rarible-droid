@@ -362,6 +362,37 @@ export async function listMembers(input: {
   return { ok: true, note: "", total: Number(res.body.total) || 0, members };
 }
 
+export async function roleCensus(roleIds: string[]): Promise<{
+  ok: boolean;
+  census: Record<string, { total: number; people: { discordId: string; username: string; avatarUrl: string }[] }>;
+}> {
+  const who = signer();
+  const empty = { ok: false, census: {} as Record<string, { total: number; people: { discordId: string; username: string; avatarUrl: string }[] }> };
+  if (!who || !roleIds.length) return empty;
+  const res = await askBot("POST", "/v1/roles/census", { ...whoBody(who), roles: roleIds });
+  if (!res?.ok || res.body.ok === false) return empty;
+  const counts = res.body.counts && typeof res.body.counts === "object" ? (res.body.counts as Record<string, unknown>) : {};
+  const people = res.body.people && typeof res.body.people === "object" ? (res.body.people as Record<string, unknown>) : {};
+  const census: Record<string, { total: number; people: { discordId: string; username: string; avatarUrl: string }[] }> = {};
+  for (const id of roleIds) {
+    const faces = Array.isArray(people[id]) ? people[id] : [];
+    census[id] = {
+      total: Number(counts[id]) || 0,
+      people: faces
+        .map((item) => {
+          const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+          const discordId = text(row.discord_id);
+          if (!/^\d{15,22}$/.test(discordId)) return null;
+          const picture = text(row.avatar_url);
+          return { discordId, username: text(row.username) || "collector", avatarUrl: picture.startsWith("https://") ? picture : "" };
+        })
+        .filter((row): row is { discordId: string; username: string; avatarUrl: string } => !!row)
+        .slice(0, 6),
+    };
+  }
+  return { ok: true, census };
+}
+
 const POINT_QUEUE = "rd-point-queue";
 type PointJob = { delta: number; reason: string; kind: "earn" | "spend" | "refund" };
 let pointQueue: PointJob[] = [];

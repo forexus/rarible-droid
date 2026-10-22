@@ -69,8 +69,9 @@ class Rules(unittest.TestCase):
         s,_,_,_=h.act(self.s,'hammer',{'cell':1});self.assertEqual(s['inventory']['hammer'],1)
         s,_,_,_=h.act(self.s,'shuffle');self.assertEqual(s['inventory']['shuffle'],0);self.assertFalse(h.runs(s))
     def test_extra_moves_once_per_level(self):
-        s,_,_,_=h.act(self.s,'moves');self.assertEqual(s['moves'],self.s['moves']+5)
+        s,_,_,_=h.act(self.s,'moves');self.assertEqual(s['moves'],self.s['moves']+5);self.assertEqual(s['inventory']['moves'],0)
         with self.assertRaises(ValueError):h.act(s,'moves')
+        s['phase']='out';s,_,_,_=h.act(s,'retry',now=1000);self.assertEqual(s['level'],1);self.assertFalse(s['extra_used']);self.assertGreaterEqual(s['inventory']['moves'],1)
     def test_negative_booster_target_rejected(self):
         with self.assertRaises(ValueError):h.act(self.s,'hammer',{'cell':-1})
     def test_win_reward_and_next_not_repeatable(self):
@@ -79,8 +80,14 @@ class Rules(unittest.TestCase):
         with self.assertRaises(ValueError):h.act(s,'swap',{'a':a,'b':b})
         next_s,_,pay,_=h.act(s,'next');self.assertEqual(next_s['level'],2);self.assertEqual(pay,0);self.assertEqual(next_s['awarded'],11)
     def test_failed_level_costs_life_on_retry_not_page_reload(self):
-        self.s['phase']='out';s,_,_,_=h.act(self.s,'state',now=1000);self.assertEqual(s['lives'],5)
-        s,_,_,_=h.act(s,'retry',now=1000);self.assertEqual(s['lives'],4);self.assertEqual(s['refillAt'],2800)
+        self.s.update(phase='out', score=13300, level=4);s,_,_,_=h.act(self.s,'state',now=1000);self.assertEqual(s['lives'],5);self.assertEqual(s['score'],13300);self.assertEqual(s['level'],4)
+        s,_,_,_=h.act(s,'retry',now=1000);self.assertEqual(s['lives'],4);self.assertEqual(s['refillAt'],2800);self.assertEqual(s['score'],0);self.assertEqual(s['level'],1)
+    def test_reload_starts_a_new_level_one(self):
+        self.s.update(level=4, score=13300, phase='playing')
+        s,frames,_,_=h.act(self.s,'new',now=1000)
+        self.assertEqual(s['level'],1);self.assertEqual(s['score'],0);self.assertEqual(s['phase'],'playing');self.assertEqual(s['lives'],5);self.assertTrue(frames)
+        self.s.update(level=4, lives=0, phase='waiting', refillAt=5000)
+        s,_,_,_=h.act(self.s,'new',now=1000);self.assertEqual(s['phase'],'waiting');self.assertEqual(s['lives'],0);self.assertEqual(s['level'],1)
     def test_refill_half_hour_and_cap(self):
         self.s.update(lives=1,refillAt=1000);h.refill_lives(self.s,1000);self.assertEqual(self.s['lives'],2);self.assertEqual(self.s['refillAt'],2800)
         h.refill_lives(self.s,100000);self.assertEqual(self.s['lives'],5);self.assertEqual(self.s['refillAt'],0)

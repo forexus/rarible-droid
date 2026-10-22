@@ -83,8 +83,12 @@ export type Raffle = {
   detail: string;
   image: string;
   link: string;
-  /** Empty string means any linked collector can enter. */
+  /** Empty string means any linked collector can enter. Kept for older raffles. */
   roleId: string;
+  /** Every listed role is required. Empty means anyone linked can enter. */
+  roleIds: string[];
+  /** Most tickets one person can buy on this raffle. */
+  maxTickets: number;
   endsAt: number;
   status: "open" | "drawn";
   entries: RaffleEntry[];

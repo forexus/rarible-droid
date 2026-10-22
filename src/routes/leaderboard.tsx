@@ -33,13 +33,13 @@ function BoardPage() {
       <p className="text-xs font-semibold uppercase tracking-widest text-volt">{week}</p>
       <h1 className="mt-2 font-wordmark text-4xl">Weekly board</h1>
       <p className="mt-2 max-w-lg text-sm text-mute">
-        The yellow number is this week only. It clears Monday 00:00 UTC. Balance stays. Discord still updates from the bot.
+        Top 25 this week. The yellow number clears Monday 00:00 UTC. Balance stays. Discord still updates from the bot.
       </p>
       {rows === null ? <p className="mt-6 text-sm text-mute">Loading the board…</p> : null}
       {note ? <p className="mt-6 text-sm text-volt">{note}</p> : null}
       {rows && rows.length === 0 && !note ? <p className="mt-6 text-sm text-mute">No registered collectors yet.</p> : null}
       <ol className="mt-6 space-y-2">
-        {(rows ?? []).map((m, i) => {
+        {(rows ?? []).slice(0, 25).map((m, i) => {
           const mine = me?.discordId && m.discord_id === me.discordId;
           const badge = Boolean(mine && roles.some((r) => r.badge && me?.roles[r.id]));
           const picture = (mine && me?.avatarUrl) || (m.avatar_url?.startsWith("https://") ? m.avatar_url : null);
