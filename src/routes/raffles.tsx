@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { Avatar, Button } from "@/components/bits";
 import { NeedLink, Shell } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
+import { buySharedTickets, syncSharedRaffles } from "@/lib/floor-api";
 import { raffleCap, raffleRoleIds, TICKET_COST } from "@/lib/raffle";
 import { banActive, useFloor, useMe } from "@/lib/store";
 import type { Member, Raffle } from "@/lib/types";
@@ -28,6 +29,9 @@ function RafflesPage() {
   const draw = useFloor((s) => s.drawRaffle);
   const linked = useFloor((s) => s.discordLinked);
   const me = useMe();
+  useEffect(() => {
+    void syncSharedRaffles();
+  }, [me?.discordId]);
   const [now, setNow] = useState(() => Date.now());
   const [note, setNote] = useState("Link Discord and a wallet, then press a machine.");
 
@@ -38,7 +42,7 @@ function RafflesPage() {
 
   useEffect(() => {
     for (const raffle of raffles) {
-      if (raffle.status === "open" && raffle.endsAt <= Date.now()) void draw(raffle.id);
+      if (raffle.status === "open" && raffle.endsAt <= Date.now() && !/^[0-9a-f-]{36}$/i.test(raffle.id)) void draw(raffle.id);
     }
   }, [now, raffles, draw]);
 
@@ -66,6 +70,15 @@ function RafflesPage() {
               cap={raffleCap(raffle)}
               afford={afford}
               onBuy={(n) => {
+                const shared = /^[0-9a-f-]{36}$/i.test(raffle.id);
+                if (shared) {
+                  void buySharedTickets(raffle.id, n).then((res) => {
+                    const mine = (useFloor.getState().raffles.find((item) => item.id === raffle.id)?.entries ?? []).filter((entry) => entry.memberId === "me");
+                    setNote(res.ok ? `Locked in. ${mine.length} tickets on this machine.` : res.note);
+                    if (!res.ok) toast(res.note);
+                  });
+                  return;
+                }
                 const res = buy(raffle.id, n);
                 const mine = (useFloor.getState().raffles.find((r) => r.id === raffle.id)?.entries ?? []).filter((e) => e.memberId === "me");
                 setNote(res.ok ? `Locked in. ${mine.length} tickets on this machine.` : (res.note ?? "Could not enter"));
@@ -130,13 +143,20 @@ function Machine({
   onBuy: (n: number) => void;
 }) {
   const drawn = raffle.status === "drawn";
-  const mine = raffle.entries.filter((e) => e.memberId === "me");
+  const mine = raffle.entries.filter((e) => e.memberId === "me" || (!!me?.discordId && e.discordId === me.discordId));
   const room = Math.max(0, cap - mine.length);
-  const winner = members.find((m) => m.id === raffle.draw?.winnerId);
+  const winning = raffle.draw ? raffle.entries.find((entry) => entry.ticket === raffle.draw?.winningTicket) : undefined;
+  const winner = members.find((m) => m.id === raffle.draw?.winnerId || (m.discordId && m.discordId === raffle.draw?.winnerDiscordId));
+  const winnerName = (raffle.draw?.winnerName || winning?.name || winner?.name || "").trim();
+  const names = new Map<string, string>();
+  for (const entry of raffle.entries) {
+    if (entry.name && !names.has(entry.memberId)) names.set(entry.memberId, entry.name);
+  }
   const gated = roleNames.length > 0;
   const hasRole = !gated || raffleRoleIds(raffle).every((id) => Boolean(me?.roles[id]));
   const ready = linked && Boolean(me?.discordId) && hasWallet(me ?? {}) && !banActive(me) && hasRole;
   const [n, setN] = useState(1);
+  const [rollOpen, setRollOpen] = useState(false);
   const count = Math.min(Math.max(1, n), Math.max(1, Math.min(afford, room || 1)));
   const left = raffle.endsAt - now;
 
@@ -162,7 +182,7 @@ function Machine({
   const canPress = !drawn && ready && afford >= 1 && room >= 1 && left > 0;
 
   return (
-    <article className={`relative rounded-2xl border bg-ink-2 p-3.5 max-md:pr-16 ${drawn ? "border-volt" : "border-volt/40"}`}>
+    <article className={`flex h-full flex-col rounded-2xl border bg-ink-2 p-3.5 max-md:pr-16 ${drawn ? "border-volt" : "border-volt/40"}`}>
       <div className="mb-2 flex items-center justify-center gap-2">
         <i className="motion-ok h-1.5 w-1.5 rounded-full bg-volt shadow-[0_0_8px_#fbf000]" />
         <b className="text-[11px] font-semibold tracking-[0.18em] text-volt">RARIBLE</b>
@@ -176,8 +196,8 @@ function Machine({
         )}
         {drawn ? (
           <div className="absolute inset-0 grid content-center justify-items-center bg-ink/85 p-3 text-center">
-            {winner ? <Avatar seed={winner.discordId || winner.name} url={winner.avatarUrl} className="h-16 w-16" /> : null}
-            <p className="mt-2 font-wordmark text-xl">{winner ? winner.name : "No tickets"}</p>
+            {winnerName ? <Avatar seed={winning?.discordId || winner?.discordId || winnerName} url={winner?.avatarUrl} className="h-16 w-16" /> : null}
+            <p className="mt-2 font-wordmark text-xl">{winnerName || (raffle.draw?.winnerId ? "Winner" : "No tickets")}</p>
             {raffle.draw?.winnerId ? <p className="text-sm text-volt">Ticket #{raffle.draw.winningTicket}</p> : <p className="text-sm text-mute">Nobody pressed in time.</p>}
             {raffle.draw && raffle.draw.orderLength > 0 ? (
               <p className="mt-1 text-xs text-mute">Shuffle {raffle.draw.shuffleHash.slice(0, 10)} · index {raffle.draw.index}</p>
@@ -187,13 +207,15 @@ function Machine({
       </div>
       <div className="mt-3 min-w-0">
         <h2 className="truncate font-wordmark text-xl">{raffle.title}</h2>
-        {raffle.link ? (
-          <a className="text-xs text-volt" href={raffle.link} target="_blank" rel="noreferrer">
-            View the NFT
-          </a>
-        ) : null}
-        {raffle.detail ? <p className="mt-1 line-clamp-3 text-sm text-mute">{raffle.detail}</p> : null}
-        {gated ? <p className="mt-1 text-xs text-volt">Needs {roleNames.join(" · ")}</p> : null}
+        <div className="mt-0.5 h-4">
+          {raffle.link ? (
+            <a className="text-xs text-volt" href={raffle.link} target="_blank" rel="noreferrer">
+              View the NFT
+            </a>
+          ) : null}
+        </div>
+        <p className="mt-1 line-clamp-3 h-[3.75rem] text-sm leading-5 text-mute">{raffle.detail}</p>
+        <p className="mt-1 h-4 truncate text-xs text-volt">{gated ? `Needs ${roleNames.join(" · ")}` : ""}</p>
       </div>
       <dl className="mt-3 space-y-1 font-mono text-xs">
         <Row k="Clock" v={drawn ? "DRAWN" : left > 0 ? fmtTime(left) : "00:00"} />
@@ -201,17 +223,19 @@ function Machine({
         <Row k="Tickets" v={String(raffle.entries.length)} />
         <Row k="You" v={mine.length > 0 ? `${mine.length}/${cap}` : `0/${cap}`} />
       </dl>
-      {canPress ? (
-        <div className="mt-3 flex items-center gap-2">
-          <button type="button" className="min-h-11 min-w-11 rounded-lg border border-line" onClick={() => setN(Math.max(1, count - 1))} aria-label="Fewer tickets">
-            −
-          </button>
-          <span className="min-w-16 text-center text-sm">{count} · {formatPts(count * TICKET_COST)}</span>
-          <button type="button" className="min-h-11 min-w-11 rounded-lg border border-line" onClick={() => setN(Math.min(afford, room, count + 1))} aria-label="More tickets">
-            +
-          </button>
-        </div>
-      ) : null}
+      <div className="mt-3 h-11">
+        {canPress ? (
+          <div className="flex h-11 items-center gap-2">
+            <button type="button" className="min-h-11 min-w-11 rounded-lg border border-line" onClick={() => setN(Math.max(1, count - 1))} aria-label="Fewer tickets">
+              −
+            </button>
+            <span className="min-w-16 text-center text-sm">{count} · {formatPts(count * TICKET_COST)}</span>
+            <button type="button" className="min-h-11 min-w-11 rounded-lg border border-line" onClick={() => setN(Math.min(afford, room, count + 1))} aria-label="More tickets">
+              +
+            </button>
+          </div>
+        ) : null}
+      </div>
       {blocked === "discord" ? (
         <Link to="/verify" className="mt-3 flex min-h-11 items-center justify-center rounded-lg bg-volt px-4 text-sm font-semibold text-ink">
           {label}
@@ -225,9 +249,9 @@ function Machine({
           {label}
         </Button>
       )}
-      {mine.length > 0 && !drawn ? (
-        <p className="mt-2 rounded-lg bg-paper px-2 py-2 text-center text-xs font-semibold text-ink">
-          {mine.length} tickets · {mine.map((t) => t.ticket).join(", ")}
+      {mine.length > 0 ? (
+        <p className="mt-2 break-words rounded-lg bg-paper px-2 py-2 text-center text-xs font-semibold text-ink">
+          {mine.length} {mine.length === 1 ? "ticket" : "tickets"} · {mine.map((t) => `#${t.ticket}${raffle.draw?.winningTicket === t.ticket ? " won" : ""}`).join(", ")}
         </p>
       ) : null}
       <div className="mt-3 flex flex-wrap gap-1.5">
@@ -235,14 +259,82 @@ function Machine({
         {chips.map(([id, tickets]) => {
           const member = members.find((m) => m.id === id);
           return (
-            <span key={id} className={`flex max-w-full items-center gap-1.5 rounded-full bg-ink py-0.5 pl-0.5 pr-2 text-[11px] ${id === "me" ? "outline outline-1 outline-volt" : ""}`}>
+            <span key={id} className={`flex max-w-full items-center gap-1.5 rounded-full bg-ink py-0.5 pl-0.5 pr-2 text-[11px] ${id === "me" || id === me?.discordId ? "outline outline-1 outline-volt" : ""}`}>
               <Avatar seed={member?.discordId || member?.name || id} url={member?.avatarUrl} className="h-5 w-5" />
-              <span className="truncate">{member?.name ?? "collector"} · {tickets}</span>
+              <span className="truncate">{names.get(id) || member?.name || "collector"} · {tickets}</span>
             </span>
           );
         })}
       </div>
+      {drawn && raffle.entries.length > 0 ? (
+        <button type="button" className="mt-3 min-h-11 text-left text-sm font-semibold text-volt" onClick={() => setRollOpen(true)}>
+          See all tickets
+        </button>
+      ) : null}
+      {rollOpen ? <TicketRoll raffle={raffle} onClose={() => setRollOpen(false)} /> : null}
     </article>
+  );
+}
+
+function TicketRoll({ raffle, onClose }: { raffle: Raffle; onClose: () => void }) {
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, [onClose]);
+  const winning = raffle.draw?.winningTicket;
+  const people = new Map<string, { name: string; tickets: number[]; disqualified: boolean }>();
+  for (const entry of raffle.entries) {
+    const key = entry.discordId || entry.memberId;
+    const person = people.get(key) ?? { name: entry.name || "collector", tickets: [], disqualified: false };
+    if (entry.name) person.name = entry.name;
+    if (entry.disqualified) person.disqualified = true;
+    person.tickets.push(entry.ticket);
+    people.set(key, person);
+  }
+  const rows = [...people.values()]
+    .map((person) => ({ ...person, tickets: [...person.tickets].sort((a, b) => a - b) }))
+    .sort((a, b) => b.tickets.length - a.tickets.length || a.name.localeCompare(b.name));
+  return (
+    <div className="fixed inset-0 z-50 grid place-items-center bg-ink/80 p-4" onClick={onClose}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label={`${raffle.title} tickets`}
+        className="max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-line bg-ink-2 p-4"
+        onClick={(event) => event.stopPropagation()}
+      >
+        <div className="flex items-start justify-between gap-3">
+          <div>
+            <p className="text-[11px] font-semibold uppercase tracking-[0.18em] text-volt">Ticket roll</p>
+            <h3 className="font-wordmark text-2xl">{raffle.title}</h3>
+            <p className="text-sm text-mute">{raffle.entries.length} tickets · {rows.length} people</p>
+          </div>
+          <button type="button" className="min-h-11 rounded-lg border border-line px-3 text-sm" onClick={onClose}>
+            Close
+          </button>
+        </div>
+        <ol className="mt-4 space-y-3">
+          {rows.map((person) => (
+            <li key={`${person.name}-${person.tickets[0]}`} className="border-t border-line pt-3">
+              <p className="font-semibold">
+                {person.name} <span className="text-mute">· {person.tickets.length}</span>
+              </p>
+              {person.disqualified ? <p className="text-xs text-volt">Disqualified due to multiple accounts.</p> : null}
+              <p className="mt-1 break-words text-sm text-mute">
+                {person.tickets.map((ticket) => (
+                  <span key={ticket} className={ticket === winning ? "font-semibold text-volt" : undefined}>
+                    #{ticket}{ticket === winning ? " won" : ""}{" "}
+                  </span>
+                ))}
+              </p>
+            </li>
+          ))}
+        </ol>
+      </div>
+    </div>
   );
 }
 

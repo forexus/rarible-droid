@@ -1,6 +1,19 @@
 import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 
 export type BotReply = { ok: boolean; status: number; json: string };
+
+function clientAddress(): string {
+  try {
+    const headers = getRequest()?.headers;
+    if (!headers) return "";
+    return [headers.get("cf-connecting-ip"), headers.get("x-real-ip"), headers.get("x-forwarded-for")]
+      .filter((value): value is string => !!value)
+      .join(",");
+  } catch {
+    return "";
+  }
+}
 
 export const callBot = createServerFn({ method: "POST" })
   .validator((input: unknown): { method: "GET" | "POST"; path: string; body: unknown } => {
@@ -12,7 +25,7 @@ export const callBot = createServerFn({ method: "POST" })
   })
   .handler(async ({ data }): Promise<BotReply> => {
     const { forwardBot } = await import("./bot-proxy.server");
-    const reply = await forwardBot(data);
+    const reply = await forwardBot({ ...data, ip: clientAddress() });
     return { ok: reply.ok, status: reply.status, json: JSON.stringify(reply.body) };
   });
 

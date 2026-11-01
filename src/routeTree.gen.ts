@@ -32,13 +32,16 @@ import { Route as AdminStageRouteImport } from './routes/admin/stage'
 import { Route as PlayIndexRouteImport } from './routes/play/index'
 import { Route as PlayBlackjackRouteImport } from './routes/play/blackjack'
 import { Route as PlayBustABotRouteImport } from './routes/play/bust-a-bot'
+import { Route as PlayDailyFortuneRouteImport } from './routes/play/daily-fortune'
 import { Route as PlayFreecellRouteImport } from './routes/play/freecell'
 import { Route as PlayHexMatchRouteImport } from './routes/play/hex-match'
 import { Route as PlayKlondikeRouteImport } from './routes/play/klondike'
 import { Route as PlayMintRushRouteImport } from './routes/play/mint-rush'
 import { Route as PlayOrbitRouteImport } from './routes/play/orbit'
 import { Route as PlayPokerRouteImport } from './routes/play/poker'
+import { Route as PlayRAriRouteImport } from './routes/play/r-ari'
 import { Route as PlayRHuntRouteImport } from './routes/play/r-hunt'
+import { Route as PlayRStackRouteImport } from './routes/play/r-stack'
 import { Route as PlayRouletteRouteImport } from './routes/play/roulette'
 import { Route as PlaySlotsRouteImport } from './routes/play/slots'
 import { Route as PlaySnakesRouteImport } from './routes/play/snakes'
@@ -160,6 +163,11 @@ const PlayBustABotRoute = PlayBustABotRouteImport.update({
   path: '/play/bust-a-bot',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayDailyFortuneRoute = PlayDailyFortuneRouteImport.update({
+  id: '/play/daily-fortune',
+  path: '/play/daily-fortune',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayFreecellRoute = PlayFreecellRouteImport.update({
   id: '/play/freecell',
   path: '/play/freecell',
@@ -190,9 +198,19 @@ const PlayPokerRoute = PlayPokerRouteImport.update({
   path: '/play/poker',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayRAriRoute = PlayRAriRouteImport.update({
+  id: '/play/r-ari',
+  path: '/play/r-ari',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayRHuntRoute = PlayRHuntRouteImport.update({
   id: '/play/r-hunt',
   path: '/play/r-hunt',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PlayRStackRoute = PlayRStackRouteImport.update({
+  id: '/play/r-stack',
+  path: '/play/r-stack',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PlayRouletteRoute = PlayRouletteRouteImport.update({
@@ -243,13 +261,16 @@ export interface FileRoutesByFullPath {
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
+  '/play/daily-fortune': typeof PlayDailyFortuneRoute
   '/play/freecell': typeof PlayFreecellRoute
   '/play/hex-match': typeof PlayHexMatchRoute
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/mint-rush': typeof PlayMintRushRoute
   '/play/orbit': typeof PlayOrbitRoute
   '/play/poker': typeof PlayPokerRoute
+  '/play/r-ari': typeof PlayRAriRoute
   '/play/r-hunt': typeof PlayRHuntRoute
+  '/play/r-stack': typeof PlayRStackRoute
   '/play/roulette': typeof PlayRouletteRoute
   '/play/slots': typeof PlaySlotsRoute
   '/play/snakes': typeof PlaySnakesRoute
@@ -279,13 +300,16 @@ export interface FileRoutesByTo {
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
+  '/play/daily-fortune': typeof PlayDailyFortuneRoute
   '/play/freecell': typeof PlayFreecellRoute
   '/play/hex-match': typeof PlayHexMatchRoute
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/mint-rush': typeof PlayMintRushRoute
   '/play/orbit': typeof PlayOrbitRoute
   '/play/poker': typeof PlayPokerRoute
+  '/play/r-ari': typeof PlayRAriRoute
   '/play/r-hunt': typeof PlayRHuntRoute
+  '/play/r-stack': typeof PlayRStackRoute
   '/play/roulette': typeof PlayRouletteRoute
   '/play/slots': typeof PlaySlotsRoute
   '/play/snakes': typeof PlaySnakesRoute
@@ -317,13 +341,16 @@ export interface FileRoutesById {
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
+  '/play/daily-fortune': typeof PlayDailyFortuneRoute
   '/play/freecell': typeof PlayFreecellRoute
   '/play/hex-match': typeof PlayHexMatchRoute
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/mint-rush': typeof PlayMintRushRoute
   '/play/orbit': typeof PlayOrbitRoute
   '/play/poker': typeof PlayPokerRoute
+  '/play/r-ari': typeof PlayRAriRoute
   '/play/r-hunt': typeof PlayRHuntRoute
+  '/play/r-stack': typeof PlayRStackRoute
   '/play/roulette': typeof PlayRouletteRoute
   '/play/slots': typeof PlaySlotsRoute
   '/play/snakes': typeof PlaySnakesRoute
@@ -356,13 +383,16 @@ export interface FileRouteTypes {
     | '/admin/stage'
     | '/play/blackjack'
     | '/play/bust-a-bot'
+    | '/play/daily-fortune'
     | '/play/freecell'
     | '/play/hex-match'
     | '/play/klondike'
     | '/play/mint-rush'
     | '/play/orbit'
     | '/play/poker'
+    | '/play/r-ari'
     | '/play/r-hunt'
+    | '/play/r-stack'
     | '/play/roulette'
     | '/play/slots'
     | '/play/snakes'
@@ -392,13 +422,16 @@ export interface FileRouteTypes {
     | '/admin/stage'
     | '/play/blackjack'
     | '/play/bust-a-bot'
+    | '/play/daily-fortune'
     | '/play/freecell'
     | '/play/hex-match'
     | '/play/klondike'
     | '/play/mint-rush'
     | '/play/orbit'
     | '/play/poker'
+    | '/play/r-ari'
     | '/play/r-hunt'
+    | '/play/r-stack'
     | '/play/roulette'
     | '/play/slots'
     | '/play/snakes'
@@ -429,13 +462,16 @@ export interface FileRouteTypes {
     | '/admin/stage'
     | '/play/blackjack'
     | '/play/bust-a-bot'
+    | '/play/daily-fortune'
     | '/play/freecell'
     | '/play/hex-match'
     | '/play/klondike'
     | '/play/mint-rush'
     | '/play/orbit'
     | '/play/poker'
+    | '/play/r-ari'
     | '/play/r-hunt'
+    | '/play/r-stack'
     | '/play/roulette'
     | '/play/slots'
     | '/play/snakes'
@@ -456,13 +492,16 @@ export interface RootRouteChildren {
   VerifyRoute: typeof VerifyRoute
   PlayBlackjackRoute: typeof PlayBlackjackRoute
   PlayBustABotRoute: typeof PlayBustABotRoute
+  PlayDailyFortuneRoute: typeof PlayDailyFortuneRoute
   PlayFreecellRoute: typeof PlayFreecellRoute
   PlayHexMatchRoute: typeof PlayHexMatchRoute
   PlayKlondikeRoute: typeof PlayKlondikeRoute
   PlayMintRushRoute: typeof PlayMintRushRoute
   PlayOrbitRoute: typeof PlayOrbitRoute
   PlayPokerRoute: typeof PlayPokerRoute
+  PlayRAriRoute: typeof PlayRAriRoute
   PlayRHuntRoute: typeof PlayRHuntRoute
+  PlayRStackRoute: typeof PlayRStackRoute
   PlayRouletteRoute: typeof PlayRouletteRoute
   PlaySlotsRoute: typeof PlaySlotsRoute
   PlaySnakesRoute: typeof PlaySnakesRoute
@@ -634,6 +673,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayBustABotRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/daily-fortune': {
+      id: '/play/daily-fortune'
+      path: '/play/daily-fortune'
+      fullPath: '/play/daily-fortune'
+      preLoaderRoute: typeof PlayDailyFortuneRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/play/freecell': {
       id: '/play/freecell'
       path: '/play/freecell'
@@ -676,11 +722,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayPokerRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/r-ari': {
+      id: '/play/r-ari'
+      path: '/play/r-ari'
+      fullPath: '/play/r-ari'
+      preLoaderRoute: typeof PlayRAriRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/play/r-hunt': {
       id: '/play/r-hunt'
       path: '/play/r-hunt'
       fullPath: '/play/r-hunt'
       preLoaderRoute: typeof PlayRHuntRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/play/r-stack': {
+      id: '/play/r-stack'
+      path: '/play/r-stack'
+      fullPath: '/play/r-stack'
+      preLoaderRoute: typeof PlayRStackRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/play/roulette': {
@@ -766,13 +826,16 @@ const rootRouteChildren: RootRouteChildren = {
   VerifyRoute: VerifyRoute,
   PlayBlackjackRoute: PlayBlackjackRoute,
   PlayBustABotRoute: PlayBustABotRoute,
+  PlayDailyFortuneRoute: PlayDailyFortuneRoute,
   PlayFreecellRoute: PlayFreecellRoute,
   PlayHexMatchRoute: PlayHexMatchRoute,
   PlayKlondikeRoute: PlayKlondikeRoute,
   PlayMintRushRoute: PlayMintRushRoute,
   PlayOrbitRoute: PlayOrbitRoute,
   PlayPokerRoute: PlayPokerRoute,
+  PlayRAriRoute: PlayRAriRoute,
   PlayRHuntRoute: PlayRHuntRoute,
+  PlayRStackRoute: PlayRStackRoute,
   PlayRouletteRoute: PlayRouletteRoute,
   PlaySlotsRoute: PlaySlotsRoute,
   PlaySnakesRoute: PlaySnakesRoute,

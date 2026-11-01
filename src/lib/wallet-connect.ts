@@ -10,6 +10,8 @@ export const WALLETS: { id: string; name: string; chain: Chain }[] = [
   { id: "zerion-sol", name: "Zerion", chain: "solana" },
   { id: "ronin", name: "Ronin Wallet", chain: "evm" },
   { id: "ronin-sol", name: "Ronin Wallet", chain: "solana" },
+  { id: "okx", name: "OKX Wallet", chain: "evm" },
+  { id: "okx-sol", name: "OKX Wallet", chain: "solana" },
   { id: "phantom-evm", name: "Phantom", chain: "evm" },
   { id: "phantom", name: "Phantom", chain: "solana" },
   { id: "rainbow", name: "Rainbow", chain: "evm" },
@@ -28,6 +30,8 @@ type EthProvider = {
   isCoinbaseWallet?: boolean;
   isRabby?: boolean;
   isRainbow?: boolean;
+  isOkxWallet?: boolean;
+  isOKExWallet?: boolean;
   providers?: EthProvider[];
 };
 type SolProvider = { connect: () => Promise<{ publicKey: { toString: () => string } }> };
@@ -171,15 +175,34 @@ function roninEthereum(): EthProvider | undefined {
   return undefined;
 }
 
+function okxEthereum(): EthProvider | undefined {
+  const byRdns = announced.get("com.okex.wallet") ?? announced.get("com.okx.wallet");
+  if (byRdns) return byRdns;
+  const named = announcedList.find((item) => /okx|okex/i.test(item.rdns) || /okx|okex/i.test(item.name));
+  if (named) return named.provider;
+  const w = window as unknown as {
+    ethereum?: EthProvider;
+    okxwallet?: EthProvider & { ethereum?: EthProvider };
+  };
+  const injected = w.okxwallet?.ethereum?.request ? w.okxwallet.ethereum : w.okxwallet?.request ? w.okxwallet : undefined;
+  if (injected?.request) return injected;
+  const list = w.ethereum?.providers ?? [];
+  const flagged = list.find((provider) => provider.isOkxWallet || provider.isOKExWallet);
+  if (flagged) return flagged;
+  if (w.ethereum?.isOkxWallet || w.ethereum?.isOKExWallet) return w.ethereum;
+  return undefined;
+}
+
 export function evmProvider(id: string): EthProvider | undefined {
   if (id === "zerion") return zerionEthereum();
   if (id === "ronin") return roninEthereum();
+  if (id === "okx") return okxEthereum();
   const rdns = EVM_RDNS[id];
   if (rdns && announced.has(rdns)) return announced.get(rdns);
   const p = providers();
   if (id === "phantom-evm") return p.phantomEth;
   const list = [...(p.eth?.providers ?? []), ...(p.eth ? [p.eth] : [])];
-  if (id === "metamask") return list.find((eth) => eth.isMetaMask && !eth.isPhantom && !eth.isZerion && !eth.isRonin && !eth.isRabby && !eth.isCoinbaseWallet && !eth.isRainbow);
+  if (id === "metamask") return list.find((eth) => eth.isMetaMask && !eth.isPhantom && !eth.isZerion && !eth.isRonin && !eth.isRabby && !eth.isCoinbaseWallet && !eth.isRainbow && !eth.isOkxWallet && !eth.isOKExWallet);
   if (id === "coinbase") return list.find((eth) => eth.isCoinbaseWallet);
   if (id === "rabby") return list.find((eth) => eth.isRabby);
   if (id === "rainbow") return list.find((eth) => eth.isRainbow);
@@ -223,7 +246,7 @@ function accountSol(account: StandardAccount): string {
   return "";
 }
 
-function pickStandard(kind: "zerion" | "metamask" | "ronin"): StandardWallet | undefined {
+function pickStandard(kind: "zerion" | "metamask" | "ronin" | "okx"): StandardWallet | undefined {
   const matches = standardWallets.filter((wallet) => (wallet.name ?? "").toLowerCase().includes(kind));
   const withSol = matches.filter((wallet) => {
     const chains = [...(wallet.chains ?? []), ...(wallet.accounts ?? []).flatMap((account) => account.chains ?? [])];
@@ -232,12 +255,13 @@ function pickStandard(kind: "zerion" | "metamask" | "ronin"): StandardWallet | u
   return withSol[0] ?? matches[0];
 }
 
-function legacySol(kind: "zerion" | "metamask" | "ronin"): SolProvider | undefined {
+function legacySol(kind: "zerion" | "metamask" | "ronin" | "okx"): SolProvider | undefined {
   const w = window as unknown as {
-    solana?: SolProvider & { isZerion?: boolean; isMetaMask?: boolean; isPhantom?: boolean; isRonin?: boolean; providers?: SolProvider[] };
+    solana?: SolProvider & { isZerion?: boolean; isMetaMask?: boolean; isPhantom?: boolean; isRonin?: boolean; isOkxWallet?: boolean; providers?: SolProvider[] };
     zerionWallet?: { solana?: SolProvider };
     zerion?: { solana?: SolProvider };
     ronin?: { solana?: SolProvider };
+    okxwallet?: { solana?: SolProvider };
   };
   if (kind === "zerion") {
     const direct = w.zerionWallet?.solana ?? w.zerion?.solana;
@@ -251,11 +275,12 @@ function legacySol(kind: "zerion" | "metamask" | "ronin"): SolProvider | undefin
     const list = [w.solana, ...(w.solana?.providers ?? [])].filter(Boolean) as Array<SolProvider & { isRonin?: boolean }>;
     return list.find((provider) => provider.isRonin);
   }
+  if (kind === "okx") return w.okxwallet?.solana;
   const list = [w.solana, ...(w.solana?.providers ?? [])].filter(Boolean) as Array<SolProvider & { isMetaMask?: boolean; isPhantom?: boolean }>;
   return list.find((provider) => provider.isMetaMask && !provider.isPhantom);
 }
 
-async function connectNamedSolana(kind: "zerion" | "metamask" | "ronin"): Promise<string> {
+async function connectNamedSolana(kind: "zerion" | "metamask" | "ronin" | "okx"): Promise<string> {
   requestStandard();
   const wallet = pickStandard(kind);
   if (wallet) {
@@ -288,7 +313,7 @@ export function discoverWallets() {
 export function hasWalletProvider(wallet: WalletOption): boolean {
   if (wallet.chain === "evm") return Boolean(evmProvider(wallet.id));
   if (wallet.id.endsWith("-sol")) {
-    const kind = wallet.id.replace("-sol", "") as "zerion" | "metamask" | "ronin";
+    const kind = wallet.id.replace("-sol", "") as "zerion" | "metamask" | "ronin" | "okx";
     return Boolean(pickStandard(kind) || legacySol(kind));
   }
   return Boolean(solProvider(wallet.id));
@@ -296,7 +321,7 @@ export function hasWalletProvider(wallet: WalletOption): boolean {
 
 export async function connectWallet(wallet: WalletOption): Promise<string> {
   if (wallet.id.endsWith("-sol")) {
-    return connectNamedSolana(wallet.id.replace("-sol", "") as "zerion" | "metamask" | "ronin");
+    return connectNamedSolana(wallet.id.replace("-sol", "") as "zerion" | "metamask" | "ronin" | "okx");
   }
   if (wallet.chain === "evm") {
     const provider = evmProvider(wallet.id);

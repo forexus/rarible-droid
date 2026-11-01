@@ -1,0 +1,11 @@
+DAILY FORTUNE ORIGINAL KEY ART
+Generated with the built-in image_gen tool. No stock art, casino marks, currency symbols or third-party game assets.
+
+PROMPT:
+Original cinematic premium game key art, wide 16:9 landscape, no text, no letters, no numbers, no logos. On the RIGHT HALF a magnificent circular futuristic prize wheel with exactly 36 slender radial black-metal and brushed-gold wedge segments, a small glossy obsidian central hub, electric neon-yellow outer rim lights, precise mechanical metal details and a glowing yellow pointer at twelve o'clock. The wheel is upright facing camera with only a very slight perspective angle, mounted above a polished black and gold futuristic pedestal in an obsidian sci-fi vault. Soft yellow volumetric light and sparse floating golden dust, reflective dark floor, sophisticated black and electric yellow brand palette, photorealistic premium 3D game promotional rendering with realistic metallic surfaces. Keep LEFT THIRD calm nearly black negative space to place UI text later. No money, no currency symbols, no people, no gambling chips, no roulette numbers or casino decoration. Original design with elegant industrial sci-fi geometry.
+
+key-art.png: original generated image.
+key-art.webp: optimized UI asset.
+
+3D ASSETS:
+Original models.js creates the stationary 36-position blackmetal/gold wheel housing, pointer, pedestal and abstract point token. Runtime prize labeling and spinning disc are supplied separately by the game. Model exporter creates editable GLBs with no texture dependencies. Segment ticks number exactly36; key art is illustrative and not the source of authoritative prize count or odds.

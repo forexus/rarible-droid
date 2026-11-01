@@ -26,7 +26,7 @@ const mobile = [
 ] as const;
 
 const outside = [
-  { href: "https://rarible.com/gacha", label: "Gacha", icon: Dices },
+  { href: "https://rarible.com/gacha/?ref=rarible&campaign=raribledroid&utm_source=rarible&utm_medium=discord&utm_id=raribledroid", label: "Gacha", icon: Dices },
   { href: "https://rarible.com/", label: "Market", icon: Store },
 ] as const;
 

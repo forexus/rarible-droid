@@ -1,3 +1,4 @@
+import { HexMatchPresentation } from "@/components/hex-match-presentation";
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { NeedLink, PauseNote, Shell } from "@/components/shell";
@@ -40,6 +41,6 @@ function Game() {
     window.addEventListener("message", onMessage);
     return () => { active = false; window.removeEventListener("message", onMessage); };
   }, []);
-  return <iframe ref={frame} src="/games/hex-match/index.html" title="Hex & Match Halloween arcade" allow="autoplay" scrolling="no" className="mt-4 w-full overflow-hidden rounded-card border border-line bg-ink" style={{ height }} />;
+  return <iframe ref={frame} src="/games/hex-match/index.html?display_speed=20261026" title="Hex & Match Halloween arcade" allow="autoplay" scrolling="no" className="mt-4 w-full overflow-hidden rounded-card border border-line bg-ink" style={{ height }} />;
 }
-function Page() { return <Shell><p className="text-xs font-semibold uppercase tracking-widest text-volt">Halloween arcade</p><h1 className="mt-1 font-wordmark text-4xl">Hex & Match</h1><p className="mt-2 text-sm text-mute">Match haunted crystals. Chain spectacular spells. Clear levels to earn points. Free to play.</p><PauseNote /><NeedLink><Game /></NeedLink></Shell>; }
+function Page() { return <Shell><HexMatchPresentation /><p className="text-xs font-semibold uppercase tracking-widest text-volt">Halloween arcade</p><h1 className="mt-1 font-wordmark text-4xl">Hex & Match</h1><p className="mt-2 text-sm text-mute">Match haunted crystals. Chain spectacular spells. Clear levels to earn points. Free to play.</p><PauseNote /><NeedLink><Game /></NeedLink></Shell>; }

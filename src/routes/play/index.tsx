@@ -13,6 +13,10 @@ const promo = (id: string): Pick<Card, "video" | "webm" | "poster"> => ({
   poster: `/game-promos/media/${id}.jpg`,
 });
 
+const dailyQuests = [
+  { href: "/play/daily-fortune", title: "Daily Fortune", copy: "One free spin every 24 hours. 36 prizes. A 10,000-point grand fortune.", poster: "/games/daily-fortune/assets/game-card.jpg", video: "/games/daily-fortune/assets/Daily-Fortune-promo.mp4", webm: "/games/daily-fortune/assets/Daily-Fortune-promo.webm" },
+] as const;
+
 const originals = [
   {
     href: "/play/hex-match",
@@ -21,7 +25,14 @@ const originals = [
     poster: "/games/hex-match/assets/game-card.jpg",
     video: "/games/hex-match/assets/Hex-and-Match-promo.mp4",
     webm: "/games/hex-match/assets/Hex-and-Match-promo.webm",
-    hidden: true,
+  },
+  {
+    href: "/play/r-stack",
+    title: "R-Stack",
+    copy: "Turn the drum. Clear the ring. 1 point for every 100 score.",
+    poster: "/games/r-stack/assets/game-card.jpg?v=24-20261027",
+    video: "/games/r-stack/assets/R-Stack-promo.mp4?v=24-20261027",
+    webm: "/games/r-stack/assets/R-Stack-promo.webm?v=24-20261027",
   },
   {
     href: "/play/snakes",
@@ -42,9 +53,17 @@ const casino = [
 
 const arcade = [
   {
+    href: "/play/r-ari",
+    title: "R-Ari",
+    copy: "Aim true. Break the chain. 1 point for every 1,000 score.",
+    poster: "/games/r-ari/assets/game-card.jpg",
+    video: "/games/r-ari/assets/R-Ari-promo.mp4",
+    webm: "/games/r-ari/assets/R-Ari-promo.webm",
+  },
+  {
     href: "/play/bust-a-bot",
     title: "Bust-A-Bot",
-    copy: "Bubble arcade. Match three, bank the shot. 10 points a run.",
+    copy: "Bubble arcade. Match three, bank the shot. 1 point for every 100 score.",
     video: "/games/bust-a-bot/assets/bust-a-bot-promo.mp4",
     poster: "/games/bust-a-bot/assets/bust-a-bot-poster.jpg",
   },
@@ -68,6 +87,7 @@ function PlayPage() {
       <p className="mt-2 max-w-xl text-sm text-mute">Wins add points. 100 points buys a raffle ticket. Points also rank the weekly board. They are not a cash reward. Packs and sales open from Live Activity.</p>
       <div className="mt-6">
         <NeedLink>
+          <Group title="Daily quests" items={dailyQuests} />
           <Group title="Rarible Originals" items={originals} />
           <Group title="Casino" items={casino} />
           <Group title="Arcade" items={arcade} />

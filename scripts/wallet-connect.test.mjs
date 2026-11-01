@@ -45,11 +45,15 @@ test("every displayed wallet has a local logo", () => {
 
 test("wallet choices never silently fall back to another wallet", async () => {
   window.ethereum = { isMetaMask: true, request: async () => [evm] };
-  for (const id of ["rainbow", "rabby", "coinbase", "phantom-evm", "zerion", "ronin"]) {
+  for (const id of ["rainbow", "rabby", "coinbase", "phantom-evm", "zerion", "ronin", "okx"]) {
     assert.equal(evmProvider(id), undefined, id);
     await assert.rejects(connectWallet(option(id)), /missing/, id);
   }
   assert.equal(await connectWallet(option("metamask")), evm);
+  window.okxwallet = { request: async () => [evm], solana: { connect: async () => ({ publicKey: { toString: () => sol } }) } };
+  assert.equal(await connectWallet(option("okx")), evm);
+  assert.equal(await connectWallet(option("okx-sol")), sol);
+  delete window.okxwallet;
   window.ethereum = { isMetaMask: true, isRabby: true, request: async () => [evm] };
   assert.equal(evmProvider("metamask"), undefined);
   assert.equal(await connectWallet(option("rabby")), evm);

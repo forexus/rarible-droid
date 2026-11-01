@@ -39,5 +39,9 @@ export function walletBrowseLink(id: string, target: string): string | null {
   if (id === "phantom" || id === "phantom-evm") return `https://phantom.com/ul/browse/${encoded}?ref=${ref}`;
   if (id === "solflare") return `https://solflare.com/ul/v1/browse/${encoded}?ref=${ref}`;
   if (id === "backpack") return `https://backpack.app/ul/v1/browse/${encoded}?ref=${ref}`;
+  if (id === "okx" || id === "okx-sol") {
+    const deep = `okx://wallet/dapp/url?dappUrl=${encodeURIComponent(url.href)}`;
+    return `https://www.okx.com/download?deeplink=${encodeURIComponent(deep)}`;
+  }
   return null;
 }

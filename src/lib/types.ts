@@ -60,6 +60,7 @@ export type RaffleEntry = {
   name?: string;
   walletEvm?: string | null;
   walletSol?: string | null;
+  disqualified?: boolean;
 };
 
 export type RaffleDraw = {

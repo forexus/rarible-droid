@@ -1,0 +1,71 @@
+{
+  "generator": "Original procedural R-Stack geometry",
+  "coordinateSystem": "Y up; grid floor y=0; column 0 faces +Z",
+  "runtime": "models.js generates shared geometry directly; GLBs are editable exchange assets.",
+  "blockConstruction": "Dark metallic chassis plus smaller polished colored inset; no transmission.",
+  "assets": [
+    {
+      "file": "modular-wedge.glb",
+      "bytes": 104432,
+      "meshes": 2,
+      "format": "glTF 2.0 binary",
+      "original": true
+    },
+    {
+      "file": "reactor-core.glb",
+      "bytes": 965568,
+      "meshes": 5,
+      "format": "glTF 2.0 binary",
+      "original": true
+    },
+    {
+      "file": "piece-i.glb",
+      "bytes": 105392,
+      "meshes": 2,
+      "format": "glTF 2.0 binary",
+      "original": true
+    },
+    {
+      "file": "piece-o.glb",
+      "bytes": 105336,
+      "meshes": 2,
+      "format": "glTF 2.0 binary",
+      "original": true
+    },
+    {
+      "file": "piece-t.glb",
+      "bytes": 105332,
+      "meshes": 2,
+      "format": "glTF 2.0 binary",
+      "original": true
+    },
+    {
+      "file": "piece-s.glb",
+      "bytes": 105396,
+      "meshes": 2,
+      "format": "glTF 2.0 binary",
+      "original": true
+    },
+    {
+      "file": "piece-z.glb",
+      "bytes": 105328,
+      "meshes": 2,
+      "format": "glTF 2.0 binary",
+      "original": true
+    },
+    {
+      "file": "piece-j.glb",
+      "bytes": 105328,
+      "meshes": 2,
+      "format": "glTF 2.0 binary",
+      "original": true
+    },
+    {
+      "file": "piece-l.glb",
+      "bytes": 105328,
+      "meshes": 2,
+      "format": "glTF 2.0 binary",
+      "original": true
+    }
+  ]
+}

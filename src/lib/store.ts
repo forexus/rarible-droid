@@ -51,6 +51,7 @@ export type FloorState = {
     delta: number,
     reason: string,
     kind?: MoveKind,
+    sync?: boolean,
   ) => { ok: boolean; applied: number; note?: string };
   setRole: (memberId: string, roleId: string, value: boolean) => void;
   saveRole: (role: RoleDef) => void;
@@ -92,6 +93,7 @@ export type FloorState = {
     walletSol?: string;
     onboarded?: boolean;
     ledger?: LedgerRow[];
+    bannedUntil?: number | null;
   }) => void;
 };
 
@@ -400,7 +402,7 @@ export const useFloor = create<FloorState>()(
           members: s.members.map((m) => (m.id === "me" ? { ...m, avatarUrl: url || null } : m)),
         })),
       replayOnboarding: () => set({ onboarded: false }),
-      movePoints: (memberId, delta, reason, kind = delta >= 0 ? "earn" : "spend") => {
+      movePoints: (memberId, delta, reason, kind = delta >= 0 ? "earn" : "spend", sync = true) => {
         const state = get();
         const member = state.members.find((m) => m.id === memberId);
         if (!member) return { ok: false, applied: 0, note: "Unknown member" };
@@ -415,7 +417,7 @@ export const useFloor = create<FloorState>()(
         if (kind === "earn" && banActive(member)) return { ok: false, applied: 0, note: "Earning is paused" };
         if (applied === 0) return { ok: false, applied: 0, note: "Zero" };
         const row: LedgerRow = { id: uid("pt"), at: Date.now(), memberId, delta: applied, reason };
-        if (memberId === "me" && (kind === "earn" || kind === "spend" || kind === "refund")) {
+        if (sync && memberId === "me" && (kind === "earn" || kind === "spend" || kind === "refund")) {
           void import("@/lib/floor-api").then(({ syncPoints }) => syncPoints(applied, reason, kind));
         }
         set((s) => ({
@@ -551,7 +553,7 @@ export const useFloor = create<FloorState>()(
         drawing.add(raffleId);
         try {
         const raffle = get().raffles.find((r) => r.id === raffleId);
-        if (!raffle || raffle.status === "drawn") return { ok: false, note: "Already drawn." };
+        if (!raffle || raffle.status === "drawn" || /^[0-9a-f-]{36}$/i.test(raffleId)) return { ok: false, note: "Already drawn." };
         const entries = Array.isArray(raffle.entries) ? raffle.entries : [];
         if (entries.length === 0) {
           set((s) => ({
@@ -625,7 +627,7 @@ export const useFloor = create<FloorState>()(
           const counts = new Map<string, number>();
           for (const entry of raffle.entries) counts.set(entry.memberId, (counts.get(entry.memberId) ?? 0) + 1);
           for (const [memberId, n] of counts) {
-            get().movePoints(memberId, n * TICKET_COST, `Raffle refund · ${raffle.title}`, "refund");
+            get().movePoints(memberId, n * TICKET_COST, `Raffle refund · ${raffle.title}`, "refund", false);
           }
         }
         set((s) => ({ raffles: s.raffles.filter((r) => r.id !== raffleId) }));
@@ -660,7 +662,7 @@ export const useFloor = create<FloorState>()(
         const event = get().events.find((e) => e.id === eventId);
         if (!event || !event.active) return { ok: false, note: "That stage is dark." };
         if (event.attendees.includes("me")) return { ok: false, note: "Already checked in." };
-        const earned = get().movePoints("me", event.points, `Stage · ${event.name}`, "earn");
+        const earned = get().movePoints("me", event.points, `Stage · ${event.name}`, "earn", false);
         if (!earned.ok) return { ok: false, note: earned.note };
         set((s) => ({
           events: s.events.map((e) => (e.id === eventId ? { ...e, attendees: [...e.attendees, "me"] } : e)),
@@ -690,7 +692,7 @@ export const useFloor = create<FloorState>()(
         const key = weekKey();
         if (get().weekKey !== key) set({ weekKey: key });
         const now = Date.now();
-        const due = get().raffles.filter((r) => r && r.status === "open" && r.endsAt <= now);
+        const due = get().raffles.filter((r) => r && r.status === "open" && r.endsAt <= now && !/^[0-9a-f-]{36}$/i.test(r.id));
         for (const r of due) {
           const justEnded = now - r.endsAt < 20000;
           const sample = r.id === "raffle-tcg" || r.id === "raffle-nft";
@@ -735,6 +737,7 @@ export const useFloor = create<FloorState>()(
                 points: input.points,
                 weekly: input.weekly,
                 isAdmin: typeof input.isAdmin === "boolean" ? input.isAdmin : m.isAdmin,
+                bannedUntil: input.bannedUntil === undefined ? m.bannedUntil : input.bannedUntil,
               };
             }),
             s.roles,

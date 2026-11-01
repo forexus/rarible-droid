@@ -1,9 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button, Field, Panel } from "@/components/bits";
 import { formatPts } from "@/lib/cards";
-import { announceRaffle } from "@/lib/floor-api";
+import { announceRaffle, drawSharedRaffle, removeSharedRaffle, saveSharedRaffle, syncSharedRaffles } from "@/lib/floor-api";
 import { raffleCap, raffleRoleIds, TICKET_COST } from "@/lib/raffle";
 import { useFloor } from "@/lib/store";
 import type { Raffle, RaffleEntry } from "@/lib/types";
@@ -46,6 +46,11 @@ function AdminRaffles() {
   const [maxTickets, setMaxTickets] = useState(20);
   const cap = Math.min(100, Math.max(1, Math.trunc(maxTickets) || 1));
   const picked = roles.filter((role) => roleIds.includes(role.id));
+  useEffect(() => {
+    void syncSharedRaffles().then((res) => {
+      if (!res.ok && res.note) toast(res.note);
+    });
+  }, []);
 
   function toggleRole(id: string) {
     setRoleIds((current) => (current.includes(id) ? current.filter((roleId) => roleId !== id) : [...current, id]));
@@ -100,20 +105,22 @@ function AdminRaffles() {
             <Button
               onClick={() => {
                 const endsAt = Date.now() + Math.max(1, hours) * 3600000;
-                const res = create({ title, detail, image, link, roleId: roleIds[0] ?? "", roleIds, maxTickets: cap, endsAt });
-                if (!res.ok) {
-                  toast(res.note ?? "Could not create");
-                  return;
-                }
-                void announceRaffle({ title, detail, image, link, endsAt }).then((posted) => {
-                  toast(posted.ok ? "Raffle open. Posted in Discord." : `Raffle is open on the site. ${posted.note}`);
+                void saveSharedRaffle({ title, detail, image, link, roleIds, maxTickets: cap, endsAt }).then((saved) => {
+                  if (!saved.ok) {
+                    const local = create({ title, detail, image, link, roleId: roleIds[0] ?? "", roleIds, maxTickets: cap, endsAt });
+                    toast(local.ok ? `${saved.note} It is only on this browser until the bot is updated.` : (local.note ?? saved.note));
+                    if (!local.ok) return;
+                  }
+                  void announceRaffle({ title, detail, image, link, endsAt }).then((posted) => {
+                    if (saved.ok) toast(posted.ok ? "Raffle open for everyone. Posted in Discord." : `Raffle is open on the site. ${posted.note}`);
+                  });
+                  setTitle("");
+                  setDetail("");
+                  setImage("");
+                  setLink("");
+                  setRoleIds([]);
+                  setMaxTickets(20);
                 });
-                setTitle("");
-                setDetail("");
-                setImage("");
-                setLink("");
-                setRoleIds([]);
-                setMaxTickets(20);
               }}
             >
               Open raffle
@@ -138,9 +145,13 @@ function AdminRaffles() {
         </div>
       </Panel>
       {raffles.map((raffle) => (
-        <RaffleStat key={raffle.id} raffle={raffle} roles={roles} members={members} onDraw={() => void draw(raffle.id).then((res) => toast(res.note ?? (res.ok ? "Drawn" : "No")))} onRemove={() => {
-          const res = remove(raffle.id);
-          toast(res.note ?? (res.ok ? "Removed" : "No"));
+        <RaffleStat key={raffle.id} raffle={raffle} roles={roles} members={members} onDraw={() => {
+          if (raffle.status === "drawn" && !window.confirm(`Draw ${raffle.title} again? Tickets held by paused accounts are left out.`)) return;
+          const shared = /^[0-9a-f-]{36}$/i.test(raffle.id);
+          void (shared ? drawSharedRaffle(raffle.id, raffle.status === "drawn") : draw(raffle.id)).then((res) => toast(res.note ?? (res.ok ? "Drawn" : "No")));
+        }} onRemove={() => {
+          const shared = /^[0-9a-f-]{36}$/i.test(raffle.id);
+          void (shared ? removeSharedRaffle(raffle.id) : Promise.resolve(remove(raffle.id))).then((res) => toast(res.note ?? (res.ok ? "Removed" : "No")));
         }} />
       ))}
     </div>
@@ -222,6 +233,7 @@ function RaffleStat({
       ) : null}
       <div className="flex flex-wrap gap-2 border-t border-line p-4">
         {raffle.status === "open" ? <Button variant="ghost" onClick={onDraw}>Draw now</Button> : null}
+        {raffle.status === "drawn" ? <Button variant="ghost" onClick={onDraw}>Draw again</Button> : null}
         <Button variant="ghost" onClick={onRemove}>{raffle.status === "open" ? "Delete and refund" : "Release machine"}</Button>
         {raffle.link ? <a className="inline-flex min-h-11 items-center text-sm font-semibold text-volt" href={raffle.link} target="_blank" rel="noreferrer">View the NFT</a> : null}
       </div>

@@ -1,0 +1,31 @@
+/* Parent WEBSITE page, not the document inside the game iframe. */
+html[data-hex-match-page="on"] { background-color:#08060f; color-scheme:dark; }
+html[data-hex-match-page="on"] .hex-match-shell {
+  background:transparent !important;
+  isolation:isolate;
+  position:relative;
+}
+html[data-hex-match-page="on"] .hex-match-shell::before {
+  content:"";
+  position:fixed;
+  inset:0;
+  z-index:-1;
+  pointer-events:none;
+  background-color:#08060f;
+  background-image:linear-gradient(#08060f18,#08060f18),url("assets/hex-page-background.webp");
+  background-repeat:no-repeat;
+  background-position:center;
+  background-size:cover;
+}
+html[data-hex-match-page="on"] iframe[src*="/games/hex-match/"] {
+  background:transparent !important;
+  color-scheme:dark;
+  border-color:#bea1ef30;
+}
+/* Existing navigation, live activity and panels retain their own surfaces. */
+@media(max-width:640px) {
+  html[data-hex-match-page="on"] .hex-match-shell::before {
+    background-image:linear-gradient(#08060f55,#08060f55),url("assets/hex-page-background-mobile.webp");
+    background-position:left center;
+  }
+}

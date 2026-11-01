@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { toast } from "sonner";
 import { reportFromBot, type AnalyticsRange, type AnalyticsReport } from "./analytics";
 import { askBot } from "./bot-proxy";
 import { playTable } from "./pit";
 import { useFloor } from "./store";
-import type { MoveKind, NftChain, RoleDef, RoleGroup, RoleRule } from "./types";
+import type { MoveKind, NftChain, Raffle, RoleDef, RoleGroup, RoleRule } from "./types";
 
 export type RoleHit = { id: string; name: string; granted: boolean; why: string; points: number };
 export type BoardRow = {
@@ -103,7 +104,13 @@ export async function pullAccount(): Promise<{ onboarded: boolean } | null> {
     walletSol: text(res.body.wallet_sol),
     onboarded: res.body.onboarded === true,
     ledger,
+    bannedUntil: Number(res.body.banned_until) > Date.now() ? Number(res.body.banned_until) : null,
   });
+  if (Array.isArray(res.body.grants)) {
+    const grants: Record<string, boolean> = {};
+    for (const id of res.body.grants) if (typeof id === "string" && id) grants[id] = true;
+    if (Object.keys(grants).length) useFloor.getState().applyRoleResult({ isAdmin: res.body.is_admin === true, grants, awarded: [] });
+  }
   return { onboarded: res.body.onboarded === true };
 }
 
@@ -217,12 +224,20 @@ export async function loadBoard(): Promise<{ ok: boolean; note: string; rows: Bo
   if (supaUrl && supaKey) {
     try {
       const res = await fetch(
-        `${supaUrl.replace(/\/$/, "")}/rest/v1/profiles?select=discord_id,username,avatar_url,country,points,weekly_points&order=weekly_points.desc,points.desc&limit=100`,
+        `${supaUrl.replace(/\/$/, "")}/rest/v1/profiles?select=discord_id,username,avatar_url,country,points,weekly_points,banned_until&order=weekly_points.desc,points.desc&limit=200`,
         { headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}` } },
       );
       if (res.ok) {
         const data = (await res.json()) as unknown;
-        const rows = Array.isArray(data) ? data.map(asBoard).filter((row): row is BoardRow => !!row) : [];
+        const rows = Array.isArray(data)
+          ? data.flatMap((item) => {
+              const raw = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+              const until = raw.banned_until ? Date.parse(String(raw.banned_until)) : 0;
+              if (until > Date.now()) return [];
+              const row = asBoard(raw);
+              return row ? [row] : [];
+            })
+          : [];
         return { ok: true, note: "", rows, reset: rolled.reset };
       }
     } catch {
@@ -325,6 +340,7 @@ export type MemberRow = {
   walletEvm: string;
   walletSol: string;
   roles: string[];
+  bannedUntil: number;
 };
 
 export async function listMembers(input: {
@@ -355,6 +371,7 @@ export async function listMembers(input: {
             walletEvm: text(row.wallet_evm),
             walletSol: text(row.wallet_sol),
             roles: Array.isArray(row.roles) ? row.roles.map((role) => text(role)).filter(Boolean) : [],
+            bannedUntil: Number(row.banned_until) || 0,
           };
         })
         .filter((row): row is MemberRow => !!row)
@@ -425,16 +442,18 @@ let mutations = 0;
 let ticket = 0;
 let appliedTicket = 0;
 
-function takeLedger(view: Record<string, unknown>): string {
+function takeLedger(view: Record<string, unknown>, mirror: boolean): string {
   const ledger = Array.isArray(view.ledger) ? view.ledger : [];
   for (const raw of ledger) {
     const row = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
     const delta = Number(row.delta);
     const id = Number(row.id);
     if (!Number.isFinite(delta) || !Number.isFinite(id)) continue;
-    const kind: MoveKind = row.kind === "refund" || row.kind === "spend" || row.kind === "earn" ? row.kind : delta < 0 ? "spend" : "earn";
-    const moved = useFloor.getState().movePoints("me", delta, String(row.reason || "Table"), kind);
-    if (!moved.ok && delta < 0) return moved.note || "Not enough points.";
+    if (mirror) {
+      const kind: MoveKind = row.kind === "refund" || row.kind === "spend" || row.kind === "earn" ? row.kind : delta < 0 ? "spend" : "earn";
+      const moved = useFloor.getState().movePoints("me", delta, String(row.reason || "Table"), kind, false);
+      if (!moved.ok && delta < 0) return moved.note || "Not enough points.";
+    }
     tableAcks.push(id);
   }
   return "";
@@ -450,9 +469,12 @@ async function roomSyncNow(input: Record<string, unknown>): Promise<TableView> {
   const payload = { ...whoBody(who), ...input, points: mineMember?.points ?? 0, avatar: picture, country, ack: tableAcks.splice(0) };
   const remote = await askBot("POST", "/v1/rooms", payload);
   let view: Record<string, unknown> | null = null;
+  let mirror = false;
   const remoteError = remote?.body && typeof remote.body.error === "string" ? remote.body.error : "";
-  if (!(!remote || remote.status === 0 || remote.status === 404 || remoteError === "Tables run on the website.") && remote) view = remote.body;
-  else {
+  if (!(!remote || remote.status === 0 || remote.status === 404 || remoteError === "Tables run on the website.") && remote) {
+    view = remote.body;
+    mirror = true;
+  } else {
     const reply = await playTable({ data: { json: JSON.stringify(payload) } }).catch(() => null);
     if (reply && typeof reply.json === "string") {
       const parsed = JSON.parse(reply.json) as unknown;
@@ -471,7 +493,7 @@ async function roomSyncNow(input: Record<string, unknown>): Promise<TableView> {
   if (rev && rev + 30 < tableRev) tableRev = 0;
   if (rev && rev < tableRev) return { ok: true, stale: true };
   if (rev > tableRev) tableRev = rev;
-  const short = takeLedger(view);
+  const short = takeLedger(view, mirror);
   if (short) return { ...view, ok: false, error: short };
   if (String(input.action || "state") !== "state" && (!Array.isArray(view.ledger) || view.ledger.length === 0)) void pullAccount();
   return view;
@@ -534,6 +556,13 @@ async function drainPoints() {
       if (!who) break;
       const res = await askBot("POST", "/v1/points", { ...whoBody(who), delta: job.delta, reason: job.reason, kind: job.kind });
       if (!res) break;
+      if (!res.ok || res.body.ok === false) {
+        pointQueue.shift();
+        savePointQueue();
+        void pullAccount();
+        toast(text(res.body.error) || "That score was not accepted.");
+        continue;
+      }
       pointQueue.shift();
       savePointQueue();
       if (res.ok && pointQueue.length === 0 && typeof res.body.points === "number") {
@@ -582,4 +611,218 @@ export function useTableClock() {
     return () => window.clearInterval(id);
   }, []);
   return { left, adopt };
+}
+
+function asSharedRaffle(raw: unknown, mine: string): Raffle | null {
+  const row = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : null;
+  if (!row || typeof row.id !== "string") return null;
+  const roleIds = Array.isArray(row.role_ids) ? row.role_ids.map((id) => String(id || "")).filter(Boolean) : [];
+  const entries = Array.isArray(row.entries)
+    ? row.entries.flatMap((item) => {
+        const entry = item && typeof item === "object" ? (item as Record<string, unknown>) : null;
+        if (!entry) return [];
+        const discordId = String(entry.discord_id || "");
+        return [{
+          memberId: discordId && discordId === mine ? "me" : discordId || "guest",
+          ticket: Number(entry.ticket) || 0,
+          discordId,
+          name: String(entry.name || ""),
+          walletEvm: String(entry.wallet_evm || "") || null,
+          walletSol: String(entry.wallet_sol || "") || null,
+          disqualified: entry.disqualified === true,
+        }];
+      })
+    : [];
+  const draw = row.draw && typeof row.draw === "object" ? (row.draw as Record<string, unknown>) : null;
+  const winning = Number(draw?.winning_ticket) || 0;
+  return {
+    id: row.id,
+    title: String(row.title || ""),
+    prize: String(row.title || ""),
+    detail: String(row.detail || ""),
+    image: String(row.image || ""),
+    link: String(row.link || ""),
+    roleId: roleIds[0] || "",
+    roleIds,
+    maxTickets: Number(row.max_tickets) || 20,
+    endsAt: Number(row.ends_at) || 0,
+    status: row.status === "drawn" ? "drawn" : "open",
+    entries,
+    nextTicket: entries.reduce((max, entry) => Math.max(max, entry.ticket), 0) + 1,
+    draw: winning
+      ? {
+          winningTicket: winning,
+          winnerId: String(draw?.winner_discord_id || "") === mine ? "me" : String(draw?.winner_discord_id || "") || null,
+          winnerDiscordId: String(draw?.winner_discord_id || ""),
+          shuffleHash: String(draw?.shuffle_hash || ""),
+          index: Number(draw?.index) || 0,
+          orderLength: Number(draw?.pool) || entries.length,
+          sample: [],
+          at: Date.now(),
+        }
+      : undefined,
+  };
+}
+
+function rememberRaffles(rows: Raffle[]) {
+  useFloor.setState({ raffles: rows });
+}
+
+function takeShared(body: Record<string, unknown>, mine: string) {
+  if (!Array.isArray(body.raffles)) return;
+  rememberRaffles(body.raffles.map((row) => asSharedRaffle(row, mine)).filter((row): row is Raffle => !!row));
+}
+
+export async function syncSharedRaffles(): Promise<{ ok: boolean; note: string }> {
+  const who = signer();
+  const res = await askBot("GET", "/v1/raffles");
+  if (!res) return { ok: false, note: "The bot did not answer." };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "The raffles could not be read." };
+  takeShared(res.body, who?.discordId || "");
+  return { ok: true, note: "" };
+}
+
+export async function saveSharedRaffle(input: { title: string; detail: string; image: string; link: string; roleIds: string[]; maxTickets: number; endsAt: number }): Promise<{ ok: boolean; note: string }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again." };
+  const res = await askBot("POST", "/v1/raffles/save", {
+    ...whoBody(who),
+    title: input.title,
+    detail: input.detail,
+    image: input.image,
+    link: input.link,
+    role_ids: input.roleIds,
+    max_tickets: input.maxTickets,
+    ends_at: input.endsAt,
+  });
+  if (!res) return { ok: false, note: "The bot did not answer." };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "The raffle was not shared." };
+  takeShared(res.body, who.discordId);
+  return { ok: true, note: "Shared." };
+}
+
+export async function buySharedTickets(raffleId: string, count: number): Promise<{ ok: boolean; note: string }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again." };
+  const res = await askBot("POST", "/v1/raffles/buy", { ...whoBody(who), raffle_id: raffleId, count });
+  if (!res) return { ok: false, note: "The bot did not answer." };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "The ticket was not locked." };
+  const weekly = useFloor.getState().members.find((member) => member.id === "me")?.weekly ?? 0;
+  if (typeof res.body.points === "number") useFloor.getState().applyAccount({ points: Number(res.body.points), weekly });
+  takeShared(res.body, who.discordId);
+  return { ok: true, note: "Locked in." };
+}
+
+export async function drawSharedRaffle(raffleId: string, again = false): Promise<{ ok: boolean; note: string }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again." };
+  const res = await askBot("POST", "/v1/raffles/draw", { ...whoBody(who), raffle_id: raffleId, ...(again ? { again: true } : {}) });
+  if (!res) return { ok: false, note: "The bot did not answer." };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "The draw did not finish." };
+  takeShared(res.body, who.discordId);
+  return { ok: true, note: text(res.body.note) || "Drawn." };
+}
+
+export async function removeSharedRaffle(raffleId: string): Promise<{ ok: boolean; note: string }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again." };
+  const res = await askBot("POST", "/v1/raffles/remove", { ...whoBody(who), raffle_id: raffleId });
+  if (!res) return { ok: false, note: "The bot did not answer." };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "The raffle was not removed." };
+  takeShared(res.body, who.discordId);
+  return { ok: true, note: text(res.body.note) || "Removed." };
+}
+
+export type BlockedRow = {
+  discordId: string;
+  username: string;
+  avatarUrl: string;
+  country: string;
+  ip: string;
+  reason: string;
+  until: number;
+};
+
+export async function loadBlocked(page: number): Promise<{ ok: boolean; note: string; total: number; rows: BlockedRow[] }> {
+  const who = signer();
+  const empty = { ok: false, note: "Open your /verify link again.", total: 0, rows: [] as BlockedRow[] };
+  if (!who) return empty;
+  const res = await askBot("POST", "/v1/ip-log", { ...whoBody(who), page });
+  if (!res) return { ...empty, note: "The bot did not answer." };
+  if (!res.ok || res.body.ok === false) return { ...empty, note: text(res.body.error) || "Paused accounts could not be read." };
+  const rows = Array.isArray(res.body.rows)
+    ? res.body.rows.flatMap((item) => {
+        const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+        const discordId = text(row.discord_id);
+        if (!/^\d{15,22}$/.test(discordId)) return [];
+        const picture = text(row.avatar_url);
+        return [{
+          discordId,
+          username: text(row.username) || "collector",
+          avatarUrl: picture.startsWith("https://") ? picture : "",
+          country: text(row.country),
+          ip: text(row.ip),
+          reason: text(row.reason) || "Paused",
+          until: Number(row.until) || 0,
+        }];
+      })
+    : [];
+  return { ok: true, note: "", total: Number(res.body.total) || 0, rows };
+}
+
+export type VisitRow = {
+  id: string;
+  discordId: string;
+  username: string;
+  avatarUrl: string;
+  country: string;
+  ip: string;
+  at: string;
+  banned: boolean;
+};
+
+export async function loadVisits(page: number): Promise<{ ok: boolean; note: string; total: number; rows: VisitRow[] }> {
+  const who = signer();
+  const empty = { ok: false, note: "Open your /verify link again.", total: 0, rows: [] as VisitRow[] };
+  if (!who) return empty;
+  const res = await askBot("POST", "/v1/ip-log", { ...whoBody(who), page, view: "visits" });
+  if (!res) return { ...empty, note: "The bot did not answer." };
+  if (!res.ok || res.body.ok === false) return { ...empty, note: text(res.body.error) || "Visits could not be read." };
+  const rows = Array.isArray(res.body.rows)
+    ? res.body.rows.flatMap((item) => {
+        const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+        const discordId = text(row.discord_id);
+        if (!/^\d{15,22}$/.test(discordId)) return [];
+        const picture = text(row.avatar_url);
+        return [{
+          id: text(row.id) || `${discordId}-${text(row.at)}`,
+          discordId,
+          username: text(row.username) || "collector",
+          avatarUrl: picture.startsWith("https://") ? picture : "",
+          country: text(row.country),
+          ip: text(row.ip),
+          at: text(row.at),
+          banned: row.banned === true,
+        }];
+      })
+    : [];
+  return { ok: true, note: "", total: Number(res.body.total) || 0, rows };
+}
+
+export async function placeServerBan(discordId: string, days: number): Promise<{ ok: boolean; note: string }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again." };
+  const res = await askBot("POST", "/v1/bans/set", { ...whoBody(who), target: discordId, days });
+  if (!res) return { ok: false, note: "The bot did not answer." };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "The account was not paused." };
+  return { ok: true, note: "Earning is paused. Open raffle tickets were removed." };
+}
+
+export async function liftServerBan(discordId: string): Promise<{ ok: boolean; note: string }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again." };
+  const res = await askBot("POST", "/v1/bans/lift", { ...whoBody(who), target: discordId });
+  if (!res) return { ok: false, note: "The bot did not answer." };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "The pause was not lifted." };
+  return { ok: true, note: "Pause lifted. This account can share that address." };
 }

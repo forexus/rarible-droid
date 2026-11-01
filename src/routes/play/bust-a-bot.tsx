@@ -8,7 +8,7 @@ import { useFloor } from "@/lib/store";
 export const Route = createFileRoute("/play/bust-a-bot")({ component: Page });
 
 const STAKE = 10;
-const PAY = 25;
+const PAY = 100;
 const GAME = "rarible-droid-bust-a-bot";
 const HOST = "rarible-droid-host";
 

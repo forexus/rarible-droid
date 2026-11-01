@@ -1,6 +1,7 @@
 import deploy from "../../public/deploy.json";
 
 const ROUTES = new Set([
+  "POST /v1/games/daily-fortune",
   "GET /v1/roles",
   "GET /v1/leaderboard",
   "POST /v1/leaderboard/roll",
@@ -12,6 +13,11 @@ const ROUTES = new Set([
   "POST /v1/roles/delete",
   "POST /v1/roles/check",
   "POST /v1/raffles/open",
+  "GET /v1/raffles",
+  "POST /v1/raffles/save",
+  "POST /v1/raffles/buy",
+  "POST /v1/raffles/draw",
+  "POST /v1/raffles/remove",
   "POST /v1/points",
   "POST /v1/rooms",
   "POST /v1/points/adjust",
@@ -20,6 +26,9 @@ const ROUTES = new Set([
   "POST /v1/audience/draws",
   "POST /v1/members",
   "POST /v1/analytics",
+  "POST /v1/ip-log",
+  "POST /v1/bans/lift",
+  "POST /v1/bans/set",
 ]);
 
 export function botOrigin(): string {
@@ -28,7 +37,7 @@ export function botOrigin(): string {
   return fromEnv || fromFile;
 }
 
-export async function forwardBot(input: { method: "GET" | "POST"; path: string; body: unknown }): Promise<{
+export async function forwardBot(input: { method: "GET" | "POST"; path: string; body: unknown; ip?: string }): Promise<{
   ok: boolean;
   status: number;
   body: Record<string, unknown>;
@@ -38,9 +47,14 @@ export async function forwardBot(input: { method: "GET" | "POST"; path: string; 
   }
   const base = botOrigin();
   if (!base.startsWith("https://")) return { ok: false, status: 0, body: { error: "The bot URL is not set." } };
+  const headers: Record<string, string> = {};
+  if (input.method === "POST") headers["content-type"] = "application/json";
+  const token = (process.env.BOT_API_TOKEN || "").trim();
+  if (token) headers.authorization = `Bearer ${token}`;
+  if (input.ip) headers["x-rd-client-ip"] = input.ip;
   const res = await fetch(`${base}${input.path}`, {
     method: input.method,
-    headers: input.method === "POST" ? { "content-type": "application/json" } : undefined,
+    headers: Object.keys(headers).length ? headers : undefined,
     body: input.method === "POST" ? JSON.stringify(input.body ?? {}) : undefined,
   }).catch(() => null);
   if (!res) return { ok: false, status: 0, body: { error: "The bot did not answer." } };

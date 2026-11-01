@@ -1,0 +1,35 @@
+{
+  "generator": "Original Daily Fortune procedural geometry",
+  "coordinateSystem": "Upright wheel in XY; front +Z. Disc radius4.24, disc z=.10. Pointer fixed at12oclock.",
+  "runtime": "models.js generates props; GLBs are editable exchange assets. Segment faces are intentionally absent: parent UI supplies labeled rotating texture.",
+  "assets": [
+    {
+      "file": "fixed-wheel-base.glb",
+      "bytes": 1430544,
+      "meshes": 8,
+      "original": true,
+      "format": "binary glTF 2.0"
+    },
+    {
+      "file": "wheel-rim.glb",
+      "bytes": 1414328,
+      "meshes": 5,
+      "original": true,
+      "format": "binary glTF 2.0"
+    },
+    {
+      "file": "obsidian-podium.glb",
+      "bytes": 16616,
+      "meshes": 3,
+      "original": true,
+      "format": "binary glTF 2.0"
+    },
+    {
+      "file": "gold-point-token.glb",
+      "bytes": 526600,
+      "meshes": 4,
+      "original": true,
+      "format": "binary glTF 2.0"
+    }
+  ]
+}
