@@ -25,6 +25,8 @@ export type PlanetData = {
   bridges: { w: number; pts: [number, number, number, number][] }[];
   /** city junction plates: centre + outline (unit directions), at height y */
   junctions: { c: number[]; poly: number[][]; y: number }[];
+  /** painted city road surfaces draped over each city pad */
+  decals?: { poi: string; d: number[]; half: number; y: number; file: string; tiles?: number; tilem?: number; files?: string[] }[];
   parts: Part[];
   loot: { part: number; p: number[]; tier: number; kind: number }[];
   /** dx, dy, dz, type, scale */

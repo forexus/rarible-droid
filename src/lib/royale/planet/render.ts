@@ -8,6 +8,7 @@ import { barkTex, frondTex, leafTex, rockTex } from "../world/textures";
 import { SUN_DIR } from "../world/environment";
 import { shared } from "../world/materials";
 import { Frame, type Planet } from "./data";
+import { asset } from "../assets";
 
 const CH = 32; // cells per chunk side (each face: N / CH chunks per side)
 
@@ -247,6 +248,7 @@ export function roadsMesh(P: Planet) {
   const up = new THREE.Vector3(), t = new THREE.Vector3(), side = new THREE.Vector3(), c = new THREE.Vector3();
   let ri = 0;
   for (const r of P.data.roads) {
+    if (r.kind === "street" && P.data.decals?.length) continue; // city streets are painted into the decals
     const pos: number[] = [], uv: number[] = [], idx: number[] = [];
     let dist = 0;
     const pts = r.pts.map((p) => new THREE.Vector3(p[0], p[1], p[2]).multiplyScalar(P.R + p[3] + 0.18));
@@ -278,7 +280,7 @@ export function roadsMesh(P: Planet) {
   {
     const pos: number[] = [], idx: number[] = [], uv: number[] = [];
     const cc = new THREE.Vector3(), q = new THREE.Vector3();
-    for (const j of P.data.junctions ?? []) {
+    for (const j of P.data.decals?.length ? [] : P.data.junctions ?? []) {
       cc.set(j.c[0], j.c[1], j.c[2]).normalize().multiplyScalar(P.R + j.y + 0.2);
       const base = pos.length / 3;
       pos.push(cc.x, cc.y, cc.z);
@@ -335,6 +337,54 @@ export function roadsMesh(P: Planet) {
     const m = new THREE.Mesh(g, stylized({ vertexColors: true, side: THREE.DoubleSide }));
     m.castShadow = m.receiveShadow = true;
     grp.add(m);
+  }
+  return grp;
+}
+
+// ------------------------------------------------------------------------------------------------
+/** each city's painted road surface (streets, junctions, curbs, sidewalks) draped over its flat pad */
+export function cityDecals(P: Planet) {
+  const grp = new THREE.Group();
+  const loader = new THREE.TextureLoader();
+  const f = new Frame();
+  const w = new THREE.Vector3();
+  for (const dc of P.data.decals ?? []) {
+    f.set(new THREE.Vector3(dc.d[0], dc.d[1], dc.d[2]), P.R);
+    const T = dc.tiles ?? 1;
+    const tm = dc.tilem ?? dc.half * 2;
+    for (let ti = 0; ti < T; ti++)
+      for (let tj = 0; tj < T; tj++) {
+        const x0 = -dc.half + tj * tm, z0 = -dc.half + ti * tm;
+        const n = 48;
+        const pos: number[] = [], uv: number[] = [], nor: number[] = [], idx: number[] = [];
+        for (let i = 0; i <= n; i++)
+          for (let j = 0; j <= n; j++) {
+            const x = x0 + (tm * j) / n, z = z0 + (tm * i) / n;
+            f.toWorld(x, 0, z, w).normalize();
+            nor.push(w.x, w.y, w.z);
+            w.multiplyScalar(P.R + dc.y + 0.14);
+            pos.push(w.x, w.y, w.z);
+            uv.push(j / n, 1 - i / n);
+          }
+        for (let i = 0; i < n; i++)
+          for (let j = 0; j < n; j++) {
+            const k = i * (n + 1) + j;
+            idx.push(k, k + n + 1, k + 1, k + 1, k + n + 1, k + n + 2);
+          }
+        const g = new THREE.BufferGeometry();
+        g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+        g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+        g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+        g.setIndex(idx);
+        const tex = loader.load(asset("planet/" + (dc.files ? dc.files[ti * T + tj] : dc.file)));
+        tex.colorSpace = THREE.SRGBColorSpace;
+        tex.anisotropy = 8;
+        tex.wrapS = tex.wrapT = THREE.ClampToEdgeWrapping;
+        const m = new THREE.Mesh(g, stylized({ map: tex, transparent: true, depthWrite: false, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -10, roughness: 0.9 }));
+        m.receiveShadow = true;
+        m.renderOrder = 1;
+        grp.add(m);
+      }
   }
   return grp;
 }

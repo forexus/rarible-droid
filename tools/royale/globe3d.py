@@ -671,6 +671,88 @@ for c in cand[::7][:3000]:
     TREES.append([*[round(float(v), 6) for v in d], 3, round(rng.uniform(0.7, 1.8), 2)])
 
 # ----------------------------------------------------------------------------------------------
+# city road surfaces: each city's streets are painted into one texture (seamless junctions, twin
+# carriageways merged into avenues, curbs, sidewalks and centre lines) and draped over its flat pad
+# ----------------------------------------------------------------------------------------------
+print("city road decals...")
+from PIL import ImageDraw
+from skimage.morphology import skeletonize, disk
+from scipy.ndimage import binary_dilation as _bd
+bdil = lambda m, fp: _bd(m, structure=fp)
+DECALS = []
+for cty in CITIES:
+    half = cty["R"] + 45
+    px = 0.33
+    n = int(2 * half / px)
+    im = Image.new("L", (n, n), 0)
+    dr = ImageDraw.Draw(im)
+    tp = lambda x, z: ((x + half) / px, (z + half) / px)
+    for rd in cty["roads"]:
+        pts = [tp(x, z) for x, z in rd["pts"]]
+        wpx = max(2, int(round(rd["w"] / px)))
+        dr.line(pts, fill=255, width=wpx, joint="curve")
+        for q in (pts[0], pts[-1]):
+            dr.ellipse([q[0] - wpx / 2, q[1] - wpx / 2, q[0] + wpx / 2, q[1] + wpx / 2], fill=255)
+    for j in cty["osm"]["junctions"]:
+        dr.polygon([tp(x, z) for x, z in j["poly"]], fill=255)
+    # outside roads entering the city: paint their first 60 m so they join the street surface
+    for g in cty["gates"]:
+        if g["used"]:
+            x, z = g["p"]
+            L = math.hypot(x, z) or 1
+            a = tp(x, z)
+            b_ = tp(x / L * (cty["R"] + 40), z / L * (cty["R"] + 40))
+            dr.line([a, b_], fill=255, width=int(11 / px))
+    mask = np.array(im) > 127
+    mask = ndimage.binary_closing(mask, structure=disk(int(3.2 / px)))  # merge medians of twin carriageways
+    mask = ndimage.gaussian_filter(mask.astype(np.float32), sigma=2.2 / px) > 0.5  # smooth the raster staircase and carriageway jogs
+    din_ = ndimage.distance_transform_edt(mask) * px
+    dout_ = ndimage.distance_transform_edt(~mask) * px
+    sk = skeletonize(mask)
+    nb_ = ndimage.convolve(sk.astype(np.uint8), np.ones((3, 3), np.uint8), mode="constant") * sk
+    branch = bdil(nb_ > 3, disk(int(11 / px)))
+    rgba = np.zeros((n, n, 4), np.uint8)
+    noise = (np.random.RandomState(3).rand(n, n) * 14 - 7)
+    base = np.stack([56 + noise, 58 + noise, 63 + noise], -1)
+    rgba[..., :3] = np.clip(base, 0, 255)
+    rgba[..., 3] = np.where(mask, 255, 0)
+    edge = mask & (din_ > 0.45) & (din_ < 0.85)
+    rgba[edge, :3] = (226, 224, 214)
+    wide = bdil(sk & (din_ >= 5.0) & ~branch, disk(1))
+    rgba[wide, :3] = (238, 196, 38)
+    # dashed white lane lines on the widest avenues
+    lane = sk & (din_ >= 7.5) & ~branch
+    side = mask & (np.abs(din_ - np.clip(ndimage.maximum_filter(din_ * sk, size=int(16 / px)) / 2, 3, 99)) < 0.2) & ~branch
+    yy, xx = np.mgrid[0:n, 0:n]
+    dash = ((xx + yy) // int(4 / px)) % 2 == 0
+    walk = (~mask) & (dout_ < 2.6)
+    rgba[walk, :3] = np.clip(np.stack([168 + noise[walk], 166 + noise[walk], 158 + noise[walk]], -1), 0, 255)
+    rgba[walk, 3] = 255
+    curb = (~mask) & (dout_ < 0.35)
+    rgba[curb, :3] = (120, 118, 112)
+    # soft outer edge instead of a pixel staircase
+    rgba[..., 3] = np.clip((2.9 - np.where(mask, -1.0, dout_)) / 0.5, 0, 1) * 255
+    # save as a grid of 1024 px tiles (sharper sampling and lighter on GPU memory than one huge image)
+    T_ = 4
+    tile = int(math.ceil(n / T_))
+    files = []
+    for ti in range(T_):
+        for tj in range(T_):
+            sub = rgba[ti * tile:(ti + 1) * tile, tj * tile:(tj + 1) * tile]
+            pad_ = np.zeros((tile, tile, 4), np.uint8)
+            pad_[: sub.shape[0], : sub.shape[1]] = sub
+            fn = f"{cty['poi']}_roads_{ti}{tj}.webp"
+            Image.fromarray(pad_, "RGBA").save(os.path.join(PUB, fn), quality=90, method=6)
+            files.append(fn)
+    fname = files[0]
+    DECALS.append(dict(poi=cty["poi"], d=[round(float(v), 6) for v in cty["d"]], half=round(half, 2), y=cty["pad"], file=fname,
+                       tiles=T_, tilem=round(tile * px, 3), files=files))
+    print(f"  {fname}: {n}x{n} px")
+for r in ROADS3:
+    if r["kind"] == "street":
+        r["decal"] = 1
+
+# ----------------------------------------------------------------------------------------------
 # write
 # ----------------------------------------------------------------------------------------------
 print("write...")
@@ -682,7 +764,7 @@ img[..., 1] = q & 255
 Image.fromarray(img).save(os.path.join(PUB, "heights.png"), optimize=True)
 pois = [dict(id=p[0], name=p[1], d=[round(float(v), 6) for v in d3(p[2], p[3])], lon=p[2], lat=p[3], r=p[4], tier=p[5], desc=p[6]) for p in POIS]
 world = dict(version=3, R=R, N=N, hmin=HMIN, hmax=HMAX, faces=FACES, palette=[dict(c=c, k=k) for c, k in PALETTE], pois=pois,
-             roads=ROADS3, bridges=BRIDGES, junctions=JUNCTIONS, parts=PARTS, loot=LOOT, trees=TREES,
+             roads=ROADS3, bridges=BRIDGES, junctions=JUNCTIONS, decals=DECALS, parts=PARTS, loot=LOOT, trees=TREES,
              lava=dict(d=[round(float(v), 6) for v in d3(58, 52)], y=413.8 - 44, r=70))
 with open(os.path.join(PUB, "planet.json"), "w") as f:
     json.dump(world, f, separators=(",", ":"))

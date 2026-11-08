@@ -12,7 +12,7 @@ import { Sky, SKY, SUN_DIR } from "../world/environment";
 import { Actor, CHUTE_MAX, moveActor, type MoveInput } from "../game/actor";
 import { loadPlanet, type Planet } from "./data";
 import { Patch, REANCHOR } from "./patch";
-import { atmosphere, PlanetParts, PlanetTerrain, PlanetTrees, roadsMesh, waterSphere } from "./render";
+import { atmosphere, cityDecals, PlanetParts, PlanetTerrain, PlanetTrees, roadsMesh, waterSphere } from "./render";
 
 export type PlanetOptions = { container: HTMLElement; name: string; onProgress?: (p: number, label: string) => void; onExit?: () => void };
 export type PlanetHandle = { dispose(): void };
@@ -21,11 +21,17 @@ const POD_ALT = 7000;
 
 export async function mountPlanet(opts: PlanetOptions): Promise<PlanetHandle> {
   const g = new PlanetGame(opts);
-  if (import.meta.env.DEV) (window as unknown as { __planet: PlanetGame }).__planet = g;
+  if (import.meta.env.DEV) {
+    // dev hook for QA scripts: always the live (not disposed) planet
+    LIVE.add(g);
+    if (!Object.getOwnPropertyDescriptor(window, "__planet")?.get)
+      Object.defineProperty(window, "__planet", { configurable: true, get: () => [...LIVE].filter((x) => !x.disposed).pop() });
+  }
   await g.init();
   return { dispose: () => g.dispose() };
 }
 
+const LIVE = new Set<PlanetGame>();
 const tick = () => new Promise((r) => setTimeout(r, 0));
 
 export class PlanetGame {
@@ -84,7 +90,7 @@ export class PlanetGame {
     this.terrain.prebuild();
     prog(0.6, "Laying roads and bridges");
     await tick();
-    this.scene.add(this.terrain.group, roadsMesh(P));
+    this.scene.add(this.terrain.group, roadsMesh(P), cityDecals(P));
     this.water = waterSphere(P);
     this.atmo = atmosphere(P);
     this.scene.add(this.water.mesh, this.atmo);
@@ -393,6 +399,7 @@ export class PlanetGame {
 
   dispose() {
     this.disposed = true;
+    LIVE.delete(this);
     cancelAnimationFrame(this.raf);
     for (const c of this.cleanup) c();
     this.ui?.remove();
