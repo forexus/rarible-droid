@@ -17,6 +17,8 @@ export class Collision {
   private rstamp: Uint32Array;
   private tick = 1;
   disabled = new Set<number>();
+  /** rotated boxes: per box [cx, cz, cos, sin, halfX, halfZ]; rot[i*6+4] = 0 marks an axis-aligned box */
+  rot: Float32Array;
   /** extra dynamic boxes (vehicles parked etc. not used for now) */
 
   constructor(world: World) {
@@ -25,11 +27,20 @@ export class Collision {
     const nt = world.trees.length / TREEN;
     this.n = nb + nt;
     this.bmin = new Float32Array(this.n * 6);
+    this.rot = new Float32Array(this.n * 6);
+    const yaw = (world as World & { boxYaw?: Float32Array }).boxYaw;
     for (let i = 0; i < nb; i++) {
       const o = i * BOX;
       const cx = world.boxes[o], cy = world.boxes[o + 1], cz = world.boxes[o + 2];
       const sx = world.boxes[o + 3] / 2, sy = world.boxes[o + 4] / 2, sz = world.boxes[o + 5] / 2;
-      this.setBox(i, cx - sx, cy - sy, cz - sz, cx + sx, cy + sy, cz + sz);
+      const a = yaw ? yaw[i] : 0;
+      if (Math.abs(a) > 1e-3) {
+        const c = Math.cos(a), sn = Math.sin(a);
+        const r = this.rot;
+        r[i * 6] = cx; r[i * 6 + 1] = cz; r[i * 6 + 2] = c; r[i * 6 + 3] = sn; r[i * 6 + 4] = sx; r[i * 6 + 5] = sz;
+        const ex = Math.abs(c) * sx + Math.abs(sn) * sz, ez = Math.abs(sn) * sx + Math.abs(c) * sz;
+        this.setBox(i, cx - ex, cy - sy, cz - ez, cx + ex, cy + sy, cz + ez);
+      } else this.setBox(i, cx - sx, cy - sy, cz - sz, cx + sx, cy + sy, cz + sz);
     }
     for (let t = 0; t < nt; t++) {
       const o = t * TREEN;
@@ -101,6 +112,24 @@ export class Collision {
     return terrainHeight(this.world, x, z);
   }
 
+  /** rotated box? then write its local (x, z) into _lc and return true */
+  private local(i: number, x: number, z: number) {
+    const r = this.rot, o = i * 6;
+    if (r[o + 4] === 0) return false;
+    const dx = x - r[o], dz = z - r[o + 1];
+    _lc[0] = dx * r[o + 2] + dz * r[o + 3];
+    _lc[1] = -dx * r[o + 3] + dz * r[o + 2];
+    return true;
+  }
+  private footprint(i: number, x: number, z: number, radius: number) {
+    if (this.local(i, x, z)) {
+      const r = this.rot, o = i * 6;
+      return Math.abs(_lc[0]) <= r[o + 4] + radius && Math.abs(_lc[1]) <= r[o + 5] + radius;
+    }
+    const b = this.bmin, o = i * 6;
+    return !(x + radius < b[o] || x - radius > b[o + 3] || z + radius < b[o + 2] || z - radius > b[o + 5]);
+  }
+
   /** surface height of a ramp at (x,z) or -Infinity */
   rampHeight(i: number, x: number, z: number, pad = 0) {
     const r = this.world.ramps;
@@ -125,7 +154,7 @@ export class Collision {
     const lim = y + stepUp;
     this.boxesIn(x - radius, z - radius, x + radius, z + radius, (i) => {
       const b = this.bmin, o = i * 6;
-      if (x + radius < b[o] || x - radius > b[o + 3] || z + radius < b[o + 2] || z - radius > b[o + 5]) return;
+      if (!this.footprint(i, x, z, radius)) return;
       const top = b[o + 4];
       if (top <= lim && top > best) best = top;
     });
@@ -144,6 +173,28 @@ export class Collision {
       this.boxesIn(p.x - radius, p.z - radius, p.x + radius, p.z + radius, (i) => {
         const b = this.bmin, o = i * 6;
         if (b[o + 4] <= p.y + stepUp || b[o + 1] >= p.y + height) return;
+        if (this.local(i, p.x, p.z)) {
+          const r = this.rot;
+          const hx = r[o + 4], hz = r[o + 5], lx = _lc[0], lz = _lc[1];
+          const qx = Math.max(-hx, Math.min(lx, hx)), qz = Math.max(-hz, Math.min(lz, hz));
+          let ddx = lx - qx, ddz = lz - qz;
+          const dd2 = ddx * ddx + ddz * ddz;
+          if (dd2 >= radius * radius) return;
+          let nx = lx, nz = lz;
+          if (dd2 < 1e-8) {
+            const m = Math.min(lx + hx, hx - lx, lz + hz, hz - lz);
+            if (m === lx + hx) nx = -hx - radius; else if (m === hx - lx) nx = hx + radius; else if (m === lz + hz) nz = -hz - radius; else nz = hz + radius;
+          } else {
+            const d = Math.sqrt(dd2);
+            ddx /= d; ddz /= d;
+            nx = qx + ddx * radius;
+            nz = qz + ddz * radius;
+          }
+          p.x = r[o] + nx * r[o + 2] - nz * r[o + 3];
+          p.z = r[o + 1] + nx * r[o + 3] + nz * r[o + 2];
+          hit = moved = true;
+          return;
+        }
         const cx = Math.max(b[o], Math.min(p.x, b[o + 3]));
         const cz = Math.max(b[o + 2], Math.min(p.z, b[o + 5]));
         let dx = p.x - cx, dz = p.z - cz;
@@ -172,7 +223,7 @@ export class Collision {
     let best = Infinity;
     this.boxesIn(x - radius, z - radius, x + radius, z + radius, (i) => {
       const b = this.bmin, o = i * 6;
-      if (x + radius < b[o] || x - radius > b[o + 3] || z + radius < b[o + 2] || z - radius > b[o + 5]) return;
+      if (!this.footprint(i, x, z, radius)) return;
       if (b[o + 1] >= y && b[o + 1] < best) best = b[o + 1];
     });
     return best;
@@ -196,6 +247,22 @@ export class Collision {
             if (this.stamp[i] === t || this.disabled.has(i)) continue;
             this.stamp[i] = t;
             const o = i * 6;
+            const R6 = this.rot;
+            if (R6[o + 4] !== 0) {
+              const c = R6[o + 2], sn = R6[o + 3];
+              const lox = (ox - R6[o]) * c + (oz - R6[o + 1]) * sn, loz = -(ox - R6[o]) * sn + (oz - R6[o + 1]) * c;
+              const ldx = dx * c + dz * sn, ldz = -dx * sn + dz * c;
+              const rr = rayBox(lox, oy, loz, ldx, dy, ldz, -R6[o + 4], b[o + 1], -R6[o + 5], R6[o + 4], b[o + 4], R6[o + 5]);
+              if (rr >= 0 && rr < hit.dist) {
+                hit.dist = rr; hit.kind = "box"; hit.box = i;
+                const px = lox + ldx * rr, py = oy + dy * rr, pz = loz + ldz * rr, e = 0.01;
+                const lnx = Math.abs(px + R6[o + 4]) < e ? -1 : Math.abs(px - R6[o + 4]) < e ? 1 : 0;
+                const lnz = Math.abs(pz + R6[o + 5]) < e ? -1 : Math.abs(pz - R6[o + 5]) < e ? 1 : 0;
+                hit.nx = lnx * c - lnz * sn; hit.nz = lnx * sn + lnz * c;
+                hit.ny = Math.abs(py - b[o + 1]) < e ? -1 : Math.abs(py - b[o + 4]) < e ? 1 : 0;
+              }
+              continue;
+            }
             const r = rayBox(ox, oy, oz, dx, dy, dz, b[o], b[o + 1], b[o + 2], b[o + 3], b[o + 4], b[o + 5]);
             if (r >= 0 && r < hit.dist) {
               hit.dist = r;
@@ -270,11 +337,16 @@ export class Collision {
     let r = false;
     this.boxesIn(x, z, x, z, (i) => {
       const b = this.bmin, o = i * 6;
-      if (x > b[o] && x < b[o + 3] && y > b[o + 1] && y < b[o + 4] && z > b[o + 2] && z < b[o + 5]) r = true;
+      if (y <= b[o + 1] || y >= b[o + 4]) return;
+      if (this.local(i, x, z)) {
+        if (Math.abs(_lc[0]) < this.rot[o + 4] && Math.abs(_lc[1]) < this.rot[o + 5]) r = true;
+      } else if (x > b[o] && x < b[o + 3] && z > b[o + 2] && z < b[o + 5]) r = true;
     });
     return r;
   }
 }
+
+const _lc = new Float32Array(2);
 
 function key(cx: number, cz: number) {
   return (cx + 4096) * 8192 + (cz + 4096);

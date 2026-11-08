@@ -157,17 +157,90 @@ def rdp3(pts, eps):
 ROADS3, BRIDGES, PARTS, LOOT = [], [], [], []
 laid = []
 routes = []
-for r in G["ROADS"]:
-    pts = [d3(lo, la) for lo, la in r["pts"]]
-    a, b = PD[r["a"]], PD[r["b"]]
-    pts = [d3(a[2], a[3])] + pts[1:-1] + [d3(b[2], b[3])]
-    routes.append((pts, 11.0, "road"))
-# Rarible City street grid around its centre (tangent offsets), canal along the equator-ish line
 CITY = d3(PD["city"][2], PD["city"][3])
-CSTEP, CN = 110.0, 4
-for k in range(-CN, CN + 1):
-    routes.append(([offset(CITY, k * CSTEP, -CN * CSTEP), offset(CITY, k * CSTEP, CN * CSTEP)], 12.0, "street"))
-    routes.append(([offset(CITY, -CN * CSTEP, k * CSTEP), offset(CITY, CN * CSTEP, k * CSTEP)], 12.0, "street"))
+
+
+def to_lonlat(v):
+    return (math.degrees(math.atan2(v[0], v[2])), math.degrees(math.asin(np.clip(v[1], -1, 1))))
+
+
+# --- real street plans from OpenStreetMap (tools/royale/osm_city.py): Rarible City + Angren ---
+CITIES = []
+for poi_id, fname, pad in [("city", "city_osm.json", 7.0), ("gasworks", "angren_osm.json", 24.0)]:
+    osm = json.load(open(os.path.join(ROOT, "out", fname)))
+    c = d3(PD[poi_id][2], PD[poi_id][3])
+    CITIES.append(dict(poi=poi_id, d=c, osm=osm, R=osm["radius"], pad=pad, rects=[],
+                       gates=[dict(g, d=offset(c, *g["p"]), used=0) for g in osm["gates"]]))
+CBY = {c["poi"]: c for c in CITIES}
+
+for r in G["ROADS"]:
+    a, b = PD[r["a"]], PD[r["b"]]
+    ends = [x for x in (r["a"], r["b"]) if x in CBY]
+    if ends:
+        cty = CBY[ends[0]]
+        other_id = r["b"] if r["a"] == cty["poi"] else r["a"]
+        other = PD[other_id]
+        od = d3(other[2], other[3])
+        tgt_ll = (other[2], other[3])
+        tgt_pt = od
+        if other_id in CBY:  # city to city: gate to gate
+            oc = CBY[other_id]
+            up_, e_, s_ = frame(oc["d"])
+            want_o = math.atan2((cty["d"] - oc["d"]) @ s_, (cty["d"] - oc["d"]) @ e_)
+            og = min(oc["gates"], key=lambda q: abs((q["ang"] - want_o + math.pi) % (2 * math.pi) - math.pi) - q["rank"] * 0.15 + q["used"] * 0.8)
+            og["used"] += 1
+            tgt_ll, tgt_pt = to_lonlat(og["d"]), og["d"]
+        up_, e_, s_ = frame(cty["d"])
+        want = math.atan2((od - cty["d"]) @ s_, (od - cty["d"]) @ e_)
+        g = min(cty["gates"], key=lambda q: abs((q["ang"] - want + math.pi) % (2 * math.pi) - math.pi) - q["rank"] * 0.15 + q["used"] * 0.8)
+        g["used"] += 1
+        path = G["astar"](to_lonlat(g["d"]), tgt_ll)
+        pts = [d3(lo, la) for lo, la in path]
+        # leave the city circle(s) before joining the countryside road
+        k0 = 0
+        while k0 < len(pts) - 2 and math.acos(np.clip(pts[k0] @ cty["d"], -1, 1)) * R < cty["R"] + 25:
+            k0 += 1
+        k1 = len(pts) - 1
+        if other_id in CBY:
+            oc = CBY[other_id]
+            while k1 > k0 + 1 and math.acos(np.clip(pts[k1] @ oc["d"], -1, 1)) * R < oc["R"] + 25:
+                k1 -= 1
+        pts = [g["d"]] + pts[k0:k1] + [tgt_pt]
+    else:
+        pts = [d3(lo, la) for lo, la in r["pts"]]
+        pts = [d3(a[2], a[3])] + pts[1:-1] + [d3(b[2], b[3])]
+    routes.append((pts, 11.0, "road"))
+
+# city streets: drop exits nobody connects to, then dead ends (repeat) -> every street leads somewhere
+for cty in CITIES:
+    used_nodes = {g["node"] for g in cty["gates"] if g["used"]}
+    roads_ = list(cty["osm"]["roads"])
+    while True:
+        cnt = {}
+        for rd in roads_:
+            for n in (rd["a"], rd["b"]):
+                cnt[n] = cnt.get(n, 0) + 1
+        def ok(rd):
+            for n, ex in ((rd["a"], rd["exit"][0]), (rd["b"], rd["exit"][1])):
+                if ex and n not in used_nodes:
+                    return False
+                if not ex and cnt[n] < 2:
+                    return False
+            return True
+        nxt = [rd for rd in roads_ if ok(rd)]
+        if len(nxt) == len(roads_):
+            break
+        roads_ = nxt
+    cty["roads"] = roads_
+    ends = {}
+    for rd in roads_:
+        ends.setdefault(rd["a"], 0)
+        ends[rd["a"]] += 1
+        ends.setdefault(rd["b"], 0)
+        ends[rd["b"]] += 1
+    for rd in roads_:
+        routes.append(([offset(cty["d"], x, z) for x, z in rd["pts"]], float(rd["w"]), "street"))
+    print(f"  {cty['poi']}: {len(roads_)} streets kept of {len(cty['osm']['roads'])}, {len(used_nodes)} exits")
 # streets first so roads snap to them
 routes = [r for r in routes if r[2] == "street"] + [r for r in routes if r[2] == "road"]
 
@@ -175,12 +248,13 @@ for pts, w, kind in routes:
     if kind == "road":
         pts = chaikin3(rdp3(pts, 30.0), 5)
     sp = slerp_path(pts, 8.0)
-    if len(sp) < 3:
+    if len(sp) < (2 if kind == "street" else 3):
         continue
     hs = np.array([height(p) for p in sp])
     tgt = np.where(hs < 1.0, 7.5, hs)
     if kind == "street":
-        ys = np.full(len(sp), 7.0)  # the whole city sits on one flat pad
+        cpad = min(CITIES, key=lambda c: math.acos(np.clip(sp[0] @ c["d"], -1, 1)))["pad"]
+        ys = np.full(len(sp), cpad)  # each city sits on one flat pad
     else:
         cl = ndimage.grey_closing(tgt, size=31, mode="nearest")
         ys = np.convolve(np.pad(cl, 5, mode="edge"), np.ones(11) / 11, mode="same")[5:-5]
@@ -208,7 +282,7 @@ for pts, w, kind in routes:
     pieces = [list(range(len(sp)))]
     if laid and kind == "road":
         dd2, _ = cKDTree(np.array(laid)[:, :3] * R).query(np.array(sp) * R)
-        over = dd2 < w * 0.6
+        over = dd2 < 20.0
         pieces, cur = [], []
         for i in range(len(sp)):
             if not over[i]:
@@ -257,7 +331,16 @@ for pts, w, kind in routes:
         deck.append([*map(lambda v: round(float(v), 6), sp[seg[-1]]), round(float(ys[seg[-1]]), 2)])
         BRIDGES.append(dict(w=w + 1.5, pts=deck))
         i = j + 1
-print(f"  {len(ROADS3)} roads, {len(BRIDGES)} bridges")
+JUNCTIONS = []
+for cty in CITIES:
+    endpts = np.array([p for rd in cty["roads"] for p in (rd["pts"][0], rd["pts"][-1])])
+    for j in cty["osm"]["junctions"]:
+        near = np.sum(np.hypot(endpts[:, 0] - j["c"][0], endpts[:, 1] - j["c"][1]) < 22)
+        if near < 2:
+            continue
+        JUNCTIONS.append(dict(c=[round(float(v), 6) for v in offset(cty["d"], *j["c"])],
+                              poly=[[round(float(v), 6) for v in offset(cty["d"], x, z)] for x, z in j["poly"]], y=cty["pad"]))
+print(f"  {len(ROADS3)} roads, {len(BRIDGES)} bridges, {len(JUNCTIONS)} city junctions")
 
 # carve the road corridors into the cube terrain: every texel near a road takes the nearest sample's height
 print("carve...")
@@ -366,28 +449,134 @@ def scatter(poi, n, kinds, radius, tries=3000, center=None):
     return got
 
 
-# Rarible City blocks between the streets: towers in the core
-for i in range(-CN, CN):
-    for j in range(-CN, CN):
-        cx, cz = (i + 0.5) * CSTEP, (j + 0.5) * CSTEP
-        core = math.hypot(cx, cz) < 260
-        if core and rng.random() < 0.8:
-            d = offset(CITY, cx, cz)
-            w, dp = rng.choice([30, 34, 38]), rng.choice([30, 34])
-            if free_spot(d, math.hypot(w, dp) / 2 - 6, 1.0, 1.0, 1.0):
-                fl = int(np.clip(rng.gauss(20, 5), 9, 32))
-                add_building("tower", d, "city", w=w, d=dp, floors=fl, tier=2, wall=rng.choice([C["glass"], C["glass2"], C["glass3"]]), fh=4.0, helipad=fl > 22)
-                continue
-        for a_ in (0.27, 0.73):
-            for b_ in (0.27, 0.73):
-                lx, lz = (i + a_) * CSTEP, (j + b_) * CSTEP
-                d = offset(CITY, lx, lz)
-                k = rng.choice(["office", "apartment", "shop", "shop"] if core or math.hypot(lx, lz) < 300 else ["apartment", "townhouse", "shop"])
-                s = G["SPECS"][k]
-                w, dp = s["w"](), s["d"]()
-                if free_spot(d, math.hypot(w, dp) / 2, 1.0, 1.0, 1.0):
-                    add_building(k, d, "city", w=w, d=dp)
+def build_city(cty):
+    global CITY
+    CITY = cty["d"]
+    # Rarible City: every OpenStreetMap footprint becomes an enterable building, rotated like the real one
+    street_pts = [(offset(CITY, x, z), w) for rd in cty["roads"] for (x, z), w in zip(rd["pts"], [rd["w"]] * len(rd["pts"]))]
+    seg_tree = cKDTree(np.array([q * R for q, _ in street_pts]))
+    OSM_KIND = {"church": "office", "temple": "temple"}
 
+
+    CITY_RECTS = cty["rects"]  # (cx, cz, w, d, yaw) in the city's tangent plane
+
+
+    def corners(cx, cz, w, d, yaw, grow=0.0):
+        c, s_ = math.cos(yaw), math.sin(yaw)
+        hw, hd = w / 2 + grow, d / 2 + grow
+        return np.array([[cx + c * x - s_ * z, cz + s_ * x + c * z] for x, z in ((-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd))])
+
+
+    def rects_overlap(A, B):
+        """separating-axis test for two convex quads"""
+        for P in (A, B):
+            for k in range(4):
+                e = P[(k + 1) % 4] - P[k]
+                n = np.array([-e[1], e[0]])
+                a, b = A @ n, B @ n
+                if a.max() < b.min() or b.max() < a.min():
+                    return False
+        return True
+
+
+    def city_clear(d, w, dp, yaw=0.0):
+        """inside Rarible City: no overlap with streets or any other building (1.5 m gap)"""
+        x, _, z = local_of(CITY, d)
+        A = corners(x, z, w, dp, yaw, 1.5)
+        # streets: every corner and the centre must stay off the carriageway
+        for q in list(A) + [np.array([x, z])]:
+            dd_, ii_ = seg_tree.query(offset(CITY, q[0], q[1]) * R)
+            if dd_ < street_pts[ii_][1] / 2 + 1.0:
+                return False
+        for r_ in CITY_RECTS:
+            if math.hypot(r_[0] - x, r_[1] - z) > (math.hypot(w, dp) + math.hypot(r_[2], r_[3])) / 2 + 3:
+                continue
+            if rects_overlap(A, corners(*r_)):
+                return False
+        return True
+
+
+    def city_add(d, w, dp, yaw):
+        x, _, z = local_of(CITY, d)
+        CITY_RECTS.append((x, z, w, dp, yaw))
+
+
+    nb = 0
+    for bd_ in sorted(cty["osm"]["buildings"], key=lambda b: -b["w"] * b["d"]):
+        d = offset(CITY, *bd_["c"])
+        w, dp = float(bd_["w"]), float(bd_["d"])
+        if not city_clear(d, w, dp, bd_["ang"]):
+            continue
+        city_add(d, w, dp, bd_["ang"])
+        k = OSM_KIND.get(bd_["kind"], bd_["kind"])
+        if k not in G["SPECS"]:
+            k = "office"
+        fl = int(bd_["floors"])
+        if fl >= 9:
+            add_building("tower", d, cty["poi"], w=w, d=dp, floors=fl, tier=2, wall=rng.choice([C["glass"], C["glass2"], C["glass3"]]), fh=4.0, helipad=fl > 14, rot=0)
+        else:
+            add_building(k, d, cty["poi"], w=w, d=dp, floors=fl, rot=0)
+        PARTS[-1]["yaw"] = bd_["ang"]
+        placed[-1] = (d, math.hypot(w, dp) / 2)
+        nb += 1
+    # fill empty city blocks with street-aligned buildings
+    fill = 0
+    for _ in range(3000):
+        if fill >= (160 if cty['poi'] == 'city' else 90):
+            break
+        a_ = rng.random() * math.tau
+        rr = (cty['R'] - 25) * math.sqrt(rng.random())
+        x, z = math.cos(a_) * rr, math.sin(a_) * rr
+        d = offset(CITY, x, z)
+        k = rng.choice(["apartment", "apartment", "shop", "office", "townhouse"])
+        sp_ = G["SPECS"][k]
+        w, dp = sp_["w"](), sp_["d"]()
+        dd_, ii_ = seg_tree.query(d * R)
+        if dd_ > 70:
+            continue  # leave the big parks open
+        # face the nearest street: yaw from the street's local direction
+        q = street_pts[ii_][0]
+        _, j2 = seg_tree.query(q * R, k=2)
+        q2 = street_pts[j2[1]][0]
+        tx, _, tz = local_of(d, q2)
+        ux, _, uz = local_of(d, q)
+        yaw = math.atan2(tz - uz, tx - ux)
+        # express the yaw in the building's own frame (city frame and building frame differ slightly)
+        if not city_clear(d, w, dp, yaw):
+            continue
+        city_add(d, w, dp, yaw)
+        add_building(k, d, cty["poi"], w=w, d=dp, rot=0)
+        PARTS[-1]["yaw"] = round(yaw, 4)
+        placed[-1] = (d, math.hypot(w, dp) / 2)
+        fill += 1
+    print(f"  {cty['poi']}: {nb} real buildings + {fill} fillers")
+    cty['seg_tree'], cty['street_pts'] = seg_tree, street_pts
+
+
+for cty in CITIES:
+    build_city(cty)
+
+
+# landmarks
+lh = add_building("lighthouse", offset(d3(PD["lighthouse"][2], PD["lighthouse"][3]), -60, -40), "lighthouse", w=10, d=10, floors=10, tier=3, wall=C["white"], fh=3.6, trim=C["lhred"], chest_p=1.0, rot=0)
+obs_d = d3(PD["observatory"][2], PD["observatory"][3])
+add_building("observatory", obs_d, "observatory", w=16, d=16, floors=3, tier=4, wall=C["white"], fh=4.0, trim=C["steel"], chest_p=1.0, rot=0)
+add_building("hotel", offset(d3(PD["resort"][2], PD["resort"][3]), 20, 10), "resort", w=30, d=22, floors=14, tier=3, wall=C["glass2"], fh=4.0, helipad=True, trim=C["white"], chest_p=1.0)
+add_building("church", offset(d3(PD["ridge"][2], PD["ridge"][3]), 30, -20), "ridge", w=14, d=24, floors=2, tier=2, wall=C["white"], fh=5.0, gable=C["slate"], chest_p=1.0)
+
+# keycard bunker at Gorge Falls (doors are boxes in the part; the game opens them with a keycard)
+bd = offset(d3(PD["falls"][2], PD["falls"][3]), 60, -40)
+bg = height(bd)
+bx = []
+def bb(x0, y0, z0, x1, y1, z1, c):
+    bx.append([round((x0 + x1) / 2, 2), round(bg + (y0 + y1) / 2, 2), round((z0 + z1) / 2, 2), round(abs(x1 - x0), 2), round(abs(y1 - y0), 2), round(abs(z1 - z0), 2), c])
+    return len(bx) - 1
+bb(-18, -2, -16, 18, 0, 16, C["concrete"]); bb(-18, 0, 15, 18, 9, 16, C["steel"]); bb(-18, 0, -16, -17, 9, 15, C["steel"]); bb(17, 0, -16, 18, 9, 15, C["steel"])
+bb(-18, 0, -16, -5, 9, -15, C["steel"]); bb(5, 0, -16, 18, 9, -15, C["steel"]); bb(-5, 7, -16, 5, 9, -15, C["steel"])
+door = bb(-5, 0, -16.2, 5, 7, -15.2, C["hazard"]); bb(-18, 9, -16, 18, 10, 16, C["concrete"]); bb(-20, 10, -18, 20, 14, 18, C["rock"])
+PARTS.append(dict(kind="bunker", poi="falls", d=[round(float(v), 6) for v in bd], base=bg, door=door, boxes=bx, ramps=[]))
+placed.append((bd, 26))
+LOOT += [dict(part=len(PARTS) - 1, p=[-12, bg + 0.05, 10], tier=4, kind=1), dict(part=len(PARTS) - 1, p=[12, bg + 0.05, 10], tier=4, kind=1)]
 scatter("port", 10, ["warehouse"], 220)
 scatter("port", 26, ["townhouse", "house", "shop", "apartment"], 260)
 scatter("farms", 6, ["barn"], 300)
@@ -399,7 +588,6 @@ scatter("ashfall", 8, ["barracks"], 260)
 scatter("ashfall", 5, ["hangar"], 280)
 scatter("ashfall", 5, ["watch"], 300)
 scatter("volcano", 3, ["station"], 120, center=offset(d3(58, 52), -160, 60))
-scatter("gasworks", 6, ["warehouse"], 230)
 scatter("resort", 12, ["villa"], 260)
 scatter("cove", 10, ["shack", "hut"], 220)
 scatter("lighthouse", 5, ["cottage", "house"], 180)
@@ -424,32 +612,6 @@ for r in ROADS3:
             w, dp = s["w"](), s["d"]()
             if free_spot(d, math.hypot(w, dp) / 2):
                 add_building(k, d, "roadside", w=w, d=dp)
-# landmarks
-lh = add_building("lighthouse", offset(d3(PD["lighthouse"][2], PD["lighthouse"][3]), -60, -40), "lighthouse", w=10, d=10, floors=10, tier=3, wall=C["white"], fh=3.6, trim=C["lhred"], chest_p=1.0, rot=0)
-obs_d = d3(PD["observatory"][2], PD["observatory"][3])
-add_building("observatory", obs_d, "observatory", w=16, d=16, floors=3, tier=4, wall=C["white"], fh=4.0, trim=C["steel"], chest_p=1.0, rot=0)
-add_building("hotel", offset(d3(PD["resort"][2], PD["resort"][3]), 20, 10), "resort", w=30, d=22, floors=14, tier=3, wall=C["glass2"], fh=4.0, helipad=True, trim=C["white"], chest_p=1.0)
-add_building("church", offset(d3(PD["ridge"][2], PD["ridge"][3]), 30, -20), "ridge", w=14, d=24, floors=2, tier=2, wall=C["white"], fh=5.0, gable=C["slate"], chest_p=1.0)
-fac = add_building("factory", d3(PD["gasworks"][2], PD["gasworks"][3]), "gasworks", w=40, d=26, floors=2, tier=2, wall=C["brick"], fh=6.0, trim=C["roof"], chest_p=1.0)
-
-# keycard bunker at Gorge Falls (doors are boxes in the part; the game opens them with a keycard)
-bd = offset(d3(PD["falls"][2], PD["falls"][3]), 60, -40)
-bg = height(bd)
-bx = []
-def bb(x0, y0, z0, x1, y1, z1, c):
-    bx.append([round((x0 + x1) / 2, 2), round(bg + (y0 + y1) / 2, 2), round((z0 + z1) / 2, 2), round(abs(x1 - x0), 2), round(abs(y1 - y0), 2), round(abs(z1 - z0), 2), c])
-    return len(bx) - 1
-bb(-18, -2, -16, 18, 0, 16, C["concrete"]); bb(-18, 0, 15, 18, 9, 16, C["steel"]); bb(-18, 0, -16, -17, 9, 15, C["steel"]); bb(17, 0, -16, 18, 9, 15, C["steel"])
-bb(-18, 0, -16, -5, 9, -15, C["steel"]); bb(5, 0, -16, 18, 9, -15, C["steel"]); bb(-5, 7, -16, 5, 9, -15, C["steel"])
-door = bb(-5, 0, -16.2, 5, 7, -15.2, C["hazard"]); bb(-18, 9, -16, 18, 10, 16, C["concrete"]); bb(-20, 10, -18, 20, 14, 18, C["rock"])
-PARTS.append(dict(kind="bunker", poi="falls", d=[round(float(v), 6) for v in bd], base=bg, door=door, boxes=bx, ramps=[]))
-placed.append((bd, 26))
-LOOT += [dict(part=len(PARTS) - 1, p=[-12, bg + 0.05, 10], tier=4, kind=1), dict(part=len(PARTS) - 1, p=[12, bg + 0.05, 10], tier=4, kind=1)]
-# city canal quay walls (each wall segment is its own small part)
-for k in range(-CN, CN):
-    for sgn in (-1, 1):
-        d = offset(CITY, (k + 0.5) * CSTEP, 0)
-        PARTS.append(dict(kind="quay", d=[round(float(v), 6) for v in d], boxes=[[0, 1.75, sgn * 21.6, CSTEP - 16, 10.5, 1.4, C["stone"]], [0, 7.15, sgn * 21.6, CSTEP - 16, 0.3, 1.8, C["concrete"]]], ramps=[]))
 print(f"  {sum(1 for p in PARTS if p['kind'] not in ('bridge', 'quay'))} buildings, {len(PARTS)} parts")
 
 # flatten terrain under every building
@@ -491,7 +653,7 @@ for c in cand:
     if len(TREES) >= 26000:
         break
     d = fl[c]
-    if np.arccos(np.clip(d @ cityd, -1, 1)) * R < 480:
+    if any(np.arccos(np.clip(d @ c['d'], -1, 1)) * R < c['R'] + 10 and c['seg_tree'].query(d * R)[0] < 30 for c in CITIES):
         continue
     h = hflat[c]
     dens = 0.32 + 0.7 * jungle[c] + (0.3 if h < 12 else 0) - (0.35 if h > 220 else 0)
@@ -504,7 +666,7 @@ for c in cand:
     TREES.append([*[round(float(v), 6) for v in jit], typ, round(rng.uniform(0.8, 1.35), 2)])
 for c in cand[::7][:3000]:
     d = fl[c]
-    if np.arccos(np.clip(d @ cityd, -1, 1)) * R < 480:
+    if any(np.arccos(np.clip(d @ c['d'], -1, 1)) * R < c['R'] + 10 and c['seg_tree'].query(d * R)[0] < 30 for c in CITIES):
         continue
     TREES.append([*[round(float(v), 6) for v in d], 3, round(rng.uniform(0.7, 1.8), 2)])
 
@@ -520,7 +682,7 @@ img[..., 1] = q & 255
 Image.fromarray(img).save(os.path.join(PUB, "heights.png"), optimize=True)
 pois = [dict(id=p[0], name=p[1], d=[round(float(v), 6) for v in d3(p[2], p[3])], lon=p[2], lat=p[3], r=p[4], tier=p[5], desc=p[6]) for p in POIS]
 world = dict(version=3, R=R, N=N, hmin=HMIN, hmax=HMAX, faces=FACES, palette=[dict(c=c, k=k) for c, k in PALETTE], pois=pois,
-             roads=ROADS3, bridges=BRIDGES, parts=PARTS, loot=LOOT, trees=TREES,
+             roads=ROADS3, bridges=BRIDGES, junctions=JUNCTIONS, parts=PARTS, loot=LOOT, trees=TREES,
              lava=dict(d=[round(float(v), 6) for v in d3(58, 52)], y=413.8 - 44, r=70))
 with open(os.path.join(PUB, "planet.json"), "w") as f:
     json.dump(world, f, separators=(",", ":"))

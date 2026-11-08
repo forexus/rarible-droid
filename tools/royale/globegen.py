@@ -109,7 +109,7 @@ POIS = [
     ("radar", "Radar Hill", 86, 34, 180, 3, "Radar domes on a sniper hill."),
     ("ashfall", "Ashfall Base", 112, 8, 320, 3, "Burning plateau base. Boss: Iron Colossus."),
     ("falls", "Gorge Falls", 128, -12, 200, 3, "Keycard bunker by the waterfall. The tank waits inside."),
-    ("gasworks", "Gas Works", 96, -24, 260, 2, "Refinery and factory hall."),
+    ("gasworks", "Angren", 96, -24, 480, 2, "Mining town on a real street plan (OpenStreetMap)."),
     ("bridge", "Gas Fee Bridge", 130, -30, 160, 2, "The high bridge over the fjord."),
     ("cove", "Pirate Cove", 160, -40, 240, 2, "Galleons in the bay. Boss: Captain Rarebeard."),
     ("carrier", "Carrier Strike", 168, 18, 220, 4, "Aircraft carrier. The Apache waits on deck."),
@@ -177,10 +177,15 @@ def terrain_at(P):
     dcity = gdist(P, d3(0, 4))
     k = np.clip(1 - (dcity - 640) / 170, 0, 1)
     hgt = hgt * (1 - k) + 7 * k
+    dang = gdist(P, d3(96, -24))
+    k = np.clip(1 - (dang - 560) / 170, 0, 1)
+    hgt = hgt * (1 - k) + 24 * k
+    k = k * 0
+    hgt = hgt * (1 - k) + 7 * k
     beach = np.clip(field / 30, 0, 1)
     hgt = np.where(field < 30, 0.5 + 2 * beach, hgt)
     fj = np.clip(1 - (dF - 45) / 40, 0, 1)
-    cn = np.clip(1 - (dC - 20) / 6, 0, 1) * (dcity < 700)
+    cn = np.clip(1 - (dC - 20) / 6, 0, 1) * (dcity < 700) * 0.0  # canal removed: Rarible City now uses a real street plan
     hgt = hgt * (1 - np.maximum(fj, cn)) + (-6) * np.maximum(fj, cn)
     depth = -2 - 30 * np.clip(-field / 400, 0, 1)
     hgt = np.where(land | (fj > 0) | (cn > 0), hgt, depth)

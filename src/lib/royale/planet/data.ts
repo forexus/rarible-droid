@@ -7,6 +7,8 @@ import { asset } from "../assets";
 export type Part = {
   kind: string; poi?: string; d: [number, number, number]; base?: number; top?: number; w?: number; dd?: number; rot?: number;
   floors?: number; pad?: [number, number] | null; door?: number;
+  /** rotation of the building around its up axis (radians, x toward z) */
+  yaw?: number;
   /** cx, cy, cz, sx, sy, sz, colour (local frame) */
   boxes: number[][];
   /** ax, ay, az, bx, by, bz, width, colour (local frame) */
@@ -21,6 +23,8 @@ export type PlanetData = {
   pois: PlanetPoi[];
   roads: PlanetRoad[];
   bridges: { w: number; pts: [number, number, number, number][] }[];
+  /** city junction plates: centre + outline (unit directions), at height y */
+  junctions: { c: number[]; poly: number[][]; y: number }[];
   parts: Part[];
   loot: { part: number; p: number[]; tier: number; kind: number }[];
   /** dx, dy, dz, type, scale */
@@ -85,16 +89,23 @@ export class Frame {
   readonly u = new THREE.Vector3();
   readonly s = new THREE.Vector3();
   readonly q = new THREE.Quaternion();
-  constructor(d?: THREE.Vector3 | number[], R = 1) {
-    if (d) this.set(Array.isArray(d) ? new THREE.Vector3(d[0], d[1], d[2]) : d, R);
+  constructor(d?: THREE.Vector3 | number[], R = 1, yaw = 0) {
+    if (d) this.set(Array.isArray(d) ? new THREE.Vector3(d[0], d[1], d[2]) : d, R, yaw);
   }
-  set(d: THREE.Vector3, R: number) {
+  set(d: THREE.Vector3, R: number, yaw = 0) {
     this.u.copy(d).normalize();
     this.e.set(0, 1, 0).cross(this.u);
     if (this.e.lengthSq() < 1e-10) this.e.set(1, 0, 0);
     this.e.normalize();
     // south = -(up x east)
     this.s.copy(this.u).cross(this.e).negate();
+    if (yaw) {
+      // local x points along cos(yaw) * east + sin(yaw) * south
+      const c = Math.cos(yaw), sn = Math.sin(yaw);
+      const e = this.e.clone(), s = this.s.clone();
+      this.e.copy(e).multiplyScalar(c).addScaledVector(s, sn);
+      this.s.copy(e).multiplyScalar(-sn).addScaledVector(s, c);
+    }
     this.o.copy(this.u).multiplyScalar(R);
     this.q.setFromRotationMatrix(new THREE.Matrix4().makeBasis(this.e, this.u, this.s));
     return this;

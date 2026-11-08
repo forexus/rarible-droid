@@ -34,7 +34,7 @@ export class Patch {
     this.frame = new Frame(dir, planet.R);
     const R = planet.R;
     const F = this.frame;
-    const boxes: number[] = [], ramps: number[] = [], trees: number[] = [];
+    const boxes: number[] = [], ramps: number[] = [], trees: number[] = [], yaws: number[] = [];
     const cosLim = Math.cos((PATCH_R + 80) / R);
     const pf = new Frame();
     const tmp = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), pd = new THREE.Vector3();
@@ -42,13 +42,14 @@ export class Patch {
     planet.data.parts.forEach((p, pi) => {
       pd.set(p.d[0], p.d[1], p.d[2]);
       if (pd.dot(F.u) < cosLim) return;
-      pf.set(pd, R);
-      // relative yaw between the part frame and the patch frame (tiny); swap extents if a quarter turn
-      const swap = Math.abs(pf.e.dot(F.s)) > Math.abs(pf.e.dot(F.e));
+      pf.set(pd, R, p.yaw ?? 0);
+      // yaw of the part's x axis inside the patch frame: boxes become oriented boxes there
+      const yaw = Math.atan2(pf.e.dot(F.s), pf.e.dot(F.e));
       p.boxes.forEach((bx, bi) => {
         pf.toWorld(bx[0], bx[1], bx[2], tmp);
         F.toLocal(tmp, a);
-        boxes.push(a.x, a.y, a.z, swap ? bx[5] : bx[3], bx[4], swap ? bx[3] : bx[5], bx[6]);
+        boxes.push(a.x, a.y, a.z, bx[3], bx[4], bx[5], bx[6]);
+        yaws.push(yaw);
         if (p.door === bi) {
           doorBoxes.push(boxes.length / 7 - 1);
           this.doors.set(boxes.length / 7 - 1, pi);
@@ -73,6 +74,7 @@ export class Patch {
       size: 1e7, res: 2, hmin: 0, hmax: 1, lava: -999, heights: new Float32Array(4), palette: planet.data.palette, pois: [], roads: [],
       boxes: Float32Array.from(boxes), ramps: Float32Array.from(ramps), buildings: [], doors: [], bunker: { x: 0, y: 0, z: 0, door: -1 },
       bosses: [], vehicles: [], loot: new Float32Array(0), trees: Float32Array.from(trees), features: [],
+      boxYaw: Float32Array.from(yaws),
     } as unknown as World;
     this.col = new PatchCollision(world, planet, F);
     for (const i of doorBoxes) if (openDoors.has(this.doors.get(i)!)) this.col.disabled.add(i);

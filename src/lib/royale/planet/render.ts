@@ -274,6 +274,39 @@ export function roadsMesh(P: Planet) {
     m.receiveShadow = true;
     grp.add(m);
   }
+  // city junction plates: plain asphalt where streets meet (drawn over the ribbons' trimmed ends)
+  {
+    const pos: number[] = [], idx: number[] = [], uv: number[] = [];
+    const cc = new THREE.Vector3(), q = new THREE.Vector3();
+    for (const j of P.data.junctions ?? []) {
+      cc.set(j.c[0], j.c[1], j.c[2]).normalize().multiplyScalar(P.R + j.y + 0.2);
+      const base = pos.length / 3;
+      pos.push(cc.x, cc.y, cc.z);
+      uv.push(0.5, 0.01);
+      for (const p of j.poly) {
+        q.set(p[0], p[1], p[2]).normalize().multiplyScalar(P.R + j.y + 0.2);
+        pos.push(q.x, q.y, q.z);
+        uv.push(0.5, 0.01);
+      }
+      const n = j.poly.length;
+      for (let k = 0; k < n; k++) idx.push(base, base + 1 + k, base + 1 + ((k + 1) % n));
+    }
+    if (idx.length) {
+      const g = new THREE.BufferGeometry();
+      g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+      g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+      g.setIndex(idx);
+      g.computeVertexNormals();
+      // sample only the plain asphalt column of the road texture (no lane markings)
+      const jt = tex.clone();
+      jt.needsUpdate = true;
+      jt.repeat.set(0.15, 0.05);
+      jt.offset.set(0.12, 0.5);
+      const jm = new THREE.Mesh(g, stylized({ map: jt, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -8, polygonOffsetUnits: -14 }));
+      jm.receiveShadow = true;
+      grp.add(jm);
+    }
+  }
   // bridge decks (top, sides, underside)
   const w = new Writer();
   const col = new THREE.Color("#8d8a84"), under = new THREE.Color("#6e6b66");
@@ -347,7 +380,7 @@ export class PlanetParts {
       const center = new THREE.Vector3();
       for (const pi of ids) {
         const p = P.data.parts[pi];
-        f.set(new THREE.Vector3(p.d[0], p.d[1], p.d[2]), P.R);
+        f.set(new THREE.Vector3(p.d[0], p.d[1], p.d[2]), P.R, p.yaw ?? 0);
         center.add(f.o);
         const start = w.pos.length;
         p.boxes.forEach((b, bi) => {
