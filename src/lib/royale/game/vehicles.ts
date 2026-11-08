@@ -12,7 +12,7 @@ export type VehicleCfg = {
 export const VCFG: Record<VehicleType, VehicleCfg> = {
   car: { name: "Sedan", kind: "ground", max: 34, accel: 13, turn: 1.9, hp: 600, radius: 2.1, height: 1.6, armed: false, offroad: 0.6 },
   sports: { name: "Sports Car", kind: "ground", max: 46, accel: 18, turn: 2.0, hp: 480, radius: 2.2, height: 1.3, armed: false, offroad: 0.4 },
-  maserati: { name: "Maserati MC20", kind: "ground", max: 60, accel: 24, turn: 2.15, hp: 560, radius: 2.25, height: 1.2, armed: false, offroad: 0.3, closed: true },
+  maserati: { name: "Rarible Motors LB 25", kind: "ground", max: 60, accel: 24, turn: 2.15, hp: 560, radius: 2.25, height: 1.2, armed: false, offroad: 0.3, closed: true },
   jeep: { name: "Jeep", kind: "ground", max: 30, accel: 12, turn: 1.8, hp: 900, radius: 2.0, height: 1.9, armed: false, offroad: 1 },
   truck: { name: "Truck", kind: "ground", max: 24, accel: 8, turn: 1.25, hp: 1500, radius: 3.0, height: 2.8, armed: false, offroad: 0.8 },
   moto: { name: "Motorbike", kind: "ground", max: 40, accel: 20, turn: 2.6, hp: 300, radius: 1.0, height: 1.3, armed: false, offroad: 0.85 },
