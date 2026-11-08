@@ -107,13 +107,15 @@ export class Architecture {
     for (let i = 0; i < nr; i++) {
       const o = i * RAMP;
       const ax = R[o], ay = R[o + 1], az = R[o + 2], bx = R[o + 3], by = R[o + 4], bz = R[o + 5], wd = R[o + 6] / 2, c = R[o + 7];
+      const rk = world.palette[c]?.k ?? 0;
+      if (rk === 8) continue; // bridge decks are drawn as one continuous mesh per bridge (buildBridges)
       const dx = bx - ax, dz = bz - az;
       const len = Math.hypot(dx, dz);
       if (len < 0.01) continue;
       const ux = dx / len, uz = dz / len;
       const px = -uz * wd, pz = ux * wd;
       const rise = by - ay;
-      const stairs = len < 16 && Math.abs(rise) > 1;
+      const stairs = len < 16 && Math.abs(rise) > 1 && rk !== 7;
       const w = get(stairs ? details : shells, (ax + bx) / 2, (az + bz) / 2);
       const col = pal[c];
       if (stairs) {
@@ -160,6 +162,7 @@ export class Architecture {
       this.chunks.push(ch);
     }
     this.group.add(buildRoads(world));
+    this.group.add(buildBridges(world));
   }
 
   openDoor(box: number) {
@@ -201,8 +204,12 @@ function roadTexture() {
 
 function buildRoads(world: World) {
   const grp = new THREE.Group();
-  const mat = stylized({ map: roadTexture(), polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+  const tex = roadTexture();
+  // one depth offset per layer so overlapping ribbons at junctions never z-fight: main roads draw over streets
+  const mats = [0, 1, 2, 3].map((k) => stylized({ map: tex, polygonOffset: true, polygonOffsetFactor: -2 - k, polygonOffsetUnits: -4 - k * 2 }));
+  let ri = 0;
   for (const r of world.roads) {
+    const mat = mats[(r as { kind?: string }).kind === "street" ? 0 : 1 + (ri++ % 3)];
     const pos: number[] = [], uv: number[] = [], idx: number[] = [];
     let dist = 0;
     const p = r.pts;
@@ -213,7 +220,7 @@ function buildRoads(world: World) {
       tx /= l; tz /= l;
       const nx = -tz * r.w / 2, nz = tx * r.w / 2;
       if (i > 0) dist += Math.hypot(p[i][0] - p[i - 1][0], p[i][2] - p[i - 1][2]);
-      const y = p[i][1] + 0.12;
+      const y = p[i][1] + 0.18;
       pos.push(p[i][0] + nx, y, p[i][2] + nz, p[i][0] - nx, y, p[i][2] - nz);
       uv.push(0, dist / 18, 1, dist / 18);
       if (i > 0) {
@@ -228,6 +235,47 @@ function buildRoads(world: World) {
     g.computeVertexNormals();
     const m = new THREE.Mesh(g, mat);
     m.receiveShadow = true;
+    grp.add(m);
+  }
+  return grp;
+}
+
+/** continuous bridge decks (top, sides, underside) following each bridge's centreline, no gaps at bends */
+function buildBridges(world: World) {
+  const w = new Writer();
+  const col = new THREE.Color("#8d8a84");
+  const under = new THREE.Color("#6e6b66");
+  for (const f of world.features) {
+    if (f.type !== "bridge" || f.pts.length < 2) continue;
+    const P = f.pts;
+    const half = f.w / 2;
+    const L: number[][] = [], Rr: number[][] = [];
+    for (let i = 0; i < P.length; i++) {
+      const a = P[Math.max(0, i - 1)], b = P[Math.min(P.length - 1, i + 1)];
+      let tx = b[0] - a[0], tz = b[2] - a[2];
+      const l = Math.hypot(tx, tz) || 1;
+      tx /= l; tz /= l;
+      const y = P[i][1] - 0.05;
+      L.push([P[i][0] - tz * half, y, P[i][2] + tx * half]);
+      Rr.push([P[i][0] + tz * half, y, P[i][2] - tx * half]);
+    }
+    const th = 1.1;
+    for (let i = 0; i < P.length - 1; i++) {
+      const l0 = L[i], l1 = L[i + 1], r0 = Rr[i], r1 = Rr[i + 1];
+      const dn = (p: number[]) => [p[0], p[1] - th, p[2]];
+      w.quad(l0, l1, r1, r0, [0, 1, 0], col, 0, 1);
+      w.quad(dn(l0), l0, l1, dn(l1), [-(r0[0] - l0[0]) / f.w, 0, -(r0[2] - l0[2]) / f.w], col, 0, 0.85);
+      w.quad(dn(r1), r1, r0, dn(r0), [(r0[0] - l0[0]) / f.w, 0, (r0[2] - l0[2]) / f.w], col, 0, 0.85);
+      w.quad(dn(l0), dn(r0), dn(r1), dn(l1), [0, -1, 0], under, 0, 0.7);
+    }
+  }
+  const g = w.geometry();
+  const grp = new THREE.Group();
+  if (g) {
+    const mat = architectureMaterial();
+    mat.side = THREE.DoubleSide;
+    const m = new THREE.Mesh(g, mat);
+    m.castShadow = m.receiveShadow = true;
     grp.add(m);
   }
   return grp;

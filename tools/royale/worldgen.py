@@ -299,8 +299,8 @@ def astar(a, b):
                 continue  # open ocean
             water = h1 < 0.6 or h0 < 0.6
             gr = abs(h1 - h0) / L
-            c = L * (1 + (gr / 0.075) ** 2)
-            if gr > 0.2:
+            c = L * (1 + (gr / 0.12) ** 2)
+            if gr > 0.3:
                 c *= 12
             if water:
                 c = L * 7.0
@@ -391,7 +391,7 @@ for a, b, w in EDGES:
         pa = (-1500, CZ1)
     if a == "city" and b == "temple":
         pa = (-1500, CZ0)
-    path = astar(pa, pb)
+    path = [pa] + astar(pa, pb)[1:-1] + [pb]  # exact endpoints so roads meet the streets they join
     for x, z in path:
         iz, ix = int(round((z + SIZE / 2) / SCELL)), int(round((x + SIZE / 2) / SCELL))
         road_bonus[max(0, iz - 1):iz + 2, max(0, ix - 1):ix + 2] = True
@@ -406,8 +406,32 @@ FEATURES = []
 BRIDGES = []
 road_mask = np.zeros((RES, RES), bool)
 
+from scipy.spatial import cKDTree
+laid = []  # (x, z, y) of every road sample already built: junctions snap to them
+
+
+def rdp(pts, eps):
+    if len(pts) < 3:
+        return pts
+    a, b = np.array(pts[0]), np.array(pts[-1])
+    ab = b - a
+    L = np.linalg.norm(ab) + 1e-9
+    d = [abs(ab[0] * (p[1] - a[1]) - ab[1] * (p[0] - a[0])) / L for p in pts[1:-1]]
+    i = int(np.argmax(d)) + 1
+    if d[i - 1] > eps:
+        return rdp(pts[:i + 1], eps)[:-1] + rdp(pts[i:], eps)
+    return [pts[0], pts[-1]]
+
+
+def smooth_bends(pts, it=5):
+    # drop the grid zig-zags A* leaves (RDP), then round the bends (Chaikin) so the ribbon never folds
+    if it == 0:
+        return pts
+    return chaikin(rdp(list(pts), 32.0), it)
+
+
 for pts, w, kind in ROUTES:
-    sp = resample(chaikin(pts, 0 if kind == "street" else 3), 8.0)
+    sp = resample(smooth_bends(pts, 0 if kind == "street" else 5), 8.0)
     if len(sp) < 3:
         continue
     hs = np.array([sample(H, x, z) for x, z in sp])
@@ -422,6 +446,25 @@ for pts, w, kind in ROUTES:
         k = 5
         ys = np.convolve(np.pad(cl, k, mode="edge"), np.ones(2 * k + 1) / (2 * k + 1), mode="same")[k:-k]
         ys = np.maximum(ys, np.where(hs < 1.0, 7.0, 0.8))
+    # junctions: where this road meets one already built, take its height (blended over ~50 m)
+    if laid:
+        L_ = np.array(laid)
+        tree = cKDTree(L_[:, :2])
+        dd, ii = tree.query(np.array(sp), k=1)
+        wj = np.clip(1 - (dd - w * 0.5) / 10.0, 0, 1)
+        snap = L_[ii, 2]
+        kmix = np.zeros(len(sp))
+        for j in np.nonzero(wj > 0)[0]:
+            lo_, hi_ = max(0, j - 6), min(len(sp), j + 7)
+            idx = np.arange(lo_, hi_)
+            kmix[idx] = np.maximum(kmix[idx], wj[j] * (1 - np.abs(idx - j) / 7.0))
+        target = ys.copy()
+        for j in np.nonzero(kmix > 0)[0]:
+            # nearest snapped neighbour's height for the blend zone
+            near = np.nonzero(wj > 0)[0]
+            jj = near[np.argmin(np.abs(near - j))]
+            target[j] = snap[jj]
+        ys = ys * (1 - kmix) + target * kmix
     gap = ys - hs
     bridge = (gap > 6.0) & ((hs < 0.8) | (gap > 14.0))
     bridge = ndimage.binary_closing(bridge, iterations=2)
@@ -474,8 +517,57 @@ for pts, w, kind in ROUTES:
                     BOXES.append([x + nx_ * sgn, ys[k_] + 0.5, z + nz_ * sgn, 0.3, 1.1, 0.3, C["steel"]])
         BRIDGES.append(dict(w=w + 1.5, pts=deck, big=maxgap > 40, span=round(float(len(seg) * 8), 1)))
         i = j + 1
-    ROADS.append(dict(w=w, kind=kind, pts=[[round(x, 1), round(float(y), 2), round(z, 1)] for (x, z), y in zip(sp, ys)]))
+    pieces = [list(range(len(sp)))]
+    if laid and kind == "road":
+        dd2, _ = cKDTree(np.array(laid)[:, :2]).query(np.array(sp), k=1)
+        over = dd2 < w * 0.6
+        pieces, cur = [], []
+        for i_ in range(len(sp)):
+            if not over[i_]:
+                if not cur and i_ > 0:
+                    cur.append(i_ - 1)  # start on the road it leaves
+                cur.append(i_)
+            elif cur:
+                cur.append(i_)  # end on the road it joins
+                pieces.append(cur)
+                cur = []
+        if cur:
+            pieces.append(cur)
+    for pc in pieces:
+        if len(pc) >= 2:
+            ROADS.append(dict(w=w, kind=kind, pts=[[round(sp[i_][0], 1), round(float(ys[i_]), 2), round(sp[i_][1], 1)] for i_ in pc]))
+    laid.extend((x, z, float(y)) for (x, z), y in zip(sp, ys))
 
+# final pass: press every road corridor to its exact height. Each terrain cell takes the height of
+# the NEAREST road sample, so neighbouring switchback legs split the ground between them instead of
+# one leg burying the other.
+dense = []
+for r in ROADS:
+    P_ = r["pts"]
+    for i in range(len(P_) - 1):
+        ax, ay, az = P_[i]
+        bx, by, bz = P_[i + 1]
+        if sample(H, ax, az) < ay - 2.5 and sample(H, bx, bz) < by - 2.5:
+            continue  # bridge span: leave the ground below alone
+        n = max(1, int(math.hypot(bx - ax, bz - az) / 2))
+        for t in np.linspace(0, 1, n, endpoint=False):
+            dense.append((ax + (bx - ax) * t, az + (bz - az) * t, ay + (by - ay) * t, r["w"]))
+dense = np.array(dense)
+dtree = cKDTree(dense[:, :2])
+corr = np.zeros((RES, RES), bool)
+for x, z, y, w in dense[::3]:
+    sl = window(x, z, w / 2 + 6)
+    corr[sl] |= (X[sl] - x) ** 2 + (Z[sl] - z) ** 2 < (w / 2 + 4.5) ** 2
+ci = np.nonzero(corr)
+dd, ii = dtree.query(np.stack([X[ci], Z[ci]], -1), k=1)
+ok = dd < dense[ii, 3] / 2 + 4.5
+H[ci[0][ok], ci[1][ok]] = dense[ii[ok], 2] - 0.1
+
+# stamp every road sample (bridges included) so nothing grows or gets built on a road or deck
+for r in ROADS:
+    for x, y, z in r["pts"]:
+        sl = window(x, z, r["w"] / 2 + 6)
+        road_mask[sl] |= (X[sl] - x) ** 2 + (Z[sl] - z) ** 2 < (r["w"] / 2 + 4) ** 2
 road_dist = ndimage.distance_transform_edt(~road_mask) * CELL
 print(f"  {len(ROADS)} roads, {len(BRIDGES)} bridges, {sum(len(r['pts']) for r in ROADS) * 8 / 1000:.1f} km")
 
