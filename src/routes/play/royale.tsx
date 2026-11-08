@@ -17,7 +17,7 @@ const SP = "text-[11px] font-extrabold uppercase tracking-[0.2em]";
 const TIPS = [
   ["Keycards", "Each world boss drops a Rarible Keycard. One card opens the Cliffside Bunker, the Apache or a tank."],
   ["High ground", "Skyscraper roofs, the lighthouse lamp and the drowned pillars hide legendary chests."],
-  ["Mark your drop", "Press M on the plane and click the island. You'll jump right over your marker."],
+  ["Pick your landing zone", "Click the map before the match. Nobody else sees your pick. Open the parachute with Space below 3,200 m."],
   ["Rarity", "Grey, green, blue, purple, gold. Mythic weapons only come from bosses."],
   ["Storm", "The purple wall shrinks every few minutes. Grab a car, a boat or a helicopter if you're far out."],
   ["Healing", "Q uses the best heal for the moment: bandages, a med kit or shield potions."],
@@ -102,7 +102,7 @@ function Page() {
               One island.<br />One droid standing.
             </h1>
             <p className="mt-4 max-w-md text-lg font-semibold text-white/90">
-              A 12 km battle royale in your browser. Loot 25 weapons, beat three world bosses, take the tank.
+              A 6 km battle royale on a tiny planet, in your browser. Loot 25 weapons, beat three world bosses, take the tank.
             </p>
             <div className="mt-6 grid max-w-md gap-3 rounded-2xl border border-white/10 bg-[#0c1919]/75 p-4 backdrop-blur">
               <div className="grid grid-cols-[1fr_auto] items-end gap-3">
@@ -142,7 +142,7 @@ function Page() {
 
           <div className="mt-10 grid gap-4 border-t border-white/10 pt-6 sm:grid-cols-3">
             {[
-              ["01 / Board the flight", "Mark your drop on the map, then jump from the Rarible supply plane."],
+              ["01 / Drop from orbit", "Pick a landing zone, ride your drop pod through re-entry and open the parachute."],
               ["02 / Loot up", "Chests, rooftops and drowned ruins. Rarer loot hides in harder places."],
               ["03 / Take the crown", "Beat the bosses for keycards, out-last the storm, be the last droid."],
             ].map(([t, d]) => (
@@ -200,8 +200,8 @@ function Page() {
 
 function Controls() {
   const rows: [string, string][] = [
-    ["W A S D", "Move (north is up)"], ["Mouse", "Aim · your droid faces the cursor"], ["Left click", "Shoot"], ["Right click", "Aim down sights"],
-    ["Shift", "Sprint"], ["Space", "Jump · leave the plane · open glider"], ["C", "Crouch"], ["E", "Pick up · open chest · swipe keycard"],
+    ["W", "Walk toward the cursor (S back, A/D strafe)"], ["Mouse", "Aim and steer · your droid faces the cursor"], ["Left click", "Shoot"], ["Right click", "Aim down sights"],
+    ["Shift", "Sprint"], ["Space", "Jump · open the parachute"], ["C", "Crouch"], ["E", "Pick up · open chest · swipe keycard"],
     ["F", "Enter / leave vehicle"], ["R", "Reload"], ["1 – 5 / wheel", "Switch weapon"], ["Q", "Heal"], ["G", "Grenade"], ["M", "Map"],
   ];
   return (

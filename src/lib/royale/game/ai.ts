@@ -23,6 +23,8 @@ export interface AiApi {
   takeItem(a: Actor, id: string): void;
   openChest(a: Actor, idx: number): void;
   summon(b: Actor, n: number): void;
+  /** red warning ring on the ground (boss attack telegraph) */
+  telegraph(x: number, y: number, z: number, r: number, t: number): void;
 }
 
 type State = "drop" | "loot" | "roam" | "fight" | "heal" | "storm";
@@ -343,12 +345,21 @@ export class BotBrain {
 }
 
 // ------------------------------------------------------------------------------------------------
+type BossAttack = "lava" | "slam" | "blunderbuss" | "cannon" | "minigun" | "rockets";
+
+/**
+ * World bosses: they only wake up when you come close, never snipe from range, telegraph every attack
+ * (wind-up + red ground ring) so it can be dodged, and stagger at 2/3 and 1/3 health.
+ */
 export class BossBrain {
   home: THREE.Vector3;
   target: Actor | null = null;
-  private atkA = 0;
-  private atkB = 3;
+  private atkA = 1.5;
+  private atkB = 4;
   private summoned = false;
+  private wind: { kind: BossAttack; t: number; tgt: Actor } | null = null;
+  private stunT = 0;
+  private staggers = 0;
   aggro = false;
   inp: MoveInput = { x: 0, z: 0, jump: false, sprint: false, crouch: false, deploy: false };
 
@@ -356,16 +367,38 @@ export class BossBrain {
     this.home = a.pos.clone();
   }
 
+  private start(api: AiApi, kind: BossAttack, tgt: Actor) {
+    const a = this.a;
+    const wind = kind === "slam" ? 1.1 : kind === "minigun" ? 0.9 : 0.75;
+    this.wind = { kind, t: wind, tgt };
+    if (kind === "slam") api.telegraph(a.pos.x, a.pos.y, a.pos.z, 8, wind);
+    else if (kind === "lava" || kind === "cannon" || kind === "rockets") api.telegraph(tgt.pos.x, tgt.pos.y, tgt.pos.z, kind === "rockets" ? 7 : 5.5, wind + 0.9);
+  }
+
   update(api: AiApi, dt: number) {
     const a = this.a;
     if (!a.alive) return;
-    if (!api.humanNear(a.pos.x, a.pos.z, 500)) {
-      // idle far away: regenerate
+    if (!api.humanNear(a.pos.x, a.pos.z, 400)) {
       a.hp = Math.min(a.maxHp, a.hp + a.maxHp * 0.02 * dt);
       return;
     }
+    // stagger at 2/3 and 1/3 health: stunned and open for a few seconds
+    const frac = a.hp / a.maxHp;
+    if ((this.staggers === 0 && frac < 0.66) || (this.staggers === 1 && frac < 0.33)) {
+      this.staggers++;
+      this.stunT = 3.2;
+      this.wind = null;
+    }
+    this.inp.x = this.inp.z = 0;
+    a.firing = false;
+    if (this.stunT > 0) {
+      this.stunT -= dt;
+      a.yaw += dt * 1.5;
+      moveActor(api.col, a, this.inp, dt);
+      return;
+    }
     let best: Actor | null = null;
-    let bd = this.aggro ? 90 : 55;
+    let bd = this.aggro ? 48 : 30;
     for (const o of api.combatants()) {
       if (!o.alive || o === a || o.kind === "boss" || o.sky || o.inPlane) continue;
       const d = o.pos.distanceTo(a.pos);
@@ -376,8 +409,20 @@ export class BossBrain {
     }
     this.target = best;
     const leash = a.pos.distanceTo(this.home);
-    this.inp.x = this.inp.z = 0;
-    if (!best || leash > 120) {
+    if (this.wind) {
+      // winding up: stand still, then strike
+      this.wind.t -= dt;
+      const t = this.wind.tgt;
+      a.yaw = approachAngle(a.yaw, Math.atan2(-(t.pos.x - a.pos.x), -(t.pos.z - a.pos.z)), dt * 2);
+      if (this.wind.t <= 0) {
+        if (t.alive) api.bossAttack(a, this.wind.kind, t);
+        a.firing = true;
+        this.wind = null;
+      }
+      moveActor(api.col, a, this.inp, dt);
+      return;
+    }
+    if (!best || leash > 75) {
       this.aggro = false;
       const dx = this.home.x - a.pos.x, dz = this.home.z - a.pos.z, d = Math.hypot(dx, dz);
       if (d > 3) {
@@ -390,23 +435,22 @@ export class BossBrain {
       this.aggro = true;
       const dx = best.pos.x - a.pos.x, dz = best.pos.z - a.pos.z, d = Math.hypot(dx, dz);
       a.yaw = approachAngle(a.yaw, Math.atan2(-dx, -dz), dt * 2.5);
-      if (d > 14) {
-        this.inp.x = (dx / d) * 0.7;
-        this.inp.z = (dz / d) * 0.7;
+      if (d > 10) {
+        this.inp.x = (dx / d) * 0.6;
+        this.inp.z = (dz / d) * 0.6;
       }
       this.atkA -= dt;
       this.atkB -= dt;
-      a.firing = false;
       if (this.style === "magma") {
-        if (this.atkA <= 0) { api.bossAttack(a, "lava", best); this.atkA = 2.2; a.firing = true; }
-        if (this.atkB <= 0 && d < 12) { api.bossAttack(a, "slam", best); this.atkB = 6; }
+        if (this.atkB <= 0 && d < 10) { this.start(api, "slam", best); this.atkB = 7; }
+        else if (this.atkA <= 0 && d < 28) { this.start(api, "lava", best); this.atkA = 3.4; }
       } else if (this.style === "pirate") {
-        if (this.atkA <= 0 && d < 35) { api.bossAttack(a, "blunderbuss", best); this.atkA = 1.6; a.firing = true; }
-        if (this.atkB <= 0) { api.bossAttack(a, "cannon", best); this.atkB = 5; }
-        if (!this.summoned && a.hp < a.maxHp * 0.5) { api.summon(a, 3); this.summoned = true; }
+        if (this.atkA <= 0 && d < 13) { this.start(api, "blunderbuss", best); this.atkA = 2.4; }
+        else if (this.atkB <= 0 && d < 30) { this.start(api, "cannon", best); this.atkB = 6.5; }
+        if (!this.summoned && a.hp < a.maxHp * 0.5) { api.summon(a, 2); this.summoned = true; }
       } else {
-        if (this.atkA <= 0) { api.bossAttack(a, "minigun", best); this.atkA = 2.4; a.firing = true; }
-        if (this.atkB <= 0) { api.bossAttack(a, "rockets", best); this.atkB = 5.5; }
+        if (this.atkA <= 0 && d < 24) { this.start(api, "minigun", best); this.atkA = 3.8; }
+        else if (this.atkB <= 0 && d < 32) { this.start(api, "rockets", best); this.atkB = 7.5; }
       }
     }
     moveActor(api.col, a, this.inp, dt);

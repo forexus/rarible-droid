@@ -4,7 +4,8 @@ import { asset, packed } from "../assets";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { cutMaterial } from "../world/materials";
-import { stylized } from "../world/materials";
+import { shared, stylized } from "../world/materials";
+import { CURVE_GLSL } from "../world/curve";
 import { def, RARITY, type WeaponClass } from "./weapons";
 import type { VehicleType } from "../world/world";
 
@@ -39,7 +40,11 @@ export type Rig = {
   armL: THREE.Group; armR: THREE.Group; foreL: THREE.Group; foreR: THREE.Group;
   legL: THREE.Group; legR: THREE.Group; shinL: THREE.Group; shinR: THREE.Group;
   hand: THREE.Group;
+  /** parachute canopy (shown while gliding down) */
   glider: THREE.Group;
+  /** Rarible drop pod the droid rides down from orbit */
+  pod: THREE.Group;
+  podFire: THREE.ShaderMaterial;
   weapon: THREE.Object3D | null;
   weaponId: string;
   phase: number;
@@ -53,6 +58,7 @@ export type AnimState = {
   swim: boolean;
   sky: boolean;
   glide: boolean;
+  fall?: number;      // vertical fall speed m/s (drives the re-entry fire)
   aim: number;        // pitch radians
   firing: boolean;
   dead: boolean;
@@ -105,18 +111,14 @@ export function makeDroid(color: string, accent = "#fbf000", scale = 1): Rig {
   legL.add(shinL); legR.add(shinR);
   shinL.add(mesh(new THREE.BoxGeometry(0.16, 0.08, 0.26), dark, 0, -0.45, -0.04));
   shinR.add(mesh(new THREE.BoxGeometry(0.16, 0.08, 0.26), dark, 0, -0.45, -0.04));
-  // glider
-  const glider = new THREE.Group();
-  const wing = new THREE.Mesh(new THREE.ConeGeometry(2.2, 1.2, 3, 1), toon(accent));
-  wing.rotation.x = Math.PI / 2;
-  wing.scale.set(1, 1, 0.12);
-  wing.position.set(0, 2.3, 0);
-  glider.add(wing);
-  glider.add(mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.3), dark, -0.5, 1.6, 0), mesh(new THREE.CylinderGeometry(0.02, 0.02, 1.3), dark, 0.5, 1.6, 0));
+  const glider = parachuteModel(accent);
   glider.visible = false;
   root.add(glider);
+  const { pod, fire } = podModel(accent);
+  pod.visible = false;
+  root.add(pod);
   root.scale.setScalar(scale * 1.3);
-  return { root, body, hips, torso, head, armL, armR, foreL, foreR, legL, legR, shinL, shinR, hand, glider, weapon: null, weaponId: "", phase: 0, scale };
+  return { root, body, hips, torso, head, armL, armR, foreL, foreR, legL, legR, shinL, shinR, hand, glider, pod, podFire: fire, weapon: null, weaponId: "", phase: 0, scale };
 }
 
 export function setRigWeapon(rig: Rig, id: string, rarity: number) {
@@ -141,12 +143,37 @@ export function animateRig(rig: Rig, s: AnimState, dt: number) {
   const walk = Math.min(1, s.speed / 3);
   const swing = Math.sin(p) * 0.75 * walk;
   rig.glider.visible = s.glide;
+  rig.pod.visible = s.sky;
+  if (s.sky) {
+    // inside the pod: tucked pose, fire grows with fall speed
+    const heat = Math.min(1, Math.max(0, ((s.fall ?? 0) - 90) / 900));
+    rig.podFire.uniforms.uHeat.value = heat;
+    rig.pod.rotation.y += dt * 0.6;
+    const tr = rig.pod.userData.trail as THREE.Object3D | undefined;
+    if (tr) tr.scale.set(1 + heat * 2.5, 1 + heat * 16, 1 + heat * 2.5);
+    const sh = rig.pod.userData.shell as THREE.Object3D | undefined;
+    if (sh) sh.scale.setScalar(1 + heat * 0.6);
+    rig.body.visible = false;
+    return;
+  }
+  rig.body.visible = true;
+  if (s.glide) {
+    rig.glider.rotation.z = Math.sin(rig.phase * 0.3) * 0.06;
+  }
   if (s.dead) {
     rig.body.rotation.x = lerp(rig.body.rotation.x, -Math.PI / 2, k * 0.5);
     rig.body.position.y = lerp(rig.body.position.y, 0.25, k * 0.5);
     return;
   }
-  rig.body.rotation.x = lerp(rig.body.rotation.x, s.sky ? -1.2 : s.swim ? -1.1 : s.glide ? -0.2 : 0, k);
+  rig.body.rotation.x = lerp(rig.body.rotation.x, s.swim ? -1.1 : s.glide ? 0.05 : 0, k);
+  if (s.glide) {
+    rig.armL.rotation.set(Math.PI - 0.25, 0, -0.25); rig.armR.rotation.set(Math.PI - 0.25, 0, 0.25);
+    rig.foreL.rotation.set(0, 0, 0); rig.foreR.rotation.set(0, 0, 0);
+    rig.legL.rotation.x = 0.25 + Math.sin(rig.phase * 0.5) * 0.12; rig.legR.rotation.x = 0.25 - Math.sin(rig.phase * 0.5) * 0.12;
+    rig.shinL.rotation.x = -0.3; rig.shinR.rotation.x = -0.3;
+    if (rig.weapon) rig.weapon.visible = false;
+    return;
+  }
   rig.body.position.y = lerp(rig.body.position.y, s.crouch ? -0.35 : s.swim ? -0.6 : s.driving ? -0.45 : 0, k);
   rig.hips.position.y = 0.95 + (s.air || s.swim ? 0 : Math.abs(Math.sin(p)) * 0.05 * walk);
   if (s.sky) {
@@ -526,5 +553,134 @@ export function planeModel() {
   decal.rotation.x = -Math.PI / 2;
   decal.position.set(0, 2.6, 2);
   g.add(decal);
+  return g;
+}
+
+// ------------------------------------------------------------------------------------------------
+// Drop pod + parachute
+// ------------------------------------------------------------------------------------------------
+const FIRE_GLSL_V = /* glsl */ `
+  varying vec3 vP; varying vec3 vN; varying vec3 vV;
+  void main(){
+    vP = position; vN = normalize(normalMatrix * normal);
+    vec4 w = rrCurve(modelMatrix * vec4(position, 1.0));
+    vec4 mv = viewMatrix * w; vV = -mv.xyz;
+    gl_Position = projectionMatrix * mv;
+  }`;
+const FIRE_GLSL_F = /* glsl */ `
+  uniform float uHeat; uniform float uTime; uniform float uTrail;
+  varying vec3 vP; varying vec3 vN; varying vec3 vV;
+  float hs(vec3 p){ return fract(sin(dot(p, vec3(12.9898, 78.233, 45.164))) * 43758.5453); }
+  float ns(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+    return mix(mix(mix(hs(i), hs(i+vec3(1,0,0)), f.x), mix(hs(i+vec3(0,1,0)), hs(i+vec3(1,1,0)), f.x), f.y),
+               mix(mix(hs(i+vec3(0,0,1)), hs(i+vec3(1,0,1)), f.x), mix(hs(i+vec3(0,1,1)), hs(i+vec3(1,1,1)), f.x), f.y), f.z); }
+  void main(){
+    float fr = abs(dot(normalize(vN), normalize(vV)));
+    float n = ns(vP * 3.0 + vec3(0.0, -uTime * 9.0, 0.0)) * 0.6 + ns(vP * 8.0 + vec3(0.0, -uTime * 15.0, 0.0)) * 0.4;
+    // trail: hot at the pod, cooling and thinning upward
+    float along = uTrail > 0.5 ? clamp(vP.y / 9.0, 0.0, 1.0) : 0.0;
+    float edge = uTrail > 0.5 ? pow(fr, 1.5) : pow(1.0 - fr, 1.2);
+    float heat = clamp((1.0 - along) * (0.55 + n * 0.7) * edge * 1.6, 0.0, 1.0);
+    vec3 c = mix(vec3(0.9, 0.18, 0.02), vec3(1.0, 0.62, 0.15), smoothstep(0.25, 0.6, heat));
+    c = mix(c, vec3(1.0, 0.95, 0.85), smoothstep(0.7, 1.0, heat));
+    c = mix(c, vec3(0.55, 0.75, 1.0), smoothstep(0.85, 1.0, heat) * 0.5);
+    gl_FragColor = vec4(c * (1.5 + heat * 3.0), heat * uHeat);
+  }`;
+
+export function podModel(accent = "#fbf000") {
+  const pod = new THREE.Group();
+  const hull = stylized({ color: "#e9edf0", roughness: 0.25, metalness: 0.75 });
+  const dark = stylized({ color: "#22272c", roughness: 0.6, metalness: 0.4 });
+  const yellow = toon(accent, accent);
+  const glass = stylized({ color: "#0d1418", roughness: 0.05, metalness: 0.9, emissive: new THREE.Color("#0a2a3a") });
+  // capsule: sphere body with a heat-shield underside
+  const body = mesh(new THREE.SphereGeometry(1.15, 32, 24), hull, 0, 1.25, 0);
+  pod.add(body);
+  const shield = mesh(new THREE.SphereGeometry(1.18, 32, 12, 0, Math.PI * 2, Math.PI * 0.62, Math.PI * 0.38), dark, 0, 1.25, 0);
+  pod.add(shield);
+  // Rarible yellow equator band and a porthole with a glowing rim
+  const band = mesh(new THREE.TorusGeometry(1.16, 0.09, 10, 48), yellow, 0, 1.18, 0);
+  band.rotation.x = Math.PI / 2;
+  pod.add(band);
+  const win = mesh(new THREE.SphereGeometry(0.52, 24, 16, 0, Math.PI * 2, 0, Math.PI * 0.32), glass, 0, 1.45, 0);
+  win.rotation.x = Math.PI / 2;
+  win.position.z = -0.72;
+  win.scale.set(1, 1, 0.9);
+  pod.add(win);
+  const rim = mesh(new THREE.TorusGeometry(0.47, 0.05, 8, 32), yellow, 0, 1.45, -1.02);
+  pod.add(rim);
+  // three stabiliser fins and landing struts
+  for (let i = 0; i < 3; i++) {
+    const a = (i / 3) * Math.PI * 2;
+    const fin = mesh(new THREE.BoxGeometry(0.08, 0.7, 0.55), dark, Math.cos(a) * 1.05, 0.55, Math.sin(a) * 1.05);
+    fin.rotation.y = -a;
+    pod.add(fin);
+  }
+  const ring = mesh(new THREE.TorusGeometry(0.55, 0.06, 8, 24), dark, 0, 0.12, 0);
+  ring.rotation.x = Math.PI / 2;
+  pod.add(ring);
+  // antenna + beacon
+  pod.add(mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.7), dark, 0.3, 2.65, 0.2));
+  pod.add(mesh(new THREE.SphereGeometry(0.07, 8, 6), toon("#ff3b3b", "#ff3b3b"), 0.3, 3.0, 0.2));
+  // re-entry plasma: a hot shell under the pod and a long trail above it
+  const fire = new THREE.ShaderMaterial({
+    uniforms: { uHeat: { value: 0 }, uTime: shared.time, uTrail: { value: 0 } },
+    vertexShader: CURVE_GLSL + FIRE_GLSL_V,
+    fragmentShader: FIRE_GLSL_F,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide,
+  });
+  const shell = new THREE.Mesh(new THREE.SphereGeometry(1.45, 24, 16, 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.65), fire);
+  shell.position.y = 1.15;
+  pod.add(shell);
+  const trailMat = fire.clone();
+  trailMat.uniforms = { uHeat: fire.uniforms.uHeat, uTime: shared.time, uTrail: { value: 1 } };
+  const tg = new THREE.ConeGeometry(1.35, 9, 20, 6, true);
+  tg.translate(0, 4.5, 0);
+  const trail = new THREE.Mesh(tg, trailMat);
+  trail.position.y = 1.6;
+  trail.scale.set(1, 1, 1);
+  pod.add(trail);
+  pod.userData.trail = trail;
+  pod.userData.shell = shell;
+  return { pod, fire };
+}
+
+export function parachuteModel(accent = "#fbf000") {
+  const g = new THREE.Group();
+  // canopy: shallow dome with alternating panels
+  const geo = new THREE.SphereGeometry(3.6, 16, 6, 0, Math.PI * 2, 0, Math.PI * 0.32);
+  const cols: number[] = [];
+  const a = new THREE.Color(accent), b = new THREE.Color("#1d2326");
+  const pos = geo.getAttribute("position");
+  for (let i = 0; i < pos.count; i++) {
+    const ang = Math.atan2(pos.getZ(i), pos.getX(i));
+    const panel = Math.floor(((ang + Math.PI) / (Math.PI * 2)) * 16) % 2;
+    const c = panel ? a : b;
+    cols.push(c.r, c.g, c.b);
+  }
+  geo.setAttribute("color", new THREE.Float32BufferAttribute(cols, 3));
+  const canopy = new THREE.Mesh(geo, stylized({ vertexColors: true, side: THREE.DoubleSide, roughness: 0.8 }));
+  canopy.scale.set(1, 0.55, 1);
+  canopy.position.y = 2.6;
+  canopy.castShadow = true;
+  g.add(canopy);
+  // suspension lines to the shoulders
+  const line = stylized({ color: "#2b2f33" });
+  const top = 2.6 + 3.6 * Math.cos(Math.PI * 0.32) * 0.55;
+  const rr = 3.6 * Math.sin(Math.PI * 0.32);
+  for (let i = 0; i < 8; i++) {
+    const t = (i / 8) * Math.PI * 2;
+    const from = new THREE.Vector3(Math.cos(t) * rr, top, Math.sin(t) * rr);
+    const to = new THREE.Vector3(Math.cos(t) * 0.18, 1.55, Math.sin(t) * 0.12);
+    const L = from.distanceTo(to);
+    const c = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, L, 3), line);
+    c.position.copy(from).add(to).multiplyScalar(0.5);
+    c.lookAt(to);
+    c.rotateX(Math.PI / 2);
+    g.add(c);
+  }
   return g;
 }

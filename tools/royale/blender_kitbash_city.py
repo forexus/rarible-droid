@@ -181,7 +181,7 @@ def convert(path, name):
         export_format="GLTF_SEPARATE",
         export_texture_dir="tex",
         export_image_format="AUTO",
-        export_draco_mesh_compression_enable=True,
+        export_draco_mesh_compression_enable=os.environ.get("KB_DRACO", "1") != "0",
         export_draco_mesh_compression_level=6,
         export_draco_position_quantization=14,
         export_draco_normal_quantization=10,

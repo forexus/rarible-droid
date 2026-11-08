@@ -12,8 +12,14 @@ export const SPRINT = 7.6;
 export const CROUCH = 2.6;
 export const SWIM = 3.4;
 export const SKY_FALL = 52;
-export const GLIDE_FALL = 9;
+export const GLIDE_FALL = 8.5;
 export const DEPLOY_HEIGHT = 110;
+/** drop pods start in orbit above the planet */
+export const POD_ALT = 28000;
+/** the parachute can be deployed below this height above ground */
+export const CHUTE_MAX = 1500;
+/** pods that are still closed below this height crash */
+export const POD_CRASH = 60;
 
 export class Actor {
   id: string;
@@ -34,6 +40,8 @@ export class Actor {
   sky = false;
   glide = false;
   inPlane = false;
+  /** set when a drop pod hit the ground without a parachute (the game applies the damage) */
+  podCrash = false;
   firing = false;
   vehicle: string | null = null;
   radius = 0.42;
@@ -80,6 +88,7 @@ export class Actor {
     this.anim.swim = this.swim;
     this.anim.sky = this.sky && !this.glide;
     this.anim.glide = this.glide;
+    this.anim.fall = -this.vel.y;
     this.anim.aim = this.pitch;
     this.anim.firing = this.firing;
     this.anim.dead = !this.alive;
@@ -139,30 +148,47 @@ export function moveActor(col: Collision, a: Actor, inp: MoveInput, dt: number) 
   const v = a.vel;
   const wasGround = a.onGround;
   const terrainY = col.terrain(p.x, p.z);
-  // --- sky / glider ---
+  // --- drop pod (sky, not glide) / parachute (glide) ---
   if (a.sky) {
     const ground = col.ground(p.x, p.z, p.y, 0.5, 0.3);
-    if (!a.glide && (inp.deploy || p.y - ground < DEPLOY_HEIGHT)) a.glide = true;
-    const hs = a.glide ? 21 : 17;
-    v.x += (inp.x * hs - v.x) * Math.min(1, dt * 2.5);
-    v.z += (inp.z * hs - v.z) * Math.min(1, dt * 2.5);
-    const fall = a.glide ? GLIDE_FALL : SKY_FALL * (inp.z !== 0 || inp.x !== 0 ? 1 : 0.85);
-    v.y += (-fall - v.y) * Math.min(1, dt * 3);
+    const agl = p.y - ground;
+    if (!a.glide && inp.deploy && agl < CHUTE_MAX) {
+      a.glide = true;
+      v.y = Math.max(v.y, -60);
+    }
+    if (a.glide) {
+      const hs = 15;
+      v.x += (inp.x * hs - v.x) * Math.min(1, dt * 1.8);
+      v.z += (inp.z * hs - v.z) * Math.min(1, dt * 1.8);
+      v.y += (-(GLIDE_FALL + Math.max(0, agl) * 0.06) - v.y) * Math.min(1, dt * 1.6);
+    } else {
+      // re-entry: terminal speed scales with altitude (thin air up high), steer the pod toward the cursor
+      const hs = 30 + Math.min(agl, 9000) * 0.009;
+      v.x += (inp.x * hs - v.x) * Math.min(1, dt * 1.2);
+      v.z += (inp.z * hs - v.z) * Math.min(1, dt * 1.2);
+      const term = -(55 + 0.2 * Math.max(0, agl));
+      v.y += (term - v.y) * Math.min(1, dt * 4);
+    }
     p.x += v.x * dt;
     p.z += v.z * dt;
     p.y += v.y * dt;
-    col.pushOut(p, a.radius, a.height, 0.5);
-    const g = col.ground(p.x, p.z, p.y, 0.5, 0.3);
+    const half = col.world.size / 2 - 5;
+    p.x = Math.max(-half, Math.min(half, p.x));
+    p.z = Math.max(-half, Math.min(half, p.z));
+    if (agl < 80) col.pushOut(p, a.radius, a.height, 0.5);
+    const g = col.ground(p.x, p.z, p.y + Math.max(2, -v.y * dt * 2), 0.5, 0.3);
     if (p.y <= g + 0.05) {
+      if (!a.glide) a.podCrash = true;
       p.y = g;
       a.sky = a.glide = false;
       v.set(v.x * 0.3, 0, v.z * 0.3);
       a.onGround = true;
     } else if (p.y < 0.2 && terrainY < -1.0) {
+      if (!a.glide) a.podCrash = true;
       a.sky = a.glide = false;
       a.swim = true;
       p.y = -1.05;
-      v.y = 0;
+      v.set(0, 0, 0);
     }
     return;
   }

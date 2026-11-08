@@ -14,14 +14,18 @@ import { Features, Sky, SKY, Water } from "../world/environment";
 import { Vegetation } from "../world/vegetation";
 import { assignModels, CityModels, loadCityManifest } from "../world/citymodels";
 import { Clutter } from "../world/clutter";
+import { installCurvature } from "../world/curve";
+import { Planet } from "../world/planet";
 import { cut, shared, stylized } from "../world/materials";
-import { Actor, makeNameTag, moveActor, type MoveInput } from "./actor";
+import { Actor, CHUTE_MAX, makeNameTag, moveActor, POD_ALT, type MoveInput } from "./actor";
 import { BossBrain, BotBrain, type AiApi } from "./ai";
 import { Audio } from "./audio";
 import { Effects, projectileMesh, type Projectile } from "./effects";
 import { Hud, type HudState } from "./hud";
 import { itemName, Loot, type GroundItem, type Item } from "./loot";
-import { bossRig, loadCarModels, planeModel } from "./models";
+import { bossRig, loadCarModels, podModel } from "./models";
+
+installCurvature();
 import { createNet, type Net } from "./net";
 import { levelFromXp, levelName, loadProfile, saveProfile, XP, type Profile } from "./progression";
 import { Vehicle, vehiclesFrom, VCFG } from "./vehicles";
@@ -51,10 +55,17 @@ type Phase = "loading" | "select" | "live" | "over";
 
 export async function mountRoyale(opts: RoyaleOptions): Promise<RoyaleHandle> {
   const g = new Game(opts);
-  if (import.meta.env.DEV) (window as unknown as { __royale: Game }).__royale = g;
+  if (import.meta.env.DEV) {
+    // dev hook for QA scripts: always points at the live (not disposed) game
+    LIVE.add(g);
+    if (!Object.getOwnPropertyDescriptor(window, "__royale")?.get)
+      Object.defineProperty(window, "__royale", { configurable: true, get: () => [...LIVE].filter((x) => !x.disposed).pop() });
+  }
   await g.init();
   return { dispose: () => g.dispose(), roomCode: () => g.net?.roomCode() ?? "" };
 }
+
+const LIVE = new Set<Game>();
 
 class Game {
   opts: RoyaleOptions;
@@ -68,6 +79,11 @@ class Game {
   arch!: Architecture;
   water!: Water;
   sky!: Sky;
+  planet!: Planet;
+  /** detached drop pods falling after the parachute opens */
+  fallingPods: { obj: THREE.Object3D; vel: THREE.Vector3; owner: string }[] = [];
+  podState = new Map<string, number>();
+  chuteAt = new Map<string, number>();
   features!: Features;
   veg!: Vegetation;
   city: CityModels | null = null;
@@ -117,9 +133,6 @@ class Game {
   ray = new THREE.Raycaster();
   camTarget = new THREE.Vector3();
   camDist = 40;
-  flight = { ax: 0, az: 0, bx: 0, bz: 0, len: 1, speed: 135, alt: 760 };
-  plane: THREE.Group | null = null;
-  jumpAt = new Map<string, number>();
   fps = 60;
   fpsAcc = 0;
   fpsN = 0;
@@ -191,15 +204,17 @@ class Game {
     const vp = this.world.features.find((f) => f.type === "lava");
     const mist = [
       ...(vp && vp.type === "lava" ? [{ x: vp.x, y: 360, z: vp.z, r: 700 }, { x: vp.x, y: 220, z: vp.z + 500, r: 600 }] : []),
-      ...this.world.pois.filter((p) => ["cliffs", "jungle", "ruins_n", "cave"].includes(p.id)).map((p) => ({ x: p.x, y: p.id === "cliffs" ? 200 : 60, z: p.z, r: 420 })),
+      ...this.world.pois.filter((p) => ["falls", "temple", "observatory"].includes(p.id)).map((p) => ({ x: p.x, y: p.id === "observatory" ? 520 : p.id === "falls" ? 120 : 160, z: p.z, r: 380 })),
     ];
     this.sky = new Sky(this.scene, this.renderer, mist);
+    this.planet = new Planet();
     this.setupPost();
     this.features = new Features(this.world);
-    this.scene.add(this.terrain.group, this.arch.group, this.veg.group, this.water.mesh, this.water.far, this.sky.group, this.features.group, this.effects.group, this.vehicleGroup, this.actorGroup);
+    this.scene.add(this.planet.group, this.terrain.group, this.arch.group, this.veg.group, this.water.mesh, this.water.far, this.sky.group, this.features.group, this.effects.group, this.vehicleGroup, this.actorGroup);
     prog(0.86, "Fuelling vehicles");
     await loadCarModels();
     for (const v of vehiclesFrom(this.world.vehicles)) this.vehicles.set(v.id, v);
+    this.effects.ground = (x, z, y) => this.col.ground(x, z, y, 1.0, 0.1);
     this.hud = new Hud(container, this.world.size, this.world.pois);
     this.hud.onDropPick = (x, z) => (this.dropPoint = { x, z });
     this.hud.onPlayAgain = () => this.playAgain();
@@ -258,9 +273,9 @@ class Game {
     for (const i of (this.net.getGlobal("chests") as number[]) ?? []) this.loot.openChest(i);
     for (const b of (this.net.getGlobal("doors") as number[]) ?? []) this.openDoor(b);
     if (this.zone) this.scene.remove(this.zone.mesh);
-    this.zone = new Zone(this.seed, this.world.pois.filter((p) => !["atolls", "eastisles", "smokeisle", "swisle", "ruins_n"].includes(p.id)));
+    this.zone = new Zone(this.seed, this.world.pois.filter((p) => !["carrier", "smuggler", "lighthouse"].includes(p.id)));
     this.scene.add(this.zone.mesh);
-    this.makeFlight();
+    this.hud.flight = null;
     this.hud.dropPick = this.dropPoint = null;
     this.phase = "select";
     this.hud.showDrop(true);
@@ -277,7 +292,7 @@ class Game {
     me.kills = 0;
     me.vehicle = null;
     me.sky = me.glide = false;
-    me.inPlane = true;
+    me.inPlane = false;
     this.slots = [null, null, null, null, null];
     this.ammo = { light: 0, medium: 0, heavy: 0, shells: 0, rockets: 0 };
     this.cons = { bandage: 0, medkit: 0, shieldsmall: 0, shieldbig: 0, grenade: 0, keycard: 0 };
@@ -286,60 +301,22 @@ class Game {
     this.bossKills = 0;
     this.surviveT = 0;
     this.place = 0;
-    if (!this.plane) {
-      this.plane = planeModel();
-      this.scene.add(this.plane);
-    }
-    this.plane.visible = true;
-    this.jumpAt.set(me.id, this.dropPoint ? this.flightT(this.dropPoint.x, this.dropPoint.z) : 0.97);
+    // drop pod from orbit above the private landing pick
+    const pick = this.dropPoint ?? this.randomLand(Math.random);
+    me.inPlane = false;
+    me.sky = true;
+    me.glide = false;
+    me.podCrash = false;
+    me.pos.set(pick.x + (Math.random() - 0.5) * 160, POD_ALT + Math.random() * 400, pick.z + (Math.random() - 0.5) * 160);
+    me.vel.set(0, -400, 0);
+    this.camTarget.copy(me.pos);
     if (this.net.isHost()) this.spawnAi();
   }
 
-  /** flight path from the match seed (identical on every client) */
-  makeFlight() {
-    const r = rng(hashSeed(this.seed, 909));
-    const a = r() * Math.PI * 2;
-    const dx = Math.cos(a), dz = Math.sin(a);
-    const off = (r() - 0.5) * 3200;
-    const cx = -600 + -dz * off, cz = -600 + dx * off;
-    const L = 7600;
-    const f = this.flight;
-    f.ax = cx - dx * L; f.az = cz - dz * L; f.bx = cx + dx * L; f.bz = cz + dz * L;
-    f.len = L * 2;
-    this.hud.flight = { ax: f.ax, az: f.az, bx: f.bx, bz: f.bz };
-  }
-
-  /** 0..1 progress along the flight closest to a point */
-  flightT(x: number, z: number) {
-    const f = this.flight;
-    const dx = f.bx - f.ax, dz = f.bz - f.az;
-    const t = ((x - f.ax) * dx + (z - f.az) * dz) / (dx * dx + dz * dz);
-    return Math.max(0.03, Math.min(0.97, t));
-  }
-
-  planeProgress() {
-    return ((Date.now() - this.dropAt) / 1000) * this.flight.speed / this.flight.len;
-  }
-
-  planePos(out = new THREE.Vector3()) {
-    const f = this.flight;
-    const t = Math.max(0, Math.min(1.1, this.planeProgress()));
-    return out.set(f.ax + (f.bx - f.ax) * t, f.alt, f.az + (f.bz - f.az) * t);
-  }
-
-  jumpOut(a: Actor) {
-    a.inPlane = false;
-    a.sky = true;
-    a.glide = false;
-    const p = this.planePos();
-    a.pos.set(p.x + (Math.random() - 0.5) * 6, p.y - 8, p.z + (Math.random() - 0.5) * 6);
-    const f = this.flight;
-    a.vel.set(((f.bx - f.ax) / f.len) * 18, -12, ((f.bz - f.az) / f.len) * 18);
-  }
-
   randomLand(r: () => number) {
-    const p = this.world.pois[Math.floor(r() * this.world.pois.length)];
-    return { x: p.x, z: p.z };
+    const land = this.world.pois.filter((p) => p.id !== "carrier" && p.id !== "smuggler");
+    const p = land[Math.floor(r() * land.length)];
+    return { x: p.x + (r() - 0.5) * p.r * 0.6, z: p.z + (r() - 0.5) * p.r * 0.6 };
   }
 
   spawnAi() {
@@ -354,10 +331,13 @@ class Game {
       const name = BOT_NAMES[i % BOT_NAMES.length] + (i >= BOT_NAMES.length ? i : "");
       const a = new Actor(id, name, "bot", BOT_COLORS[i % BOT_COLORS.length]);
       const brain = new BotBrain(a, hashSeed(this.seed, i));
-      brain.pickDrop(this.world.pois);
-      a.inPlane = true;
-      a.pos.copy(this.planePos());
-      this.jumpAt.set(id, this.flightT(brain.goal.x, brain.goal.z) + (r() - 0.5) * 0.02);
+      brain.pickDrop(this.world.pois.filter((p) => p.id !== "carrier"));
+      a.inPlane = false;
+      a.sky = true;
+      a.glide = false;
+      a.pos.set(brain.goal.x + (r() - 0.5) * 120, POD_ALT * (0.55 + r() * 0.5), brain.goal.z + (r() - 0.5) * 120);
+      a.vel.set(0, -300, 0);
+      this.chuteAt.set(id, 450 + r() * 1400);
       this.bots.set(id, brain);
       this.addActor(a);
       names[id] = name;
@@ -398,9 +378,11 @@ class Game {
   setupNet() {
     const n = this.net;
     n.on("fx", (d) => {
-      const o = new THREE.Vector3().fromArray(d.o), e = new THREE.Vector3().fromArray(d.e);
-      this.effects.tracer(o, e);
-      this.effects.impact(e);
+      const o = new THREE.Vector3().fromArray(d.o);
+      const v = d.v as number[];
+      for (let i = 0; i + 2 < v.length; i += 3) this.spawnBullet(o.clone(), new THREE.Vector3(v[i], v[i + 1], v[i + 2]), 0, null, null, false, false, d.c);
+      const dir = new THREE.Vector3(v[0], v[1], v[2]).normalize();
+      this.effects.muzzle(o, dir, d.c);
       this.audio.shot(d.c, o.distanceTo(this.camera.position));
     });
     n.on("proj", (d) => {
@@ -689,6 +671,7 @@ class Game {
   aiApi(): AiApi {
     const self = this;
     return {
+      telegraph: (x, y, z, r, t) => this.effects.warn(new THREE.Vector3(x, this.col.ground(x, z, y + 2, 2, 0.5), z), r, t),
       col: this.col,
       loot: this.loot,
       zone: this.zone,
@@ -743,48 +726,34 @@ class Game {
       this.audio.shot(d.cls, origin.distanceTo(this.camera.position));
       return;
     }
-    const maxD = Math.max(w.range * 4, 150);
-    let first: THREE.Vector3 | null = null;
-    const ray = new THREE.Vector3();
-    for (let p = 0; p < d.pellets; p++) {
-      ray.copy(jitter(dir, spreadDeg));
-      const wh = this.col.raycast(origin.x, origin.y, origin.z, ray.x, ray.y, ray.z, maxD, true);
-      let best: { a: Actor | null; v: Vehicle | null; t: number; head: boolean } = { a: null, v: null, t: wh.dist, head: false };
-      for (const a of this.actors.values()) {
-        if (a === shooter || !a.alive) continue;
-        if (Math.abs(a.pos.x - origin.x) > best.t + 4 || Math.abs(a.pos.z - origin.z) > best.t + 4) continue;
-        const h = a.rayHit(origin, ray, best.t);
-        if (h && h.t < best.t) best = { a, v: null, t: h.t, head: h.head };
-      }
-      for (const v of this.vehicles.values()) {
-        if (!v.model || v.destroyed || !v.driver) continue;
-        const c = v.pos.clone().add(new THREE.Vector3(0, 1, 0));
-        const t = raySphere(origin, ray, c, v.cfg.radius);
-        if (t > 0 && t < best.t) best = { a: null, v, t, head: false };
-      }
-      const end = origin.clone().addScaledVector(ray, best.t);
-      if (p === 0) first = end;
-      if (best.a) {
-        const t = best.a;
-        const fall = best.t > w.range ? Math.max(0.35, 1 - (best.t - w.range) / (w.range * 3)) : 1;
-        let dmg = w.damage * fall * (best.head ? w.head : 1);
-        if (vsHuman(t)) dmg *= 0.75;
-        if (t.kind === "boss" && best.head) dmg *= 0.8;
-        if (w.perks.includes("shredder") && t.shield > 0) dmg *= 1.3;
-        this.dealDamage(t, dmg, best.head, shooter, w.def);
-        this.effects.impact(end, best.head ? "#ffd23f" : "#ffffff", 0.22);
-      } else if (best.v) {
-        this.damageVehicle(best.v, w.damage * 0.8);
-        this.effects.impact(end, "#ffb02e");
-      } else if (wh.kind !== "none") {
-        this.effects.impact(end, wh.kind === "water" ? "#bff3ff" : "#ffe9a8");
-      }
-    }
+    // real bullets: every pellet is a projectile with travel time, drop and a glowing tracer streak
+    const speed = BULLET_SPEED[d.cls] ?? 500;
     const muzzle = origin.clone().addScaledVector(dir, 1.0);
-    if (first) this.effects.tracer(muzzle, first);
-    this.effects.muzzle(muzzle);
+    const vels: number[] = [];
+    const red = shooter.kind === "bot" || shooter.kind === "boss";
+    let dmgBase = w.damage;
+    if (shooter.kind === "bot") dmgBase *= 1;
+    for (let p = 0; p < d.pellets; p++) {
+      const v = jitter(dir, spreadDeg).multiplyScalar(speed * (0.97 + Math.random() * 0.06));
+      vels.push(r2(v.x), r2(v.y), r2(v.z));
+      this.spawnBullet(muzzle.clone(), v, dmgBase, shooter, w, true, red);
+    }
+    this.effects.muzzle(muzzle, dir, d.cls);
     this.audio.shot(d.cls, origin.distanceTo(this.camera.position));
-    if (isMe && first) this.net.send("fx", { o: muzzle.toArray().map(r2), e: first.toArray().map(r2), c: d.cls }, "others");
+    if (isMe) this.net.send("fx", { o: muzzle.toArray().map(r2), v: vels, c: d.cls }, "others");
+    void vsHuman;
+  }
+
+  spawnBullet(pos: THREE.Vector3, vel: THREE.Vector3, damage: number, shooter: Actor | null, w: WeaponItem | null, authority: boolean, red: boolean, cls = "ar") {
+    const mesh = this.effects.bulletMesh(red);
+    this.effects.group.add(mesh);
+    const range = w ? w.range : 60;
+    const pr: Projectile = {
+      pos, vel, gravity: 3.5, radius: 0, damage, owner: shooter?.id ?? "", weapon: w?.def ?? cls, life: 1.6, homing: null, mesh, authority,
+      bullet: true, head: w?.head ?? 1, flown: 0, range, trail: w?.perks.includes("shredder") ? 1 : 0,
+    };
+    this.effects.orientBullet(pr, pos, vel);
+    this.projectiles.push(pr);
   }
 
   lockTarget(shooter: Actor, o: THREE.Vector3, dir: THREE.Vector3) {
@@ -803,10 +772,21 @@ class Game {
   }
 
   spawnProjectile(p: { pos: THREE.Vector3; vel: THREE.Vector3; gravity: number; radius: number; damage: number; owner: string; weapon: string; homing: string | null; authority: boolean; kind: "rocket" | "bullet" | "lava" | "cannon"; head?: number }) {
+    if (p.kind === "bullet") {
+      const owner = this.actors.get(p.owner) ?? null;
+      const w = owner === this.me ? this.slots[this.slot] : null;
+      this.spawnBullet(p.pos, p.vel, p.damage, owner, w && w.def === p.weapon ? w : null, p.authority, !!owner && owner.kind !== "local" && owner.kind !== "remote", "sniper");
+      const pr = this.projectiles[this.projectiles.length - 1];
+      pr.gravity = p.gravity;
+      pr.head = p.head ?? pr.head;
+      pr.range = 600;
+      pr.life = 3;
+      return;
+    }
     const mesh = projectileMesh(p.kind);
     mesh.position.copy(p.pos);
     this.effects.group.add(mesh);
-    this.projectiles.push({ pos: p.pos, vel: p.vel, gravity: p.gravity, radius: p.radius, damage: p.damage, owner: p.owner, weapon: p.weapon, life: 8, homing: p.homing, mesh, authority: p.authority, bullet: p.kind === "bullet", head: p.head ?? 1 });
+    this.projectiles.push({ pos: p.pos, vel: p.vel, gravity: p.gravity, radius: p.radius, damage: p.damage, owner: p.owner, weapon: p.weapon, life: 8, homing: p.homing, mesh, authority: p.authority, bullet: false, head: p.head ?? 1, flown: 0, range: 0, trail: 0 });
   }
 
   updateProjectiles(dt: number) {
@@ -836,7 +816,9 @@ class Game {
       if (!actorHit) {
         for (const v of this.vehicles.values()) {
           if (!v.model || v.destroyed || v.id === this.actors.get(p.owner)?.vehicle) continue;
-          if (raySphere(p.pos, dir, v.pos.clone().add(new THREE.Vector3(0, 1, 0)), v.cfg.radius) > 0 && v.pos.distanceTo(p.pos) < step + v.cfg.radius) vehHit = v;
+          if (v.pos.distanceToSquared(p.pos) > (step + v.cfg.radius + 2) ** 2) continue;
+          const t = raySphere(p.pos, dir, _u.copy(v.pos).add(_up), v.cfg.radius);
+          if (t > 0 && t < Math.min(step, hit.dist)) vehHit = v;
         }
       }
       if (actorHit || vehHit || hit.kind !== "none" || p.life <= 0) {
@@ -845,20 +827,38 @@ class Game {
           this.explosionFx(at, p.radius);
           if (p.authority) this.explode(at, p.radius, p.damage, p.owner, p.weapon);
         } else {
-          this.effects.impact(at);
+          const flown = p.flown + (actorHit ? actorHit.t : hit.dist);
+          if (actorHit) this.effects.impact(at, actorHit.head ? "head" : "flesh");
+          else if (vehHit) this.effects.impact(at, "metal");
+          else if (p.life > 0) this.effects.impact(at, hit.kind === "water" ? "water" : hit.kind === "box" ? "metal" : "ground");
           if (p.authority && actorHit) {
             const owner = this.actors.get(p.owner) ?? null;
-            this.dealDamage(actorHit.a, p.damage * (actorHit.head ? p.head : 1), actorHit.head, owner, p.weapon);
+            const t = actorHit.a;
+            const fall = p.range && flown > p.range ? Math.max(0.35, 1 - (flown - p.range) / (p.range * 3)) : 1;
+            let dmg = p.damage * fall * (actorHit.head ? p.head : 1);
+            if (owner?.kind === "bot" && (t.kind === "local" || t.kind === "remote")) dmg *= 0.75;
+            if (t.kind === "boss" && actorHit.head) dmg *= 0.8;
+            if (p.trail && t.shield > 0) dmg *= 1.3;
+            this.dealDamage(t, dmg, actorHit.head, owner, p.weapon);
           }
-          if (p.authority && vehHit) this.damageVehicle(vehHit, p.damage);
+          if (p.authority && vehHit) this.damageVehicle(vehHit, p.damage * 0.8);
         }
         this.effects.group.remove(p.mesh);
         this.projectiles.splice(i, 1);
         continue;
       }
       p.pos.addScaledVector(p.vel, dt);
-      p.mesh.position.copy(p.pos);
-      p.mesh.lookAt(tmp.copy(p.pos).add(p.vel));
+      p.flown += step;
+      if (p.bullet) this.effects.orientBullet(p as unknown as { mesh: THREE.Mesh }, p.pos, p.vel);
+      else {
+        p.mesh.position.copy(p.pos);
+        p.mesh.lookAt(tmp.copy(p.pos).add(p.vel));
+        p.trail -= dt;
+        if (p.trail <= 0) {
+          p.trail = 0.035;
+          this.effects.trail(p.pos, p.weapon === "rocket" && p.radius > 5 ? "#ffd2a0" : "#cfc8bd");
+        }
+      }
     }
   }
 
@@ -905,17 +905,17 @@ class Game {
     };
     const dir = tp.clone().sub(o).normalize();
     switch (kind) {
-      case "lava": lob(32, 12, 6, 40, "lava"); break;
-      case "cannon": lob(45, 10, 5, 55, "cannon"); break;
-      case "rockets": for (let i = 0; i < 3; i++) lob(55 + i * 6, 2, 6, 40, "rocket"); break;
+      case "lava": lob(24, 12, 5, 22, "lava"); break;
+      case "cannon": lob(30, 10, 4.5, 26, "cannon"); break;
+      case "rockets": for (let i = 0; i < 3; i++) lob(30 + i * 4, 4, 5, 16, "rocket"); break;
       case "slam": {
-        this.explosionFx(b.pos.clone(), 11);
-        this.net.send("boom", { p: b.pos.toArray().map(r2), r: 11 }, "others");
-        this.explode(b.pos.clone(), 11, 50, b.id, "rocket");
+        this.explosionFx(b.pos.clone(), 8);
+        this.net.send("boom", { p: b.pos.toArray().map(r2), r: 8 }, "others");
+        this.explode(b.pos.clone(), 8, 30, b.id, "rocket");
         break;
       }
-      case "blunderbuss": this.shoot(b, makeWeapon("pump", 3, rng(5)), o, dir, 2); break;
-      case "minigun": for (let i = 0; i < 10; i++) this.shoot(b, { ...makeWeapon("minigun", 2, rng(i)), damage: 8 }, o, dir, 3.5); break;
+      case "blunderbuss": this.shoot(b, { ...makeWeapon("pump", 2, rng(5)), damage: 5 }, o, dir, 3); break;
+      case "minigun": for (let i = 0; i < 8; i++) this.shoot(b, { ...makeWeapon("minigun", 1, rng(i)), damage: 4 }, o, dir, 5); break;
     }
   }
 
@@ -1162,8 +1162,7 @@ class Game {
         case "KeyC": if (!this.me.vehicle) this.crouchOn = !this.crouchOn; break;
         case "Digit1": case "Digit2": case "Digit3": case "Digit4": case "Digit5": this.switchSlot(+e.code.slice(5) - 1); break;
         case "Space":
-          if (this.me.inPlane) this.jumpOut(this.me);
-          else if (this.me.sky && !this.me.glide) this.me.glide = true;
+          if (this.me.sky && !this.me.glide) this.tryDeploy();
           break;
       }
     };
@@ -1313,7 +1312,7 @@ class Game {
     const now = Date.now();
     if (this.phase === "select") {
       const left = Math.max(0, (this.dropAt - now) / 1000);
-      this.hud.showDrop(true, `Plane departs in ${Math.ceil(left)}s`);
+      this.hud.showDrop(true, `Drop pods launch in ${Math.ceil(left)}s`);
       if (this.zone) this.hud.drawDrop(null, this.world.bosses.map((b) => ({ x: b.x, z: b.z, c: "#ff3b3b", r: 6 })));
       if (this.matchId && now >= this.dropAt) this.goLive();
     }
@@ -1333,7 +1332,7 @@ class Game {
     this.updateVehicles(dt);
     this.updateProjectiles(dt);
     this.updateCamera(dt);
-    this.updatePlane(dt);
+    this.updatePods(dt);
     if (live) this.updateAim();
     this.updateCut();
     this.pushNet(dt);
@@ -1342,14 +1341,15 @@ class Game {
     const cam = this.camera.position;
     if (this.visT <= 0) {
       this.visT = 0.25;
-      const hgt = Math.max(0, cam.y - this.me.pos.y);
+      const hgt = Math.max(0, cam.y - Math.max(0, this.col.terrain(cam.x, cam.z)) - 30);
       this.terrain.update(cam, 1600 + hgt * 9);
-      this.arch.update(cam, 700 + hgt * 5);
-      this.city?.update(cam, Math.min(700, 420 + hgt * 1.5));
-      this.veg.update(cam, 450 + hgt * 3);
+      this.arch.update(cam, Math.min(2600, 700 + hgt * 5));
+      this.city?.update(cam, Math.min(1200, 420 + hgt * 1.5));
+      this.veg.update(cam, Math.min(1400, 450 + hgt * 3));
       const fog = this.scene.fog as THREE.Fog;
       fog.near = 300 + hgt * 2;
       fog.far = 1500 + hgt * 9;
+      this.camera.far = Math.max(30000, cam.y * 4);
       if (this.loot) this.loot.update(this.me.pos, this.t);
       this.streamVehicles();
       if (this.takenQueue.length && this.net.isHost()) {
@@ -1367,6 +1367,8 @@ class Game {
     this.clutter.update(this.camTarget, this.phase === "live" && cam.y - this.me.pos.y < 160);
     this.water.update(cam);
     this.sky.update(cam, dt);
+    this.planet.update(cam);
+    this.effects.camPos.copy(cam);
     this.features.update(dt);
     this.effects.update(dt);
     this.updateHud(dt);
@@ -1386,15 +1388,24 @@ class Game {
         this.exitVehicle();
         return;
       }
+      const tx = this.aimPoint.x - v.pos.x, tz = this.aimPoint.z - v.pos.z;
+      const tl = Math.hypot(tx, tz);
+      const aimYaw = Math.atan2(-tx, -tz);
+      const fwdK = k.has("KeyW") ? 1 : 0, back = k.has("KeyS") ? 1 : 0;
+      const manual = (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
+      let diff = aimYaw - v.yaw;
+      diff = Math.atan2(Math.sin(diff), Math.cos(diff));
+      // steer toward the cursor while driving forward; A/D still steer by hand
+      const auto = fwdK && tl > 4 ? Math.max(-1, Math.min(1, -diff * 2.2)) : 0;
       const inp = {
-        throttle: (k.has("KeyW") ? 1 : 0) - (k.has("KeyS") ? 1 : 0),
-        steer: (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0),
+        throttle: fwdK - back,
+        steer: manual || auto,
         up: (k.has("Space") ? 1 : 0) - (k.has("KeyC") || k.has("ControlLeft") ? 1 : 0),
         brake: k.has("Space") && v.cfg.kind !== "air",
-        aimYaw: Math.atan2(-(this.aimPoint.x - v.pos.x), -(this.aimPoint.z - v.pos.z)),
+        aimYaw,
         aimPitch: 0.04,
-        wx: (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0),
-        wz: (k.has("KeyS") ? 1 : 0) - (k.has("KeyW") ? 1 : 0),
+        wx: fwdK && tl > 6 ? tx / tl : back && tl > 6 ? -tx / tl * 0.5 : 0,
+        wz: fwdK && tl > 6 ? tz / tl : back && tl > 6 ? -tz / tl * 0.5 : 0,
       };
       v.drive(this.col, inp, dt);
       // armed vehicles
@@ -1442,22 +1453,33 @@ class Game {
       this.runOverCheck(v);
       return;
     }
-    // ---- on the plane ----
-    if (me.inPlane) {
-      this.planePos(me.pos);
-      me.vel.set(0, 0, 0);
-      const jt = this.jumpAt.get(me.id) ?? 0.97;
-      if (this.planeProgress() >= jt) this.jumpOut(me);
-      return;
+    // ---- movement: W walks toward the cursor (S backs off, A/D strafe around it) ----
+    const fx = this.aimPoint.x - me.pos.x, fz = this.aimPoint.z - me.pos.z;
+    const fl = Math.hypot(fx, fz);
+    let mx = 0, mz = 0;
+    if (fl > 0.9 || me.sky) {
+      const ux = fl > 0.01 ? fx / fl : 0, uz = fl > 0.01 ? fz / fl : 0;
+      const fw = (k.has("KeyW") ? 1 : 0) - (k.has("KeyS") ? 0.65 : 0);
+      const st = (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
+      mx = ux * fw - uz * st * 0.85;
+      mz = uz * fw + ux * st * 0.85;
+      const ml = Math.hypot(mx, mz);
+      if (ml > 1) { mx /= ml; mz /= ml; }
+      // ease off right at the cursor so the droid doesn't jitter around it
+      if (!me.sky && fl < 2.2) { mx *= fl / 2.2; mz *= fl / 2.2; }
     }
-    // ---- on foot (screen-space WASD, north is up) ----
-    let mx = (k.has("KeyD") ? 1 : 0) - (k.has("KeyA") ? 1 : 0);
-    let mz = (k.has("KeyS") ? 1 : 0) - (k.has("KeyW") ? 1 : 0);
-    const l = Math.hypot(mx, mz);
-    if (l > 0) { mx /= l; mz /= l; }
     const slow = this.heal ? 0.45 : this.ads ? 0.7 : 1;
-    const inp: MoveInput = { x: mx * slow, z: mz * slow, jump: k.has("Space"), sprint: k.has("ShiftLeft") && !this.ads && !this.heal, crouch: crouching, deploy: k.has("Space") };
+    const wasPod = me.sky && !me.glide;
+    const inp: MoveInput = { x: mx * slow, z: mz * slow, jump: k.has("Space") && !me.sky, sprint: k.has("ShiftLeft") && !this.ads && !this.heal, crouch: crouching, deploy: false };
     moveActor(this.col, me, inp, dt);
+    if (wasPod && me.glide) this.detachPod(me);
+    if (me.podCrash) {
+      me.podCrash = false;
+      this.podImpact(me.pos.clone(), me.id);
+      this.dealDamage(me, 45, false, null, "");
+      this.hud.toast("Hard landing - deploy the parachute next time (SPACE)", 4);
+    }
+    if (me.sky) return;
     // face the cursor
     const ax = this.aimPoint.x - me.pos.x, az = this.aimPoint.z - me.pos.z;
     if (Math.hypot(ax, az) > 0.5) me.yaw = approach(me.yaw, Math.atan2(-ax, -az), dt * 20);
@@ -1562,14 +1584,13 @@ class Game {
 
   updateAi(dt: number) {
     const api = this.aiApi();
-    const prog = this.planeProgress();
     for (const b of this.bots.values()) {
-      if (b.a.inPlane) {
-        this.planePos(b.a.pos);
-        if (prog >= (this.jumpAt.get(b.a.id) ?? 0.5)) this.jumpOut(b.a);
-        continue;
+      if (b.a.sky && !b.a.glide && !b.far) {
+        const agl = b.a.pos.y - this.col.terrain(b.a.pos.x, b.a.pos.z);
+        if (agl < (this.chuteAt.get(b.a.id) ?? 800)) b.a.glide = true;
       }
       b.update(api, dt);
+      b.a.podCrash = false;
       if (b.a.alive && this.zone?.outside(b.a.pos.x, b.a.pos.z) && !b.a.sky) {
         (b as any)._st = ((b as any)._st ?? 0) + dt;
         if ((b as any)._st >= 1) {
@@ -1610,8 +1631,11 @@ class Game {
             this.remoteFxT = 0.12;
             const o = new THREE.Vector3(a.pos.x, a.eyeY, a.pos.z);
             const dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(a.pitch, a.yaw, 0, "YXZ"));
-            this.effects.tracer(o, o.clone().addScaledVector(dir, 40));
-            if (a.weapon) this.audio.shot(def(a.weapon.def).cls, o.distanceTo(this.camera.position));
+            const cls = a.weapon ? def(a.weapon.def).cls : "ar";
+            const mz = o.clone().addScaledVector(dir, 0.9);
+            this.spawnBullet(mz.clone(), dir.clone().multiplyScalar(BULLET_SPEED[cls] ?? 500), 0, null, null, false, true, cls);
+            this.effects.muzzle(mz, dir, cls);
+            if (a.weapon) this.audio.shot(cls, o.distanceTo(this.camera.position));
           }
         }
       }
@@ -1662,8 +1686,9 @@ class Game {
     const w = this.slots[this.slot];
     const cls = w ? def(w.def).cls : "pistol";
     let dist = 25;
-    if (me.inPlane) dist = 260;
-    else if (me.sky) dist = me.glide ? 85 : 120;
+    const agl = me.pos.y - this.col.terrain(me.pos.x, me.pos.z);
+    if (me.sky && !me.glide) dist = 26 + Math.min(agl, 30000) * 0.012;
+    else if (me.sky) dist = 60;
     else if (v) dist = v.cfg.kind === "air" ? 95 : v.type === "tank" || v.type === "truck" ? 58 : 48;
     else if (this.ads) dist = cls === "sniper" ? 62 : cls === "dmr" ? 48 : 38;
     if (!me.alive) dist = 30;
@@ -1675,27 +1700,73 @@ class Game {
     const reach = me.inPlane || me.sky ? 0 : this.ads ? (cls === "sniper" ? 45 : 16) : 5;
     const k = Math.min(ll * (this.ads ? 0.45 : 0.18), reach) / ll;
     const tx = base.x + lx * k, tz = base.z + lz * k, ty = base.y + 1;
-    if (this.camTarget.distanceToSquared(base) > 400 * 400) this.camTarget.set(tx, ty, tz);
+    if (this.camTarget.distanceToSquared(base) > 400 * 400 || (me.sky && !me.glide)) this.camTarget.set(tx, ty, tz);
     else this.camTarget.lerp(new THREE.Vector3(tx, ty, tz), Math.min(1, dt * 9));
+    if (me.sky && !me.glide) this.camDist = dist;
     const pitch = 1.1; // ~63 degrees down, north-up
     cam.position.set(this.camTarget.x, this.camTarget.y + Math.sin(pitch) * this.camDist, this.camTarget.z + Math.cos(pitch) * this.camDist);
     cam.lookAt(this.camTarget);
+    // camera shake from nearby explosions
+    const sh = this.effects.shake;
+    if (sh > 0.001) {
+      cam.position.x += (Math.random() - 0.5) * sh * 0.9;
+      cam.position.y += (Math.random() - 0.5) * sh * 0.6;
+      cam.position.z += (Math.random() - 0.5) * sh * 0.9;
+    }
     cam.near = Math.max(0.5, this.camDist * 0.2);
     cam.updateProjectionMatrix();
   }
 
-  updatePlane(dt: number) {
-    if (!this.plane) return;
-    const prog = this.planeProgress();
-    const on = this.phase === "live" && prog < 1.08;
-    this.plane.visible = on;
-    if (!on) return;
-    this.planePos(this.plane.position);
-    const f = this.flight;
-    this.plane.rotation.set(0, Math.atan2(-(f.bx - f.ax), -(f.bz - f.az)), Math.sin(this.t * 0.6) * 0.03);
-    this.plane.traverse((o) => {
-      if (o.userData.prop) o.rotation.z += dt * 40;
-    });
+  tryDeploy() {
+    const me = this.me;
+    if (!me.sky || me.glide) return;
+    const agl = me.pos.y - this.col.terrain(me.pos.x, me.pos.z);
+    if (agl > CHUTE_MAX) {
+      this.hud.toast(`Too high to open the parachute - wait until ${CHUTE_MAX.toLocaleString()} m`, 2);
+      return;
+    }
+    me.glide = true;
+    me.vel.y = Math.max(me.vel.y, -60);
+    this.detachPod(me);
+    this.audio.explosion(30);
+  }
+
+  /** the empty pod keeps falling after the chute opens and slams into the ground */
+  detachPod(a: Actor) {
+    if (a.pos.distanceTo(this.camera.position) > 4000) return;
+    const { pod } = podModel(a === this.me ? "#fbf000" : "#ff6a1a");
+    pod.scale.setScalar(1.3);
+    pod.position.copy(a.pos);
+    this.effects.group.add(pod);
+    this.fallingPods.push({ obj: pod, vel: new THREE.Vector3(a.vel.x, Math.min(-60, a.vel.y), a.vel.z), owner: a.id });
+  }
+
+  podImpact(at: THREE.Vector3, owner: string) {
+    void owner;
+    this.explosionFx(at.clone().add(new THREE.Vector3(0, 0.5, 0)), 4.5);
+  }
+
+  updatePods(dt: number) {
+    // remote players / bots opening their chutes nearby drop their pods too
+    for (const a of this.actors.values()) {
+      if (a === this.me) continue;
+      const st = a.sky ? (a.glide ? 2 : 1) : 0;
+      const prev = this.podState.get(a.id) ?? 0;
+      if (prev === 1 && st === 2) this.detachPod(a);
+      this.podState.set(a.id, st);
+    }
+    for (let i = this.fallingPods.length - 1; i >= 0; i--) {
+      const p = this.fallingPods[i];
+      p.vel.y = Math.max(-140, p.vel.y - 30 * dt);
+      p.obj.position.addScaledVector(p.vel, dt);
+      p.obj.rotation.x += dt * 0.8;
+      const g = this.col.ground(p.obj.position.x, p.obj.position.z, p.obj.position.y + 4, 1, 1.2);
+      if (p.obj.position.y <= Math.max(g, 0)) {
+        this.podImpact(p.obj.position.clone().setY(Math.max(g, 0)), p.owner);
+        this.effects.group.remove(p.obj);
+        this.fallingPods.splice(i, 1);
+      }
+    }
   }
 
   /** feed the roof/occluder cutaway shader */
@@ -1726,12 +1797,12 @@ class Game {
       const d = Math.hypot(p.x - me.pos.x, p.z - me.pos.z);
       if (d < p.r * 1.3 && d < pd) { pd = d; place = p.name; }
     }
-    const planeLeft = live ? Math.max(0, ((Math.min(1, this.jumpAt.get(me.id) ?? 0.97) - this.planeProgress()) * this.flight.len) / this.flight.speed) : 0;
+    const agl = me.pos.y - this.col.terrain(me.pos.x, me.pos.z);
     const st: HudState = {
       hp: me.hp, shield: me.shield, slots: this.slots, slot: this.slot, ammo: this.ammo, cons: this.cons,
       alive: this.aliveCount, kills: me.kills, damage: this.damageDealt, level: lv.level, xpInto: lv.into, xpNeed: lv.need,
-      zoneLabel: !live ? "" : me.inPlane ? "Auto jump" : this.zone.shrinking ? "Storm closing" : "Storm closes",
-      zoneTime: me.inPlane ? planeLeft : this.zone.timeLeft,
+      zoneLabel: !live ? "" : this.zone.shrinking ? "Storm closing" : "Storm closes",
+      zoneTime: this.zone.timeLeft,
       inStorm: live && this.zone.outside(me.pos.x, me.pos.z) && !me.sky && !me.inPlane,
       reloading: this.reloadT, spread: wpn ? (this.ads ? wpn.adsSpread : wpn.spread) + this.recoil * 0.6 + (me.onGround ? 0 : 2) : 1,
       scoped: this.scoped() && me.alive,
@@ -1741,10 +1812,18 @@ class Game {
     };
     this.hud.update(st);
     // centre banners
-    if (live && me.inPlane) {
-      this.hud.banner("Rarible supply flight", this.hud.dropPick ? "You'll jump automatically over your marker" : "The ramp is open · jump whenever you like", [["SPACE", "Jump"], ["M", "Map · mark your drop"]]);
-    } else if (live && me.sky && !me.glide) {
-      this.hud.banner(null, "", [["SPACE", "Open glider"], ["WASD", "Steer"]]);
+    if (live && me.sky && !me.glide) {
+      const alt = Math.max(0, Math.round(agl));
+      const altTxt = alt > 9999 ? `${(alt / 1000).toFixed(1)} km` : `${alt.toLocaleString()} m`;
+      const ready = agl < CHUTE_MAX;
+      const danger = agl < 700;
+      this.hud.banner(
+        danger ? "Open the parachute!" : ready ? "Parachute ready" : "Re-entry",
+        `<span style="font-variant-numeric:tabular-nums">${altTxt}</span> · ${Math.round(-me.vel.y)} m/s${ready ? "" : ` · chute below ${CHUTE_MAX.toLocaleString()} m`}`,
+        ready ? [["SPACE", "Parachute"], ["W", "Steer to cursor"]] : [["W", "Steer to cursor"]],
+      );
+    } else if (live && me.glide) {
+      this.hud.banner(null, "", [["W", "Glide to cursor"]]);
     } else this.hud.banner(null);
     const markers: { x: number; z: number; c: string; r?: number }[] = [];
     for (const b of this.world.bosses) {
@@ -1754,7 +1833,7 @@ class Game {
     markers.push({ x: this.world.bunker.x, z: this.world.bunker.z, c: "#f2c230", r: 5 });
     for (const v2 of this.vehicles.values()) if ((v2.type === "apache" || v2.type === "tank" || v2.type === "heli") && !v2.destroyed) markers.push({ x: v2.pos.x, z: v2.pos.z, c: v2.locked ? "#ff8a1f" : "#7ad0ff", r: 3.5 });
     if (this.hud.dropPick) markers.push({ x: this.hud.dropPick.x, z: this.hud.dropPick.z, c: "#fbf000", r: 4 });
-    this.hud.minimap({ x: me.pos.x, z: me.pos.z, yaw: me.yaw }, this.zone, markers, me.inPlane || me.sky ? 3200 : me.vehicle ? 2000 : 1300);
+    this.hud.minimap({ x: me.pos.x, z: me.pos.z, yaw: me.yaw }, this.zone, markers, me.sky ? 3200 : me.vehicle ? 2000 : 1300);
     // interaction prompt + loot card
     let prompt: string | null = null;
     let card: Item | null = null;
@@ -1768,7 +1847,7 @@ class Game {
           prompt = `${key("E")} Pick up <b style="color:${it.g.item.t === "w" ? RARITY[it.g.item.w.rarity].color : "#fff"}">${itemName(it.g.item)}</b>`;
         } else if (it?.kind === "chest") prompt = `${key("E")} Open ${this.loot.chests[it.i].ammo ? "ammo box" : "chest"}`;
         else if (it?.kind === "vehicle") prompt = it.v.locked ? `${key("F")} ${it.v.cfg.name} · <b style="color:#fbf000">${this.cons.keycard > 0 ? "use keycard" : "keycard required"}</b>` : `${key("F")} Drive ${it.v.cfg.name}`;
-        else if (it?.kind === "door") prompt = `${key("E")} ${this.cons.keycard > 0 ? "Swipe keycard" : "Keycard required"} · Cliffside Bunker`;
+        else if (it?.kind === "door") prompt = `${key("E")} ${this.cons.keycard > 0 ? "Swipe keycard" : "Keycard required"} · Gorge Bunker`;
       }
     }
     this.hud.prompt(prompt);
@@ -1784,6 +1863,7 @@ class Game {
 
   dispose() {
     this.disposed = true;
+    LIVE.delete(this);
     cancelAnimationFrame(this.raf);
     for (const c of this.cleanup) c();
     document.exitPointerLock?.();
@@ -1811,6 +1891,8 @@ function approach(cur: number, want: number, max: number) {
 }
 
 const _u = new THREE.Vector3();
+const _up = new THREE.Vector3(0, 1, 0);
+const BULLET_SPEED: Record<string, number> = { pistol: 340, smg: 380, ar: 560, shotgun: 300, dmr: 760, sniper: 650, lmg: 520, launcher: 120 };
 const _v = new THREE.Vector3();
 function jitter(dir: THREE.Vector3, deg: number) {
   if (deg <= 0) return dir.clone();

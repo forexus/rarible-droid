@@ -23,9 +23,9 @@ renderProfile();
 botsIn.addEventListener("input", () => (botsOut.textContent = botsIn.value));
 
 const tips = [
-  ["Keycards", "Each world boss drops a Rarible Keycard. It opens the Cliffside Bunker, the Apache or a tank."],
-  ["High ground", "Skyscraper roofs, the lighthouse lamp and the drowned pillars hide legendary chests."],
-  ["Mark your drop", "Press M on the plane and click the island. You'll jump right over your marker."],
+  ["Keycards", "Each world boss drops a Rarible Keycard. It opens the Gorge Bunker, the Apache or a tank."],
+  ["High ground", "Skyscraper roofs, the observatory on Mount Rare and the temple pillars hide legendary chests."],
+  ["Pick your landing zone", "Click the map before the match. Nobody sees your pick. Open the parachute with Space below 1,500 m."],
   ["Rarible Motors LB 25", "The fastest car on the island. Look for yellow dots on the map in Rarible City."],
   ["Storm", "The purple wall shrinks every few minutes. Grab a vehicle if you're far out."],
   ["Every floor", "Every building has stairs to every floor and the roof. Roofs fade away when you step inside."],

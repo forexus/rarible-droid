@@ -190,12 +190,12 @@ export class Hud {
       <div class="rr-card glass" data-k="card"></div>
       <div class="rr-heal" data-k="heal"></div>
       <div class="rr-veh glass" data-k="veh"></div>
-      <div class="rr-help glass" data-k="help"><b class="h" style="font-size:22px">Controls</b><br>WASD move · Shift sprint · Space jump / glide · C crouch<br>Mouse aims · Left click shoots · Right click aims down sights<br>E pick up / open · F enter or leave vehicles · R reload · 1-5 or wheel switch<br>Q heal · G grenade · M map · H close</div>
+      <div class="rr-help glass" data-k="help"><b class="h" style="font-size:22px">Controls</b><br>W walk toward the cursor · S back · A/D strafe · Shift sprint · Space jump / parachute · C crouch<br>Mouse aims · Left click shoots · Right click aims down sights<br>E pick up / open · F enter or leave vehicles · R reload · 1-5 or wheel switch<br>Q heal · G grenade · M map · H close</div>
       <div class="rr-toast h sh" data-k="toast"></div>
       <div class="rr-reticle" data-k="ret"><div class="ring" data-k="ring"></div><div class="dot"></div></div>
       <div class="rr-hit" data-k="hit"></div>
       <div class="rr-big" data-k="big"><div class="t h sh">Island map · click to mark your drop · M to close</div><canvas width="1000" height="1000"></canvas></div>
-      <div class="rr-drop" data-k="drop"><div class="h sh" style="font-size:52px" data-k="dropt">Mark your drop</div><canvas width="1000" height="1000"></canvas><div class="sp sh" style="opacity:.9">Click the island to mark where you'll jump · the dotted line is the flight path</div></div>
+      <div class="rr-drop" data-k="drop"><div class="h sh" style="font-size:52px" data-k="dropt">Pick your landing zone</div><canvas width="1000" height="1000"></canvas><div class="sp sh" style="opacity:.9">Click the island to choose where your drop pod lands · nobody else can see your pick</div></div>
       <div class="rr-end" data-k="end"></div>`;
     container.appendChild(r);
     this.root = r;

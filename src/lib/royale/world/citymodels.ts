@@ -2,7 +2,7 @@
 // tools/royale/blender_kitbash_city.py). They dress the exteriors of Rarible City's towers;
 // the generated floors, stairs and walls stay underneath for collision, so every tower is still enterable.
 import * as THREE from "three";
-import { asset } from "../assets";
+import { asset, packed } from "../assets";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import type { Building, World } from "./world";
@@ -29,7 +29,7 @@ export async function loadCityManifest(): Promise<CityModelInfo[] | null> {
 export function assignModels(world: World, models: CityModelInfo[]) {
   const out = new Map<number, CityModelInfo>();
   for (const b of world.buildings) {
-    if (b.poi !== "city" || (b.kind !== "tower" && b.kind !== "midrise")) continue;
+    if (b.poi !== "city" || (b.kind !== "tower" && b.kind !== "office")) continue;
     const H = b.top - b.base + 1.1;
     // prefer models whose height and footprint ratio suit this building, deterministic per building
     const ranked = models
@@ -52,6 +52,7 @@ export class CityModels {
   static async create(world: World, assigned: Map<number, CityModelInfo>, onProgress?: (p: number) => void) {
     const cm = new CityModels();
     const draco = new DRACOLoader().setDecoderPath(asset("draco/"));
+    if (packed) draco.setDecoderConfig({ type: "js" });
     const loader = new GLTFLoader().setDRACOLoader(draco);
     const needed = [...new Set([...assigned.values()].map((m) => m.file))];
     const scenes = new Map<string, THREE.Object3D>();
@@ -59,13 +60,22 @@ export class CityModels {
     await Promise.all(
       needed.map(async (file) => {
         try {
-          const g = await loader.loadAsync(BASE() + file);
+          const g = await loader.loadAsync(BASE() + (packed ? file + ".json" : file));
           g.scene.traverse((o) => {
             const m = o as THREE.Mesh;
             if (!m.isMesh) return;
             m.castShadow = m.receiveShadow = true;
             const mats = Array.isArray(m.material) ? m.material : [m.material];
-            mats.forEach((mat) => cutMaterial(mat as THREE.MeshStandardMaterial));
+            mats.forEach((mat) => {
+              const sm = mat as THREE.MeshStandardMaterial;
+              // the kit's neon signs, holograms and window strips: let them glow (bloom picks them up)
+              if (sm.emissiveMap) {
+                sm.emissive.set("#ffffff");
+                sm.emissiveIntensity = 2.4;
+              }
+              sm.envMapIntensity = 0.9;
+              cutMaterial(sm);
+            });
           });
           scenes.set(file, g.scene);
         } catch {

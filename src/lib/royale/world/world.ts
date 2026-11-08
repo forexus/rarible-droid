@@ -15,7 +15,8 @@ export type Feature =
   | { type: "waterfall"; x: number; z: number; top: number; bottom: number; w: number }
   | { type: "lava"; x: number; y: number; z: number; r: number }
   | { type: "cave"; x: number; y: number; z: number; size: number }
-  | { type: "ship"; name: string; x: number; z: number };
+  | { type: "ship"; name: string; x: number; z: number }
+  | { type: "bridge"; w: number; big: boolean; pts: [number, number, number][] };
 
 export type World = {
   size: number;
@@ -41,6 +42,7 @@ export type World = {
   /** 5 floats per tree: x, y, z, type(0 palm, 1 broadleaf, 2 bush), scale */
   trees: Float32Array;
   features: Feature[];
+  planet?: number;
 };
 
 export const BOX = 7;
