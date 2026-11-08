@@ -1,3 +1,4 @@
+import { asset, packed } from "../assets";
 // World data: loads the files written by tools/royale/worldgen.py (single source of truth for the map).
 
 export type Poi = { id: string; name: string; x: number; z: number; r: number; tier: number; desc: string };
@@ -47,13 +48,12 @@ export const RAMP = 8;
 export const LOOTN = 5;
 export const TREEN = 5;
 
-export async function loadWorld(base = "/royale/", onProgress?: (p: number) => void): Promise<World> {
+export async function loadWorld(base = asset(""), onProgress?: (p: number) => void): Promise<World> {
   onProgress?.(0.05);
-  const [jsonRes, hmRes] = await Promise.all([fetch(base + "world.json"), fetch(base + "heightmap.bin")]);
-  if (!jsonRes.ok || !hmRes.ok) throw new Error("Map files are missing. Run tools/royale/worldgen.py.");
+  const [jsonRes, raw] = await Promise.all([fetch(base + "world.json"), packed ? loadPackedHeights(base + "heightmap.png") : fetch(base + "heightmap.bin").then((r) => (r.ok ? r.arrayBuffer().then((a) => new Uint16Array(a)) : null))]);
+  if (!jsonRes.ok || !raw) throw new Error("Map files are missing. Run tools/royale/worldgen.py.");
   const json = await jsonRes.json();
   onProgress?.(0.5);
-  const raw = new Uint16Array(await hmRes.arrayBuffer());
   const heights = new Float32Array(raw.length);
   const span = json.hmax - json.hmin;
   for (let i = 0; i < raw.length; i++) heights[i] = json.hmin + (raw[i] / 65535) * span;
@@ -88,4 +88,20 @@ export function terrainHeight(w: World, x: number, z: number): number {
 export function inBounds(w: World, x: number, z: number, margin = 0) {
   const s = w.size / 2 - margin;
   return x > -s && x < s && z > -s && z < s;
+}
+
+/** heights packed into an 8-bit PNG: red = high byte, green = low byte */
+async function loadPackedHeights(url: string): Promise<Uint16Array | null> {
+  const r = await fetch(url);
+  if (!r.ok) return null;
+  const bmp = await createImageBitmap(await r.blob(), { colorSpaceConversion: "none", premultiplyAlpha: "none" });
+  const cv = document.createElement("canvas");
+  cv.width = bmp.width;
+  cv.height = bmp.height;
+  const g = cv.getContext("2d", { willReadFrequently: true })!;
+  g.drawImage(bmp, 0, 0);
+  const d = g.getImageData(0, 0, bmp.width, bmp.height).data;
+  const out = new Uint16Array(bmp.width * bmp.height);
+  for (let i = 0; i < out.length; i++) out[i] = (d[i * 4] << 8) | d[i * 4 + 1];
+  return out;
 }

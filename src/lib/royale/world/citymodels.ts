@@ -2,6 +2,7 @@
 // tools/royale/blender_kitbash_city.py). They dress the exteriors of Rarible City's towers;
 // the generated floors, stairs and walls stay underneath for collision, so every tower is still enterable.
 import * as THREE from "three";
+import { asset } from "../assets";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import type { Building, World } from "./world";
@@ -10,11 +11,11 @@ import { cutMaterial } from "./materials";
 export type CityModelInfo = { id: string; file: string; w: number; d: number; h: number; tris: number; kind: "building" | "prop" };
 type Placed = { obj: THREE.Object3D; x: number; z: number };
 
-const BASE = "/royale/city/";
+const BASE = () => asset("city/");
 
 export async function loadCityManifest(): Promise<CityModelInfo[] | null> {
   try {
-    const r = await fetch(BASE + "manifest.json", { cache: "no-cache" });
+    const r = await fetch(BASE() + "manifest.json", { cache: "no-cache" });
     if (!r.ok) return null;
     const j = await r.json();
     const list = (j.models as CityModelInfo[]).filter((m) => m.kind === "building" && m.h > 8);
@@ -50,7 +51,7 @@ export class CityModels {
 
   static async create(world: World, assigned: Map<number, CityModelInfo>, onProgress?: (p: number) => void) {
     const cm = new CityModels();
-    const draco = new DRACOLoader().setDecoderPath("/royale/draco/");
+    const draco = new DRACOLoader().setDecoderPath(asset("draco/"));
     const loader = new GLTFLoader().setDRACOLoader(draco);
     const needed = [...new Set([...assigned.values()].map((m) => m.file))];
     const scenes = new Map<string, THREE.Object3D>();
@@ -58,7 +59,7 @@ export class CityModels {
     await Promise.all(
       needed.map(async (file) => {
         try {
-          const g = await loader.loadAsync(BASE + file);
+          const g = await loader.loadAsync(BASE() + file);
           g.scene.traverse((o) => {
             const m = o as THREE.Mesh;
             if (!m.isMesh) return;

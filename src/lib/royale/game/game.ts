@@ -1,5 +1,6 @@
 // Rarible Royale - main game orchestrator.
 import * as THREE from "three";
+import { asset } from "../assets";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
 import { RenderPass } from "three/examples/jsm/postprocessing/RenderPass.js";
 import { UnrealBloomPass } from "three/examples/jsm/postprocessing/UnrealBloomPass.js";
@@ -156,7 +157,7 @@ class Game {
     prog(0.02, "Connecting");
     this.net = await createNet({ online: this.opts.online, name: this.opts.name, maxPlayers: 16, gameId: this.opts.gameId });
     prog(0.1, "Downloading the island");
-    this.world = await loadWorld("/royale/", (p) => prog(0.1 + p * 0.3, "Downloading the island"));
+    this.world = await loadWorld(asset(""), (p) => prog(0.1 + p * 0.3, "Downloading the island"));
     prog(0.45, "Building terrain");
     await tick();
     this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });

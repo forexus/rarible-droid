@@ -1,5 +1,6 @@
 // Procedural stylised models: droid characters (with animation), weapons, vehicles, loot.
 import * as THREE from "three";
+import { asset, packed } from "../assets";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { cutMaterial } from "../world/materials";
@@ -258,10 +259,10 @@ const SUPERCAR_COLORS = ["#fbf000", "#c8102e", "#f4f4f2", "#14306b", "#141414", 
 /** imported car models (converted with tools/royale/blender_vehicle.py) */
 const carGltf = new Map<string, THREE.Object3D>();
 export async function loadCarModels() {
-  const draco = new DRACOLoader().setDecoderPath("/royale/draco/");
+  const draco = new DRACOLoader().setDecoderPath(asset("draco/"));
   const loader = new GLTFLoader().setDRACOLoader(draco);
   await Promise.all(
-    [["maserati", "/royale/vehicles/maserati.glb"]].map(async ([id, url]) => {
+    [["maserati", asset(packed ? "vehicles/maserati.gltf.json" : "vehicles/maserati.glb")]].map(async ([id, url]) => {
       try {
         const g = await loader.loadAsync(url);
         g.scene.traverse((o) => {

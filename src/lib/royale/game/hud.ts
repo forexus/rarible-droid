@@ -1,6 +1,7 @@
 // HUD in the Hood-Royale style: dark-teal glass panels, condensed headline numerals, lime/yellow accents.
 // Minimap top-left, compass top-centre, stat pills top-right, vitals bottom-left, icon hotbar bottom-right.
 import * as THREE from "three";
+import { asset } from "../assets";
 import type { Poi } from "../world/world";
 import { CONSUMABLES, def, PERKS, RARITY, type AmmoType, type Consumable, type WeaponClass, type WeaponItem } from "./weapons";
 import type { Item } from "./loot";
@@ -200,7 +201,7 @@ export class Hud {
     this.root = r;
     r.querySelectorAll<HTMLElement>("[data-k]").forEach((e) => (this.el[e.dataset.k!] = e));
     this.mm = (this.el.mm as HTMLCanvasElement).getContext("2d")!;
-    this.mapImg.src = "/royale/minimap.jpg";
+    this.mapImg.src = asset("minimap.jpg");
     const bigCv = this.el.big.querySelector("canvas")!;
     this.bigCtx = bigCv.getContext("2d")!;
     const dropCv = this.el.drop.querySelector("canvas")!;
