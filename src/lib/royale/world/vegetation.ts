@@ -40,7 +40,7 @@ export function bentCard(len: number, width: number, droop: number, lift: number
 
 export type Kind = { trunk: THREE.BufferGeometry | null; leaves: THREE.BufferGeometry | null };
 
-function palm(): Kind {
+export function palm(): Kind {
   const trunk: THREE.BufferGeometry[] = [];
   let x = 0, y = 0;
   for (let i = 0; i < 7; i++) {
@@ -64,7 +64,7 @@ function palm(): Kind {
   return { trunk: mergeGeometries(trunk)!, leaves: mergeGeometries(leaves)! };
 }
 
-function jungleTree(): Kind {
+export function jungleTree(): Kind {
   const trunk: THREE.BufferGeometry[] = [];
   const t = new THREE.CylinderGeometry(0.35, 0.55, 6.5, 8);
   t.translate(0, 3.25, 0);
@@ -111,7 +111,7 @@ export function leafyPlant(): Kind {
   return { trunk: null, leaves: mergeGeometries(leaves)! };
 }
 
-function boulder(): Kind {
+export function boulder(): Kind {
   const g = new THREE.IcosahedronGeometry(1.2, 2);
   const p = g.attributes.position;
   for (let i = 0; i < p.count; i++) {

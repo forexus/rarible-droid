@@ -209,7 +209,7 @@ export class Sky {
   private tmp = new THREE.Object3D();
   private mist: THREE.Sprite[] = [];
 
-  constructor(scene: THREE.Scene, renderer?: THREE.WebGLRenderer, mistSpots: { x: number; y: number; z: number; r: number }[] = []) {
+  constructor(scene: THREE.Scene, renderer?: THREE.WebGLRenderer, mistSpots: { x: number; y: number; z: number; r: number }[] = [], opts: { clouds?: boolean } = {}) {
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
@@ -287,7 +287,7 @@ export class Sky {
     }
     this.clouds.count = k;
     this.clouds.frustumCulled = false;
-    this.group.add(this.clouds);
+    if (opts.clouds !== false) this.group.add(this.clouds);
 
     // valley mist clinging to the mountains
     const mt = mistTexture();

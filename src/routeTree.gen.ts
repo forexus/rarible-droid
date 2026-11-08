@@ -38,6 +38,7 @@ import { Route as PlayHexMatchRouteImport } from './routes/play/hex-match'
 import { Route as PlayKlondikeRouteImport } from './routes/play/klondike'
 import { Route as PlayMintRushRouteImport } from './routes/play/mint-rush'
 import { Route as PlayOrbitRouteImport } from './routes/play/orbit'
+import { Route as PlayPlanetRouteImport } from './routes/play/planet'
 import { Route as PlayPokerRouteImport } from './routes/play/poker'
 import { Route as PlayRAriRouteImport } from './routes/play/r-ari'
 import { Route as PlayRHuntRouteImport } from './routes/play/r-hunt'
@@ -194,6 +195,11 @@ const PlayOrbitRoute = PlayOrbitRouteImport.update({
   path: '/play/orbit',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayPlanetRoute = PlayPlanetRouteImport.update({
+  id: '/play/planet',
+  path: '/play/planet',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayPokerRoute = PlayPokerRouteImport.update({
   id: '/play/poker',
   path: '/play/poker',
@@ -273,6 +279,7 @@ export interface FileRoutesByFullPath {
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/mint-rush': typeof PlayMintRushRoute
   '/play/orbit': typeof PlayOrbitRoute
+  '/play/planet': typeof PlayPlanetRoute
   '/play/poker': typeof PlayPokerRoute
   '/play/r-ari': typeof PlayRAriRoute
   '/play/r-hunt': typeof PlayRHuntRoute
@@ -313,6 +320,7 @@ export interface FileRoutesByTo {
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/mint-rush': typeof PlayMintRushRoute
   '/play/orbit': typeof PlayOrbitRoute
+  '/play/planet': typeof PlayPlanetRoute
   '/play/poker': typeof PlayPokerRoute
   '/play/r-ari': typeof PlayRAriRoute
   '/play/r-hunt': typeof PlayRHuntRoute
@@ -355,6 +363,7 @@ export interface FileRoutesById {
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/mint-rush': typeof PlayMintRushRoute
   '/play/orbit': typeof PlayOrbitRoute
+  '/play/planet': typeof PlayPlanetRoute
   '/play/poker': typeof PlayPokerRoute
   '/play/r-ari': typeof PlayRAriRoute
   '/play/r-hunt': typeof PlayRHuntRoute
@@ -398,6 +407,7 @@ export interface FileRouteTypes {
     | '/play/klondike'
     | '/play/mint-rush'
     | '/play/orbit'
+    | '/play/planet'
     | '/play/poker'
     | '/play/r-ari'
     | '/play/r-hunt'
@@ -438,6 +448,7 @@ export interface FileRouteTypes {
     | '/play/klondike'
     | '/play/mint-rush'
     | '/play/orbit'
+    | '/play/planet'
     | '/play/poker'
     | '/play/r-ari'
     | '/play/r-hunt'
@@ -479,6 +490,7 @@ export interface FileRouteTypes {
     | '/play/klondike'
     | '/play/mint-rush'
     | '/play/orbit'
+    | '/play/planet'
     | '/play/poker'
     | '/play/r-ari'
     | '/play/r-hunt'
@@ -510,6 +522,7 @@ export interface RootRouteChildren {
   PlayKlondikeRoute: typeof PlayKlondikeRoute
   PlayMintRushRoute: typeof PlayMintRushRoute
   PlayOrbitRoute: typeof PlayOrbitRoute
+  PlayPlanetRoute: typeof PlayPlanetRoute
   PlayPokerRoute: typeof PlayPokerRoute
   PlayRAriRoute: typeof PlayRAriRoute
   PlayRHuntRoute: typeof PlayRHuntRoute
@@ -728,6 +741,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayOrbitRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/planet': {
+      id: '/play/planet'
+      path: '/play/planet'
+      fullPath: '/play/planet'
+      preLoaderRoute: typeof PlayPlanetRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/play/poker': {
       id: '/play/poker'
       path: '/play/poker'
@@ -852,6 +872,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlayKlondikeRoute: PlayKlondikeRoute,
   PlayMintRushRoute: PlayMintRushRoute,
   PlayOrbitRoute: PlayOrbitRoute,
+  PlayPlanetRoute: PlayPlanetRoute,
   PlayPokerRoute: PlayPokerRoute,
   PlayRAriRoute: PlayRAriRoute,
   PlayRHuntRoute: PlayRHuntRoute,

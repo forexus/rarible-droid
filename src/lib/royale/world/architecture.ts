@@ -5,7 +5,7 @@ import { architectureMaterial, stylized } from "./materials";
 
 const CH = 375;
 
-class Writer {
+export class Writer {
   pos: number[] = [];
   nor: number[] = [];
   col: number[] = [];
@@ -179,7 +179,7 @@ export class Architecture {
   }
 }
 
-function roadTexture() {
+export function roadTexture() {
   const cv = document.createElement("canvas");
   cv.width = 64;
   cv.height = 256;

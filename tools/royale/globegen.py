@@ -146,44 +146,53 @@ CANAL = [(-30, 3), (-14, 4), (14, 4), (24, 6)]
 RIDGES = [([(-6, 30), (14, 40), (26, 40), (40, 46), (52, 52)], 260), ([(100, 20), (118, 24), (130, 14)], 120),
           ([(-90, 18), (-72, 22), (-60, 30)], 110), ([(-26, 62), (-20, 74), (-12, 80)], 200)]
 
+def terrain_at(P):
+    """terrain height (m above sea level) for unit directions P (...,3); also returns the land field"""
+    field = np.full(P.shape[:-1], -1e9)
+    for lo, la, r in CAPS:
+        if r > 0:
+            field = np.maximum(field, r - gdist(P, d3(lo, la)))
+    for pts, w in CAPSULES:
+        field = np.maximum(field, w - path_dist(P, pts))
+    field = field + 110 * fbm(P, 5.0, 5, 1.0) + 40 * fbm(P, 14.0, 3, 9.0)
+    dF = path_dist(P, FJORD)
+    dC = path_dist(P, CANAL)
+    land = field > 0
+    # heights
+    din = np.clip(field, 0, None)
+    hgt = 2.0 + 45 * np.clip(din / 600, 0, 1) ** 1.2 + 18 * fbm(P, 9.0, 5, 3.0) * np.clip(din / 200, 0, 1)
+    rid = 1 - np.abs(fbm(P, 11.0, 5, 21.0))
+    for pts, h in RIDGES:
+        d = path_dist(P, pts)
+        hgt += h * np.clip(1 - d / 380, 0, 1) ** 1.6 * (0.6 + 0.5 * rid) * np.clip(din / 220, 0, 1)
+    for pid, peak, rad in [("observatory", 210, 330), ("volcano", 300, 420)]:
+        d = gdist(P, d3(PD[pid][2], PD[pid][3]))
+        hgt += peak * np.clip(1 - d / rad, 0, 1) ** 1.3 * np.clip(din / 160, 0, 1)
+    dv = gdist(P, d3(58, 52))
+    rim = 413.8  # volcano rim height (measured on the layout grid)
+    hgt = np.where(dv < 70, np.minimum(hgt, rim - 40 + 30 * np.clip(dv / 70, 0, 1)), hgt)
+    da = gdist(P, d3(112, 8))
+    k = np.clip(1 - (da - 260) / 220, 0, 1)
+    hgt = hgt * (1 - k) + 95 * k
+    dcity = gdist(P, d3(0, 4))
+    k = np.clip(1 - (dcity - 640) / 170, 0, 1)
+    hgt = hgt * (1 - k) + 7 * k
+    beach = np.clip(field / 30, 0, 1)
+    hgt = np.where(field < 30, 0.5 + 2 * beach, hgt)
+    fj = np.clip(1 - (dF - 45) / 40, 0, 1)
+    cn = np.clip(1 - (dC - 20) / 6, 0, 1) * (dcity < 700)
+    hgt = hgt * (1 - np.maximum(fj, cn)) + (-6) * np.maximum(fj, cn)
+    depth = -2 - 30 * np.clip(-field / 400, 0, 1)
+    hgt = np.where(land | (fj > 0) | (cn > 0), hgt, depth)
+    land = hgt > 0.2
+    return hgt, field
+
+
 print("layout...")
-field = np.full((H, W), -1e9)
-for lo, la, r in CAPS:
-    if r > 0:
-        field = np.maximum(field, r - gdist(P, d3(lo, la)))
-for pts, w in CAPSULES:
-    field = np.maximum(field, w - path_dist(P, pts))
-field = field + 110 * fbm(P, 5.0, 5, 1.0) + 40 * fbm(P, 14.0, 3, 9.0)
-dF = path_dist(P, FJORD)
-dC = path_dist(P, CANAL)
-land = field > 0
-# heights
-din = np.clip(field, 0, None)
-hgt = 2.0 + 45 * np.clip(din / 600, 0, 1) ** 1.2 + 18 * fbm(P, 9.0, 5, 3.0) * np.clip(din / 200, 0, 1)
-rid = 1 - np.abs(fbm(P, 11.0, 5, 21.0))
-for pts, h in RIDGES:
-    d = path_dist(P, pts)
-    hgt += h * np.clip(1 - d / 380, 0, 1) ** 1.6 * (0.6 + 0.5 * rid) * np.clip(din / 220, 0, 1)
-for pid, peak, rad in [("observatory", 210, 330), ("volcano", 300, 420)]:
-    d = gdist(P, d3(PD[pid][2], PD[pid][3]))
-    hgt += peak * np.clip(1 - d / rad, 0, 1) ** 1.3 * np.clip(din / 160, 0, 1)
-dv = gdist(P, d3(58, 52))
-rim = float(hgt[(dv > 70) & (dv < 85)].mean())
-hgt = np.where(dv < 70, np.minimum(hgt, rim - 40 + 30 * np.clip(dv / 70, 0, 1)), hgt)
-da = gdist(P, d3(112, 8))
-k = np.clip(1 - (da - 260) / 220, 0, 1)
-hgt = hgt * (1 - k) + 95 * k
-dcity = gdist(P, d3(0, 4))
-k = np.clip(1 - (dcity - 380) / 200, 0, 1)
-hgt = hgt * (1 - k) + 7 * k
-beach = np.clip(field / 30, 0, 1)
-hgt = np.where(field < 30, 0.5 + 2 * beach, hgt)
-fj = np.clip(1 - (dF - 45) / 40, 0, 1)
-cn = np.clip(1 - (dC - 20) / 6, 0, 1) * (dcity < 520)
-hgt = hgt * (1 - np.maximum(fj, cn)) + (-6) * np.maximum(fj, cn)
-depth = -2 - 30 * np.clip(-field / 400, 0, 1)
-hgt = np.where(land | (fj > 0) | (cn > 0), hgt, depth)
+hgt, field = terrain_at(P)
+rim = 413.8
 land = hgt > 0.2
+jm_unused = None
 
 # ----------------------------------------------------------------------------------------------
 # roads: A* on a coarse lat/lon grid with spherical distances, grade penalty, bridges
@@ -283,6 +292,10 @@ for r in ROADS:
             run = []
 print(f"  {len(bridges)} bridges")
 
+if __name__ == "__main__":
+    RENDER = True
+else:
+    RENDER = False
 json.dump(dict(R=R, pois=[dict(id=p[0], name=p[1], lon=p[2], lat=p[3], r=p[4], tier=p[5], desc=p[6]) for p in POIS],
                caps=CAPS, capsules=CAPSULES, fjord=FJORD, canal=CANAL, ridges=RIDGES, roads=ROADS,
                bosses=dict(magma="volcano", rarebeard="cove", colossus="ashfall"), bunker="falls"),

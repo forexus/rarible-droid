@@ -1,0 +1,136 @@
+// The walk-around planet: data written by tools/royale/globe3d.py.
+// Positions are 3D with the planet centre at the origin. A "frame" for a unit direction D has its
+// origin on the sea-level sphere at R*D, x = east, y = up (metres above sea level), z = south.
+import * as THREE from "three";
+import { asset } from "../assets";
+
+export type Part = {
+  kind: string; poi?: string; d: [number, number, number]; base?: number; top?: number; w?: number; dd?: number; rot?: number;
+  floors?: number; pad?: [number, number] | null; door?: number;
+  /** cx, cy, cz, sx, sy, sz, colour (local frame) */
+  boxes: number[][];
+  /** ax, ay, az, bx, by, bz, width, colour (local frame) */
+  ramps: number[][];
+};
+export type PlanetPoi = { id: string; name: string; d: [number, number, number]; lon: number; lat: number; r: number; tier: number; desc: string };
+export type PlanetRoad = { w: number; kind: string; pts: [number, number, number, number][]; bridge: number[] };
+export type PlanetData = {
+  R: number; N: number; hmin: number; hmax: number;
+  faces: [number[], number[], number[]][];
+  palette: { c: string; k: number }[];
+  pois: PlanetPoi[];
+  roads: PlanetRoad[];
+  bridges: { w: number; pts: [number, number, number, number][] }[];
+  parts: Part[];
+  loot: { part: number; p: number[]; tier: number; kind: number }[];
+  /** dx, dy, dz, type, scale */
+  trees: number[][];
+  lava: { d: number[]; y: number; r: number };
+  heights: Float32Array; // 6 * M * M
+};
+
+export class Planet {
+  readonly R: number;
+  readonly N: number;
+  readonly M: number;
+  readonly faces: { n: THREE.Vector3; u: THREE.Vector3; v: THREE.Vector3 }[];
+  constructor(public data: PlanetData) {
+    this.R = data.R;
+    this.N = data.N;
+    this.M = data.N + 1;
+    this.faces = data.faces.map(([n, u, v]) => ({ n: new THREE.Vector3(...n), u: new THREE.Vector3(...u), v: new THREE.Vector3(...v) }));
+  }
+
+  /** terrain height above sea level along a direction (any length) */
+  height(d: THREE.Vector3): number {
+    const ax = Math.abs(d.x), ay = Math.abs(d.y), az = Math.abs(d.z);
+    let f: number;
+    if (ax >= ay && ax >= az) f = d.x > 0 ? 0 : 1;
+    else if (ay >= az) f = d.y > 0 ? 2 : 3;
+    else f = d.z > 0 ? 4 : 5;
+    const F = this.faces[f];
+    const t = d.dot(F.n);
+    const u = d.dot(F.u) / t, v = d.dot(F.v) / t;
+    const N = this.N, M = this.M;
+    const fi = ((v + 1) / 2) * N, fj = ((u + 1) / 2) * N;
+    const i = Math.max(0, Math.min(N - 1, Math.floor(fi))), j = Math.max(0, Math.min(N - 1, Math.floor(fj)));
+    const ti = Math.max(0, Math.min(1, fi - i)), tj = Math.max(0, Math.min(1, fj - j));
+    const h = this.data.heights, o = f * M * M;
+    const a = h[o + i * M + j], b = h[o + i * M + j + 1], c = h[o + (i + 1) * M + j], e = h[o + (i + 1) * M + j + 1];
+    return (a * (1 - tj) + b * tj) * (1 - ti) + (c * (1 - tj) + e * tj) * ti;
+  }
+
+  /** surface point (world) along a direction */
+  surface(d: THREE.Vector3, out = new THREE.Vector3(), lift = 0) {
+    out.copy(d).normalize();
+    return out.multiplyScalar(this.R + this.height(out) + lift);
+  }
+
+  poiAt(p: THREE.Vector3) {
+    const d = _t.copy(p).normalize();
+    let best: PlanetPoi | null = null, bd = Infinity;
+    for (const q of this.data.pois) {
+      const ang = Math.acos(Math.max(-1, Math.min(1, d.x * q.d[0] + d.y * q.d[1] + d.z * q.d[2]))) * this.R;
+      if (ang < q.r * 1.3 && ang < bd) { bd = ang; best = q; }
+    }
+    return best;
+  }
+}
+const _t = new THREE.Vector3();
+
+/** local frame (east, up, south) of a direction, matching globe3d.py */
+export class Frame {
+  readonly o = new THREE.Vector3();
+  readonly e = new THREE.Vector3();
+  readonly u = new THREE.Vector3();
+  readonly s = new THREE.Vector3();
+  readonly q = new THREE.Quaternion();
+  constructor(d?: THREE.Vector3 | number[], R = 1) {
+    if (d) this.set(Array.isArray(d) ? new THREE.Vector3(d[0], d[1], d[2]) : d, R);
+  }
+  set(d: THREE.Vector3, R: number) {
+    this.u.copy(d).normalize();
+    this.e.set(0, 1, 0).cross(this.u);
+    if (this.e.lengthSq() < 1e-10) this.e.set(1, 0, 0);
+    this.e.normalize();
+    // south = -(up x east)
+    this.s.copy(this.u).cross(this.e).negate();
+    this.o.copy(this.u).multiplyScalar(R);
+    this.q.setFromRotationMatrix(new THREE.Matrix4().makeBasis(this.e, this.u, this.s));
+    return this;
+  }
+  toWorld(x: number, y: number, z: number, out = new THREE.Vector3()) {
+    return out.copy(this.o).addScaledVector(this.e, x).addScaledVector(this.u, y).addScaledVector(this.s, z);
+  }
+  toLocal(w: THREE.Vector3, out = new THREE.Vector3()) {
+    const dx = w.x - this.o.x, dy = w.y - this.o.y, dz = w.z - this.o.z;
+    return out.set(dx * this.e.x + dy * this.e.y + dz * this.e.z, dx * this.u.x + dy * this.u.y + dz * this.u.z, dx * this.s.x + dy * this.s.y + dz * this.s.z);
+  }
+  dirToWorld(x: number, y: number, z: number, out = new THREE.Vector3()) {
+    return out.set(0, 0, 0).addScaledVector(this.e, x).addScaledVector(this.u, y).addScaledVector(this.s, z);
+  }
+  dirToLocal(w: THREE.Vector3, out = new THREE.Vector3()) {
+    return out.set(w.dot(this.e), w.dot(this.u), w.dot(this.s));
+  }
+  matrix(out = new THREE.Matrix4()) {
+    return out.makeBasis(this.e, this.u, this.s).setPosition(this.o);
+  }
+}
+
+export async function loadPlanet(onProgress?: (p: number) => void): Promise<Planet> {
+  const [json, img] = await Promise.all([
+    fetch(asset("planet/planet.json")).then((r) => r.json()),
+    fetch(asset("planet/heights.png")).then((r) => r.blob()).then((b) => createImageBitmap(b, { colorSpaceConversion: "none", premultiplyAlpha: "none" })),
+  ]);
+  onProgress?.(0.5);
+  const cv = document.createElement("canvas");
+  cv.width = img.width;
+  cv.height = img.height;
+  const g = cv.getContext("2d", { willReadFrequently: true })!;
+  g.drawImage(img, 0, 0);
+  const px = g.getImageData(0, 0, img.width, img.height).data;
+  const heights = new Float32Array(img.width * img.height);
+  const span = json.hmax - json.hmin;
+  for (let i = 0; i < heights.length; i++) heights[i] = json.hmin + (((px[i * 4] << 8) | px[i * 4 + 1]) / 65535) * span;
+  return new Planet({ ...json, heights });
+}

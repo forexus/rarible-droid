@@ -71,6 +71,33 @@ async function play() {
   }
 }
 
+async function explore() {
+  const name = (nameIn.value || "Droid").trim().slice(0, 16);
+  lobby.hidden = true;
+  stage.hidden = false;
+  loading.hidden = false;
+  err.hidden = true;
+  $("tipT").textContent = "Walk all the way round";
+  $("tipB").textContent = "The planet is 10.7 km around. Gravity pulls to its centre, so keep walking and you come back where you started.";
+  try {
+    const { mountPlanet } = await import("../../../src/lib/royale/planet/game");
+    handle = (await mountPlanet({
+      container: mount,
+      name,
+      onProgress: (v, l) => {
+        bar.style.width = `${Math.max(3, v * 100)}%`;
+        pct.textContent = `${Math.round(v * 100)}%`;
+        label.textContent = l;
+        if (v >= 1) loading.hidden = true;
+      },
+      onExit: () => leave(),
+    })) as unknown as RoyaleHandle;
+  } catch (e) {
+    err.hidden = false;
+    err.textContent = `Could not load the planet: ${e instanceof Error ? e.message : String(e)}`;
+  }
+}
+
 function leave() {
   handle?.dispose();
   handle = null;
@@ -81,4 +108,5 @@ function leave() {
 }
 
 $("play").addEventListener("click", () => void play());
+$("planet").addEventListener("click", () => void explore());
 $("leave").addEventListener("click", () => leave());

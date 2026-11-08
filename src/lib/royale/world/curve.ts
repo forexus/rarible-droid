@@ -21,11 +21,13 @@ export const CURVE_GLSL = /* glsl */ `
 `;
 
 let installed = false;
+let saved: { common: string; project: string } | null = null;
 
 /** patch every built-in material: project_vertex goes through rrCurve (shadow depth passes stay flat) */
 export function installCurvature() {
   if (installed) return;
   installed = true;
+  saved = { common: THREE.ShaderChunk.common, project: THREE.ShaderChunk.project_vertex };
   THREE.ShaderChunk.common = THREE.ShaderChunk.common + "\n" + CURVE_GLSL + "\n";
   THREE.ShaderChunk.project_vertex = /* glsl */ `
     vec4 mvPosition = vec4( transformed, 1.0 );
@@ -42,6 +44,14 @@ export function installCurvature() {
     #endif
     gl_Position = projectionMatrix * mvPosition;
   `;
+}
+
+/** restore the stock chunks (the walk-around planet is a real sphere and must not be bent) */
+export function uninstallCurvature() {
+  if (!installed || !saved) return;
+  THREE.ShaderChunk.common = saved.common;
+  THREE.ShaderChunk.project_vertex = saved.project;
+  installed = false;
 }
 
 /** world -> bent position on the CPU (for placing screen-space things over curved geometry) */
