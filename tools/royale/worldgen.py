@@ -833,8 +833,15 @@ for r in ROADS:
         side = 4.5 if rng.random() < 0.5 else -4.5
         ox, oz = math.cos(ang) * side, -math.sin(ang) * side
         if sample(H, x, z) > 1.5:
-            t = rng.choice(["car", "car", "sports", "jeep", "truck", "moto", "moto"])
+            t = rng.choice(["car", "car", "sports", "maserati", "jeep", "truck", "moto", "moto"])
             VEHICLES.append(dict(type=t, x=round(x + ox, 1), y=round(y + 0.6, 1), z=round(z + oz, 1), rot=round(ang, 3), locked=False))
+# Maserati MC20 supercars parked on the city streets and at the resort
+for zz in city_zs[1:-1:2]:
+    x = rng.choice(city_xs[1:-1]) + 9.5
+    VEHICLES.append(dict(type="maserati", x=round(x, 1), y=round(sample(H, x, zz + 30) + 0.6, 1), z=round(zz + 30, 1), rot=0.0, locked=False))
+rx_, rz_ = hotel["x"] + 26, hotel["z"] + 6
+for k in range(2):
+    VEHICLES.append(dict(type="maserati", x=round(rx_ + k * 4, 1), y=round(sample(H, rx_ + k * 4, rz_) + 0.6, 1), z=round(rz_, 1), rot=0.0, locked=False))
 for pid, cnt in [("jungle", 3), ("ashfall", 4), ("volcano", 2), ("port", 3)]:
     p_ = next(p for p in POIS if p["id"] == pid)
     for _ in range(cnt):
@@ -999,7 +1006,7 @@ def draw_map(res, annotate):
         if l[4] == 1:
             x, z = wpx(l[0], l[2], res)
             d.rectangle([x - 2, z - 2, x + 2, z + 2], fill=tierc[l[3]], outline=(0, 0, 0))
-    vcol = dict(car=(255, 255, 255), sports=(255, 80, 80), jeep=(150, 200, 80), truck=(200, 160, 90), moto=(255, 140, 0),
+    vcol = dict(car=(255, 255, 255), sports=(255, 80, 80), maserati=(251, 240, 0), jeep=(150, 200, 80), truck=(200, 160, 90), moto=(255, 140, 0),
                 boat=(255, 120, 200), heli=(120, 220, 255), apache=(255, 60, 60), tank=(255, 60, 60))
     for v in VEHICLES:
         x, z = wpx(v["x"], v["z"], res)

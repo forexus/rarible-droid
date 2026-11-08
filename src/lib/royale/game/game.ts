@@ -20,7 +20,7 @@ import { Audio } from "./audio";
 import { Effects, projectileMesh, type Projectile } from "./effects";
 import { Hud, type HudState } from "./hud";
 import { itemName, Loot, type GroundItem, type Item } from "./loot";
-import { bossRig, planeModel } from "./models";
+import { bossRig, loadCarModels, planeModel } from "./models";
 import { createNet, type Net } from "./net";
 import { levelFromXp, levelName, loadProfile, saveProfile, XP, type Profile } from "./progression";
 import { Vehicle, vehiclesFrom, VCFG } from "./vehicles";
@@ -196,7 +196,8 @@ class Game {
     this.setupPost();
     this.features = new Features(this.world);
     this.scene.add(this.terrain.group, this.arch.group, this.veg.group, this.water.mesh, this.water.far, this.sky.group, this.features.group, this.effects.group, this.vehicleGroup, this.actorGroup);
-    prog(0.88, "Fuelling vehicles");
+    prog(0.86, "Fuelling vehicles");
+    await loadCarModels();
     for (const v of vehiclesFrom(this.world.vehicles)) this.vehicles.set(v.id, v);
     this.hud = new Hud(container, this.world.size, this.world.pois);
     this.hud.onDropPick = (x, z) => (this.dropPoint = { x, z });
@@ -1615,7 +1616,7 @@ class Game {
       }
       // hide far actors, cheap
       const dist = a.pos.distanceTo(this.camera.position);
-      a.rig.root.visible = (a.alive || performance.now() - a.lastSeen < 6000) && dist < 700 && !a.inPlane;
+      a.rig.root.visible = (a.alive || performance.now() - a.lastSeen < 6000) && dist < 700 && !a.inPlane && !(a.vehicle && this.vehicles.get(a.vehicle)?.cfg.closed);
       if (a.rig.root.visible) {
         if (a.weapon && a.kind !== "local") a.setWeaponVisual(a.weapon.def, a.weapon.rarity);
         if (a === this.me) {

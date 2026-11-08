@@ -1,5 +1,8 @@
 // Procedural stylised models: droid characters (with animation), weapons, vehicles, loot.
 import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import { cutMaterial } from "../world/materials";
 import { stylized } from "../world/materials";
 import { def, RARITY, type WeaponClass } from "./weapons";
 import type { VehicleType } from "../world/world";
@@ -236,7 +239,7 @@ export function ammoBoxModel() {
 // ------------------------------------------------------------------------------------------------
 // Vehicles (all face -z)
 // ------------------------------------------------------------------------------------------------
-export type VehicleModel = { group: THREE.Group; wheels: THREE.Object3D[]; rotor?: THREE.Object3D; tail?: THREE.Object3D; turret?: THREE.Object3D; barrel?: THREE.Object3D; seat: THREE.Vector3 };
+export type VehicleModel = { group: THREE.Group; wheels: THREE.Object3D[]; steer?: THREE.Object3D[]; rotor?: THREE.Object3D; tail?: THREE.Object3D; turret?: THREE.Object3D; barrel?: THREE.Object3D; seat: THREE.Vector3 };
 
 function wheel(r: number, w: number) {
   const g = new THREE.Group();
@@ -250,6 +253,77 @@ function wheel(r: number, w: number) {
 }
 
 const CAR_COLORS = ["#ff4d4d", "#3fa4ff", "#fbf000", "#ffffff", "#5fd35a", "#ff8a1f", "#c06bff", "#2b2e36"];
+const SUPERCAR_COLORS = ["#fbf000", "#c8102e", "#f4f4f2", "#14306b", "#141414", "#2f7d5b"];
+
+/** imported car models (converted with tools/royale/blender_vehicle.py) */
+const carGltf = new Map<string, THREE.Object3D>();
+export async function loadCarModels() {
+  const draco = new DRACOLoader().setDecoderPath("/royale/draco/");
+  const loader = new GLTFLoader().setDRACOLoader(draco);
+  await Promise.all(
+    [["maserati", "/royale/vehicles/maserati.glb"]].map(async ([id, url]) => {
+      try {
+        const g = await loader.loadAsync(url);
+        g.scene.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.castShadow = true;
+          m.receiveShadow = true;
+          const mats = Array.isArray(m.material) ? m.material : [m.material];
+          mats.forEach((mm) => {
+            const sm = mm as THREE.MeshStandardMaterial;
+            if (/glass/.test(sm.name)) { sm.transparent = true; sm.opacity = Math.min(sm.opacity, 0.55); sm.roughness = 0.05; sm.metalness = 0.4; }
+            if (sm.name === "paint") { sm.metalness = 0.55; sm.roughness = 0.22; }
+            if (sm.name === "chrome" || sm.name === "silver") { sm.metalness = 0.95; sm.roughness = 0.18; }
+            cutMaterial(sm);
+          });
+        });
+        carGltf.set(id, g.scene);
+      } catch {
+        /* keep the procedural stand-in */
+      }
+    }),
+  );
+  draco.dispose();
+}
+
+function importedCar(id: string, seed: number): VehicleModel | null {
+  const src = carGltf.get(id);
+  if (!src) return null;
+  const obj = src.clone(true);
+  const paint = new THREE.Color(SUPERCAR_COLORS[seed % SUPERCAR_COLORS.length]);
+  obj.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    if (Array.isArray(m.material)) m.material = m.material.map((mm) => recolor(mm as THREE.MeshStandardMaterial, paint));
+    else m.material = recolor(m.material as THREE.MeshStandardMaterial, paint);
+  });
+  const group = new THREE.Group();
+  group.add(obj);
+  const wheels: THREE.Object3D[] = [];
+  const steer: THREE.Object3D[] = [];
+  for (const k of ["FL", "FR", "RL", "RR"]) {
+    const w = obj.getObjectByName("wheel_" + k);
+    if (!w) continue;
+    // steer on a parent pivot, spin on the wheel itself
+    const pivot = new THREE.Group();
+    pivot.position.copy(w.position);
+    w.parent!.add(pivot);
+    w.position.set(0, 0, 0);
+    pivot.add(w);
+    wheels.push(w);
+    if (k[0] === "F") steer.push(pivot);
+  }
+  return { group, wheels, steer, seat: new THREE.Vector3(-0.38, 0.2, 0.2) };
+}
+
+function recolor(m: THREE.MeshStandardMaterial, c: THREE.Color) {
+  if (m.name !== "paint") return m;
+  const n = m.clone();
+  n.color.copy(c);
+  cutMaterial(n);
+  return n;
+}
 
 export function vehicleModel(type: VehicleType, seed = 0): VehicleModel {
   const g = new THREE.Group();
@@ -267,6 +341,11 @@ export function vehicleModel(type: VehicleType, seed = 0): VehicleModel {
       wheels.push(wh);
     }
   };
+  if (type === "maserati") {
+    const imported = importedCar("maserati", seed);
+    if (imported) return imported;
+    type = "sports";
+  }
   let seat = new THREE.Vector3(0, 0.6, 0);
   const res: VehicleModel = { group: g, wheels, seat };
   switch (type) {

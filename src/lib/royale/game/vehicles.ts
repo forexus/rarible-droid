@@ -6,12 +6,13 @@ import { vehicleModel, type VehicleModel } from "./models";
 
 export type VehicleCfg = {
   name: string; kind: "ground" | "boat" | "air" | "tank"; max: number; accel: number; turn: number; hp: number; radius: number;
-  height: number; armed: boolean; offroad: number;
+  height: number; armed: boolean; offroad: number; closed?: boolean;
 };
 
 export const VCFG: Record<VehicleType, VehicleCfg> = {
   car: { name: "Sedan", kind: "ground", max: 34, accel: 13, turn: 1.9, hp: 600, radius: 2.1, height: 1.6, armed: false, offroad: 0.6 },
   sports: { name: "Sports Car", kind: "ground", max: 46, accel: 18, turn: 2.0, hp: 480, radius: 2.2, height: 1.3, armed: false, offroad: 0.4 },
+  maserati: { name: "Maserati MC20", kind: "ground", max: 60, accel: 24, turn: 2.15, hp: 560, radius: 2.25, height: 1.2, armed: false, offroad: 0.3, closed: true },
   jeep: { name: "Jeep", kind: "ground", max: 30, accel: 12, turn: 1.8, hp: 900, radius: 2.0, height: 1.9, armed: false, offroad: 1 },
   truck: { name: "Truck", kind: "ground", max: 24, accel: 8, turn: 1.25, hp: 1500, radius: 3.0, height: 2.8, armed: false, offroad: 0.8 },
   moto: { name: "Motorbike", kind: "ground", max: 40, accel: 20, turn: 2.6, hp: 300, radius: 1.0, height: 1.3, armed: false, offroad: 0.85 },
@@ -39,6 +40,7 @@ export class Vehicle {
   turretYaw = 0;
   barrelPitch = 0;
   rotor = 0;
+  steerVis = 0;
   fireCd = 0;
   altCd = 0;
   destroyed = false;
@@ -88,6 +90,7 @@ export class Vehicle {
     m.group.position.copy(this.pos);
     m.group.rotation.set(this.pitch, this.yaw, this.roll, "YXZ");
     for (const w of m.wheels) w.rotation.x -= this.speed * dt * 2.2;
+    if (m.steer) for (const s of m.steer) s.rotation.y = -this.steerVis * 0.45;
     if (m.rotor) {
       this.rotor += dt * (this.driver ? 26 : 2);
       m.rotor.rotation.y = this.rotor;
@@ -109,6 +112,7 @@ export class Vehicle {
     const a = inp.throttle !== 0 ? c.accel : c.accel * 0.6;
     if (inp.brake) this.speed *= Math.max(0, 1 - dt * 3);
     else this.speed += Math.sign(target - this.speed) * Math.min(Math.abs(target - this.speed), a * dt);
+    this.steerVis += (inp.steer - this.steerVis) * Math.min(1, dt * 8);
     const steerF = Math.max(-1, Math.min(1, this.speed / 8));
     this.yaw -= inp.steer * c.turn * dt * steerF;
     if (c.kind === "tank") {
