@@ -43,6 +43,7 @@ import { Route as PlayRAriRouteImport } from './routes/play/r-ari'
 import { Route as PlayRHuntRouteImport } from './routes/play/r-hunt'
 import { Route as PlayRStackRouteImport } from './routes/play/r-stack'
 import { Route as PlayRouletteRouteImport } from './routes/play/roulette'
+import { Route as PlayRoyaleRouteImport } from './routes/play/royale'
 import { Route as PlaySlotsRouteImport } from './routes/play/slots'
 import { Route as PlaySnakesRouteImport } from './routes/play/snakes'
 import { Route as PlayTictactoeRouteImport } from './routes/play/tictactoe'
@@ -218,6 +219,11 @@ const PlayRouletteRoute = PlayRouletteRouteImport.update({
   path: '/play/roulette',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayRoyaleRoute = PlayRoyaleRouteImport.update({
+  id: '/play/royale',
+  path: '/play/royale',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlaySlotsRoute = PlaySlotsRouteImport.update({
   id: '/play/slots',
   path: '/play/slots',
@@ -272,6 +278,7 @@ export interface FileRoutesByFullPath {
   '/play/r-hunt': typeof PlayRHuntRoute
   '/play/r-stack': typeof PlayRStackRoute
   '/play/roulette': typeof PlayRouletteRoute
+  '/play/royale': typeof PlayRoyaleRoute
   '/play/slots': typeof PlaySlotsRoute
   '/play/snakes': typeof PlaySnakesRoute
   '/play/tictactoe': typeof PlayTictactoeRoute
@@ -311,6 +318,7 @@ export interface FileRoutesByTo {
   '/play/r-hunt': typeof PlayRHuntRoute
   '/play/r-stack': typeof PlayRStackRoute
   '/play/roulette': typeof PlayRouletteRoute
+  '/play/royale': typeof PlayRoyaleRoute
   '/play/slots': typeof PlaySlotsRoute
   '/play/snakes': typeof PlaySnakesRoute
   '/play/tictactoe': typeof PlayTictactoeRoute
@@ -352,6 +360,7 @@ export interface FileRoutesById {
   '/play/r-hunt': typeof PlayRHuntRoute
   '/play/r-stack': typeof PlayRStackRoute
   '/play/roulette': typeof PlayRouletteRoute
+  '/play/royale': typeof PlayRoyaleRoute
   '/play/slots': typeof PlaySlotsRoute
   '/play/snakes': typeof PlaySnakesRoute
   '/play/tictactoe': typeof PlayTictactoeRoute
@@ -394,6 +403,7 @@ export interface FileRouteTypes {
     | '/play/r-hunt'
     | '/play/r-stack'
     | '/play/roulette'
+    | '/play/royale'
     | '/play/slots'
     | '/play/snakes'
     | '/play/tictactoe'
@@ -433,6 +443,7 @@ export interface FileRouteTypes {
     | '/play/r-hunt'
     | '/play/r-stack'
     | '/play/roulette'
+    | '/play/royale'
     | '/play/slots'
     | '/play/snakes'
     | '/play/tictactoe'
@@ -473,6 +484,7 @@ export interface FileRouteTypes {
     | '/play/r-hunt'
     | '/play/r-stack'
     | '/play/roulette'
+    | '/play/royale'
     | '/play/slots'
     | '/play/snakes'
     | '/play/tictactoe'
@@ -503,6 +515,7 @@ export interface RootRouteChildren {
   PlayRHuntRoute: typeof PlayRHuntRoute
   PlayRStackRoute: typeof PlayRStackRoute
   PlayRouletteRoute: typeof PlayRouletteRoute
+  PlayRoyaleRoute: typeof PlayRoyaleRoute
   PlaySlotsRoute: typeof PlaySlotsRoute
   PlaySnakesRoute: typeof PlaySnakesRoute
   PlayTictactoeRoute: typeof PlayTictactoeRoute
@@ -750,6 +763,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayRouletteRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/royale': {
+      id: '/play/royale'
+      path: '/play/royale'
+      fullPath: '/play/royale'
+      preLoaderRoute: typeof PlayRoyaleRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/play/slots': {
       id: '/play/slots'
       path: '/play/slots'
@@ -837,6 +857,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlayRHuntRoute: PlayRHuntRoute,
   PlayRStackRoute: PlayRStackRoute,
   PlayRouletteRoute: PlayRouletteRoute,
+  PlayRoyaleRoute: PlayRoyaleRoute,
   PlaySlotsRoute: PlaySlotsRoute,
   PlaySnakesRoute: PlaySnakesRoute,
   PlayTictactoeRoute: PlayTictactoeRoute,

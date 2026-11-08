@@ -19,6 +19,11 @@ const dailyQuests = [
 
 const originals = [
   {
+    href: "/play/royale",
+    title: "Rarible Royale",
+    copy: "3D battle royale on a 12 km volcanic island. 25 weapons, vehicles, 3 world bosses, a tank behind a keycard. Play with friends or bots.",
+  },
+  {
     href: "/play/hex-match",
     title: "Hex & Match",
     copy: "Halloween crystals. Spectral chains. Clear levels to earn points.",
