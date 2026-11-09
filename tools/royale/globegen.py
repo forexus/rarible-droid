@@ -146,11 +146,16 @@ CAPSULES = [
 FJORD = [(146, -46), (138, -36), (130, -28), (128, -20), (128, -14)]
 CANAL = [(-30, 3), (-14, 4), (14, 4), (24, 6)]
 # mountain ridges (polyline, height)
-RIDGES = [([(-6, 30), (14, 40), (26, 40), (40, 46), (52, 52)], 260), ([(100, 20), (118, 24), (130, 14)], 120),
-          ([(-90, 18), (-72, 22), (-60, 30)], 110), ([(-26, 62), (-20, 74), (-12, 80)], 200),
-          ([(-40, -62), (-58, -68), (-80, -60), (-88, -44)], 240)]  # the Andes wall behind Cuenca
+RIDGES = [([(-6, 30), (14, 40), (26, 40), (40, 46), (52, 52)], 150), ([(100, 20), (118, 24), (130, 14)], 80),
+          ([(-90, 18), (-72, 22), (-60, 30)], 75), ([(-26, 62), (-20, 74), (-12, 80)], 120),
+          ([(-40, -62), (-58, -68), (-80, -60), (-88, -44)], 135),  # the Andes wall behind Cuenca
+          # lower ranges and hills spread over the continents (a small planet wants many soft mountains, not one giant)
+          ([(30, -40), (44, -34), (60, -38)], 130), ([(70, -6), (82, -14), (92, -6)], 123), ([(120, -2), (136, -8)], 101),
+          ([(150, -32), (164, -48)], 94), ([(-34, 18), (-44, 24), (-56, 22)], 116), ([(-110, 50), (-96, 54), (-84, 48)], 101),
+          ([(-166, -14), (-156, -28)], 87), ([(-30, -46), (-40, -56)], 123), ([(8, 58), (20, 64), (-4, 66)], 137),
+          ([(76, 50), (90, 44)], 108), ([(-130, -40), (-118, -52)], 79), ([(40, 10), (52, 0), (62, 6)], 101)]
 
-def terrain_at(P):
+def terrain_at(P, crater=True):
     """terrain height (m above sea level) for unit directions P (...,3); also returns the land field"""
     field = np.full(P.shape[:-1], -1e9)
     for lo, la, r in CAPS:
@@ -168,13 +173,14 @@ def terrain_at(P):
     rid = 1 - np.abs(fbm(P, 11.0, 5, 21.0))
     for pts, h in RIDGES:
         d = path_dist(P, pts)
-        hgt += h * np.clip(1 - d / 380, 0, 1) ** 1.6 * (0.6 + 0.5 * rid) * np.clip(din / 220, 0, 1)
-    for pid, peak, rad in [("observatory", 210, 330), ("volcano", 300, 420)]:
+        hgt += h * np.clip(1 - d / (380 if h >= 120 else 300), 0, 1) ** 1.6 * (0.6 + 0.5 * rid) * np.clip(din / 220, 0, 1)
+    for pid, peak, rad in [("observatory", 80, 300), ("volcano", 130, 380)]:
         d = gdist(P, d3(PD[pid][2], PD[pid][3]))
         hgt += peak * np.clip(1 - d / rad, 0, 1) ** 1.3 * np.clip(din / 160, 0, 1)
     dv = gdist(P, d3(58, 52))
-    rim = 413.8  # volcano rim height (measured on the layout grid)
-    hgt = np.where(dv < 70, np.minimum(hgt, rim - 40 + 30 * np.clip(dv / 70, 0, 1)), hgt)
+    if crater:
+        rim = RIM  # volcano rim height (measured once below)
+        hgt = np.where(dv < 70, np.minimum(hgt, rim - 40 + 30 * np.clip(dv / 70, 0, 1)), hgt)
     da = gdist(P, d3(112, 8))
     k = np.clip(1 - (da - 260) / 220, 0, 1)
     hgt = hgt * (1 - k) + 95 * k
@@ -200,9 +206,16 @@ def terrain_at(P):
     return hgt, field
 
 
+_th = np.linspace(0, 2 * np.pi, 48, endpoint=False)
+_c = d3(58, 52)
+_u = np.cross([0.0, 1.0, 0.0], _c); _u /= np.linalg.norm(_u)
+_v = np.cross(_c, _u)
+_a = 70.0 / R
+RIM = float(np.mean(terrain_at(np.array([_c * np.cos(_a) + (_u * np.cos(t) + _v * np.sin(t)) * np.sin(_a) for t in _th]), crater=False)[0]))
+print(f"volcano rim {RIM:.1f} m")
 print("layout...")
 hgt, field = terrain_at(P)
-rim = 413.8
+rim = RIM
 land = hgt > 0.2
 jm_unused = None
 

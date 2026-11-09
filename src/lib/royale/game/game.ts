@@ -45,6 +45,8 @@ export type RoyaleOptions = {
   onProgress?: (p: number, label: string) => void;
   onMatchEnd?: (r: MatchResult) => void;
   onExit?: () => void;
+  /** play on the walk-around planet (default for solo; online lobbies still use the island) */
+  planet?: boolean;
 };
 export type RoyaleHandle = { dispose(): void; roomCode(): string };
 
@@ -54,7 +56,8 @@ const BOT_COLORS = ["#ff4d4d", "#3fa4ff", "#5fd35a", "#ff8a1f", "#c06bff", "#ff5
 type Phase = "loading" | "select" | "live" | "over";
 
 export async function mountRoyale(opts: RoyaleOptions): Promise<RoyaleHandle> {
-  const g = new Game(opts);
+  const planet = opts.planet ?? !opts.online;
+  const g: Game = planet ? new (await import("../planet/royale")).PlanetRoyale(opts) : new Game(opts);
   if (import.meta.env.DEV) {
     // dev hook for QA scripts: always points at the live (not disposed) game
     LIVE.add(g);
@@ -67,7 +70,7 @@ export async function mountRoyale(opts: RoyaleOptions): Promise<RoyaleHandle> {
 
 const LIVE = new Set<Game>();
 
-class Game {
+export class Game {
   opts: RoyaleOptions;
   renderer!: THREE.WebGLRenderer;
   composer!: EffectComposer;
@@ -157,7 +160,9 @@ class Game {
   raf = 0;
   disposed = false;
   bossBar!: HTMLDivElement;
-  private cleanup: (() => void)[] = [];
+  protected cleanup: (() => void)[] = [];
+  /** parent of everything that lives in simulation coordinates (the planet mode moves this with its bubble) */
+  dynRoot: THREE.Object3D = this.scene;
 
   constructor(opts: RoyaleOptions) {
     this.opts = opts;
@@ -266,19 +271,26 @@ class Game {
     this.dropAt = m.dropAt;
     this.ended = false;
     this.hud.hideEnd();
-    if (this.loot) this.scene.remove(this.loot.group);
-    this.loot = new Loot(this.world, this.seed);
-    this.scene.add(this.loot.group);
+    if (this.loot) this.loot.group.removeFromParent();
+    this.loot = this.makeLoot();
+    this.dynRoot.add(this.loot.group);
     for (const id of (this.net.getGlobal("taken") as string[]) ?? []) this.loot.take(id);
     for (const i of (this.net.getGlobal("chests") as number[]) ?? []) this.loot.openChest(i);
     for (const b of (this.net.getGlobal("doors") as number[]) ?? []) this.openDoor(b);
-    if (this.zone) this.scene.remove(this.zone.mesh);
-    this.zone = new Zone(this.seed, this.world.pois.filter((p) => !["carrier", "smuggler", "lighthouse"].includes(p.id)));
+    if (this.zone) this.zone.mesh.removeFromParent();
+    this.zone = this.makeZone();
     this.scene.add(this.zone.mesh);
     this.hud.flight = null;
     this.hud.dropPick = this.dropPoint = null;
     this.phase = "select";
     this.hud.showDrop(true);
+  }
+
+  makeLoot() {
+    return new Loot(this.world, this.seed);
+  }
+  makeZone(): Zone {
+    return new Zone(this.seed, this.world.pois.filter((p) => !["carrier", "smuggler", "lighthouse"].includes(p.id)));
   }
 
   goLive() {
@@ -1087,8 +1099,8 @@ class Game {
     return true;
   }
 
-  private takenQueue: string[] = [];
-  private takenT = 0;
+  protected takenQueue: string[] = [];
+  protected takenT = 0;
   queueTaken(id: string) {
     this.takenQueue.push(id);
   }

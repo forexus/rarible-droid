@@ -35,6 +35,9 @@ export type PlanetData = {
   decals?: { poi: string; d: number[]; half: number; y: number; file: string; tiles?: number; tilem?: number; files?: string[] }[];
   /** Blender-built cities: street mesh file, lamps [x, z, yaw] and traffic lights [x, z, yaw, arm] in the city plane */
   citymesh?: { poi: string; d: number[]; pad: number; R: number; streets: string; lamps: number[][]; lights: number[][] }[];
+  /** battle royale: boss lairs and parked vehicles (yaw in the spawn's own frame; "part" = inside a part, p in its frame) */
+  bosses?: { id: string; name: string; poi: string; hp: number; style: "magma" | "pirate" | "mech"; d: number[]; y: number }[];
+  vehicles?: { type: string; d?: number[]; y?: number; yaw: number; locked: boolean; part?: number; p?: number[] }[];
   parts: Part[];
   loot: { part: number; p: number[]; tier: number; kind: number }[];
   /** dx, dy, dz, type, scale */

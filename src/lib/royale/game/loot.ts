@@ -180,6 +180,27 @@ export class Loot {
       }
   }
 
+  /** move every pickup and chest by a rigid transform (the planet mode re-centres its simulation bubble) */
+  remap(m: THREE.Matrix4) {
+    const v = new THREE.Vector3();
+    this.cells.clear();
+    for (const g of this.items.values()) {
+      v.set(g.x, g.y, g.z).applyMatrix4(m);
+      g.x = v.x; g.y = v.y; g.z = v.z;
+      this.addCell(this.cells, g.x, g.z, g.id);
+    }
+    this.chestCells.clear();
+    for (const c of this.chests) {
+      v.set(c.x, c.y, c.z).applyMatrix4(m);
+      c.x = v.x; c.y = v.y; c.z = v.z;
+      this.addCell(this.chestCells, c.x, c.z, c.i);
+    }
+    for (const o of this.active.values()) this.group.remove(o);
+    for (const o of this.activeChests.values()) this.group.remove(o);
+    this.active.clear();
+    this.activeChests.clear();
+  }
+
   /** keep meshes only for loot near the camera */
   update(cam: THREE.Vector3, t: number) {
     const keep = new Set<string>();

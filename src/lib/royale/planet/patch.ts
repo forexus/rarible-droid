@@ -29,13 +29,15 @@ export class Patch {
   col: Collision;
   /** door boxes in this patch: patch box index -> part index */
   doors = new Map<number, number>();
+  /** the flat World the collision (and the battle royale simulation) sees */
+  world: World;
 
-  constructor(public planet: Planet, dir: THREE.Vector3, openDoors: Set<number> = new Set()) {
+  constructor(public planet: Planet, dir: THREE.Vector3, openDoors: Set<number> = new Set(), radius = PATCH_R) {
     this.frame = new Frame(dir, planet.R);
     const R = planet.R;
     const F = this.frame;
     const boxes: number[] = [], ramps: number[] = [], trees: number[] = [], yaws: number[] = [];
-    const cosLim = Math.cos((PATCH_R + 80) / R);
+    const cosLim = Math.cos((radius + 80) / R);
     const pf = new Frame();
     const tmp = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), pd = new THREE.Vector3();
     const doorBoxes: number[] = [];
@@ -71,17 +73,36 @@ export class Patch {
     });
     for (const t of planet.data.trees) {
       tmp.set(t[0], t[1], t[2]);
-      if (tmp.dot(F.u) < Math.cos(PATCH_R / R)) continue;
+      if (tmp.dot(F.u) < Math.cos(radius / R)) continue;
       planet.surface(tmp, a, -0.1);
       F.toLocal(a, b);
       trees.push(b.x, b.y, b.z, t[3], t[4]);
     }
+    // POIs, the keycard bunker and the boss lairs in patch coordinates
+    const pois = planet.data.pois.map((q) => {
+      F.toLocal(tmp.set(q.d[0], q.d[1], q.d[2]).multiplyScalar(R), a);
+      // the tangent plane folds the far side of the globe back over the centre: push those POIs away
+      if (tmp.normalize().dot(F.u) < Math.cos(1.0)) a.set(1e7, 0, 1e7);
+      return { id: q.id, name: q.name, x: a.x, z: a.z, r: q.r, tier: q.tier, desc: q.desc };
+    });
+    const doorsList: World["doors"] = [];
+    let bunker = { x: 0, y: -9999, z: 0, door: -1 };
+    for (const bi of doorBoxes) {
+      const o = bi * 7;
+      bunker = { x: boxes[o], y: boxes[o + 1], z: boxes[o + 2], door: bi };
+      doorsList.push({ id: "bunker", box: bi, keycard: true, name: "Gorge Bunker" });
+    }
+    const bosses = (planet.data.bosses ?? []).map((b) => {
+      F.toLocal(tmp.set(b.d[0], b.d[1], b.d[2]).normalize().multiplyScalar(R + b.y), a);
+      return { id: b.id, name: b.name, x: a.x, y: a.y, z: a.z, hp: b.hp, poi: b.poi, style: b.style };
+    });
     const world = {
-      size: 1e7, res: 2, hmin: 0, hmax: 1, lava: -999, heights: new Float32Array(4), palette: planet.data.palette, pois: [], roads: [],
-      boxes: Float32Array.from(boxes), ramps: Float32Array.from(ramps), buildings: [], doors: [], bunker: { x: 0, y: 0, z: 0, door: -1 },
-      bosses: [], vehicles: [], loot: new Float32Array(0), trees: Float32Array.from(trees), features: [],
+      size: 1e7, res: 2, hmin: 0, hmax: 1, lava: -999, heights: new Float32Array(4), palette: planet.data.palette, pois, roads: [],
+      boxes: Float32Array.from(boxes), ramps: Float32Array.from(ramps), buildings: [], doors: doorsList, bunker,
+      bosses, vehicles: [], loot: new Float32Array(0), trees: Float32Array.from(trees), features: [],
       boxYaw: Float32Array.from(yaws),
     } as unknown as World;
+    this.world = world;
     this.col = new PatchCollision(world, planet, F);
     for (const i of doorBoxes) if (openDoors.has(this.doors.get(i)!)) this.col.disabled.add(i);
   }

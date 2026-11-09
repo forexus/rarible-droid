@@ -821,20 +821,39 @@ rng_np.shuffle(cand)
 TREES = []
 cityd = CITY
 for c in cand:
-    if len(TREES) >= 26000:
+    if len(TREES) >= 40000:
         break
     d = fl[c]
     if any(np.arccos(np.clip(d @ c['d'], -1, 1)) * R < c['R'] + 12 for c in CITIES):
         continue
     h = hflat[c]
-    dens = 0.32 + 0.7 * jungle[c] + (0.3 if h < 12 else 0) - (0.35 if h > 220 else 0)
+    dens = 0.45 + 0.7 * jungle[c] + (0.35 if h < 12 else 0) - (0.3 if h > 160 else 0)
     if rng.random() > dens:
         continue
     typ = 0 if h < 14 and rng.random() < 0.75 else (1 if rng.random() < 0.5 else 2)
-    if h > 180 and rng.random() < 0.6:
+    if h > 120 and rng.random() < 0.55:
         typ = 3
     jit = offset(d, rng.uniform(-2.5, 2.5), rng.uniform(-2.5, 2.5))
     TREES.append([*[round(float(v), 6) for v in jit], typ, round(rng.uniform(0.8, 1.35), 2)])
+# the coastline: rocks, bushes and palms on beaches and low shores
+coast = np.nonzero((hflat > 0.35) & (hflat < 5.0) & ~occ)[0]
+rng_np.shuffle(coast)
+nco = 0
+for c in coast[:9000]:
+    d = fl[c]
+    if any(np.arccos(np.clip(d @ c_['d'], -1, 1)) * R < c_['R'] + 12 for c_ in CITIES):
+        continue
+    u_ = rng.random()
+    typ, sc = (3, rng.uniform(0.6, 2.4)) if u_ < 0.45 else (2, rng.uniform(0.7, 1.3)) if u_ < 0.8 else (0, rng.uniform(0.8, 1.3))
+    jit = offset(d, rng.uniform(-2.5, 2.5), rng.uniform(-2.5, 2.5))
+    TREES.append([*[round(float(v), 6) for v in jit], typ, round(sc, 2)])
+    nco += 1
+# rocks on the steeper mountain slopes
+steep = np.nonzero((hflat > 20) & (slope >= 0.8) & (slope < 2.2) & ~occ)[0]
+rng_np.shuffle(steep)
+for c in steep[:4000]:
+    TREES.append([*[round(float(v), 6) for v in fl[c]], 3, round(rng.uniform(0.8, 2.6), 2)])
+print(f"  {len(TREES)} trees and rocks ({nco} on the coast)")
 for c in cand[::7][:3000]:
     d = fl[c]
     if any(np.arccos(np.clip(d @ c['d'], -1, 1)) * R < c['R'] + 12 for c in CITIES):
@@ -877,6 +896,106 @@ for r in ROADS3:
         r["mesh"] = 1
 
 # ----------------------------------------------------------------------------------------------
+# battle royale spawns: bosses, vehicles, the bunker tank, and the map image for the HUD
+# ----------------------------------------------------------------------------------------------
+print("match spawns...")
+
+
+def surf(d):
+    return [round(float(v), 6) for v in d], round(height(d) + 0.1, 2)
+
+
+BOSSES = []
+for bid, name, poi, hp, style, off in [("magma", "Magma Warden", "volcano", 2600, "magma", (25, 10)), ("rarebeard", "Captain Rarebeard", "cove", 2000, "pirate", (0, 30)),
+                                        ("colossus", "Iron Colossus", "ashfall", 3200, "mech", (-30, 20))]:
+    d = offset(d3(PD[poi][2], PD[poi][3]), *off)
+    dd, y = surf(d)
+    BOSSES.append(dict(id=bid, name=name, poi=poi, hp=hp, style=style, d=dd, y=y))
+
+
+def road_yaw(d, a, b):
+    """vehicle yaw (forward = -sin, -cos) in the frame of d for a heading from a to b"""
+    up, e, so = frame(d)
+    t = b - a
+    x, z = float(t @ e), float(t @ so)
+    return math.atan2(-x, -z)
+
+
+VEHICLES = []
+vrng = random.Random(77)
+kinds = ["car"] * 61 + ["maserati"] * 56 + ["moto"] * 47 + ["jeep"] * 34 + ["sports"] * 23 + ["truck"] * 21
+ptree = cKDTree(np.array([q * R for q, _ in placed]))
+prad = np.array([r_ for _, r_ in placed])
+for r in ROADS3:
+    P_ = r["pts"]
+    step = 24 if r["kind"] == "street" else 13
+    for k in range(vrng.randrange(step), len(P_) - 1, step):
+        if r["bridge"][k] or vrng.random() < (0.55 if r["kind"] == "street" else 0.35):
+            continue
+        a, b = np.array(P_[k][:3]), np.array(P_[k + 1][:3])
+        up_, e_, s_ = frame(a)
+        t = b - a
+        tx, tz = float(t @ e_), float(t @ s_)
+        L = math.hypot(tx, tz) or 1
+        side = r["w"] / 4 + 0.3
+        d = offset(a, tz / L * side * -1, -tx / L * side * -1)  # right-hand side of the road
+        dd_, ii = ptree.query(d * R)
+        if dd_ < prad[ii] + 4:
+            continue
+        y = float(P_[k][3]) + 0.4
+        VEHICLES.append(dict(type=vrng.choice(kinds), d=[round(float(v), 6) for v in d], y=round(y, 2), yaw=round(road_yaw(d, a, b), 3), locked=False))
+for poi, typ, off, locked in [("resort", "heli", (40, -30), False), ("ashfall", "heli", (60, 40), False), ("ashfall", "apache", (-70, -40), True), ("ashfall", "tank", (40, -60), True)]:
+    d = offset(d3(PD[poi][2], PD[poi][3]), *off)
+    dd, y = surf(d)
+    VEHICLES.append(dict(type=typ, d=dd, y=round(y + 0.3, 2), yaw=0.0, locked=locked))
+# the tank inside the keycard bunker
+bpart = next(i for i, p_ in enumerate(PARTS) if p_["kind"] == "bunker")
+VEHICLES.append(dict(type="tank", part=bpart, p=[0.0, round(PARTS[bpart]["base"] + 0.4, 2), 4.0], yaw=0.0, locked=True))
+print(f"  {len(BOSSES)} bosses, {len(VEHICLES)} vehicles")
+
+# equirectangular map (lon -180..180 across, lat 90..-90 down) in the middle band of a square image
+print("map image...")
+MW, MH = 1536, 768
+lon = np.linspace(-180, 180, MW, endpoint=False) + 180 / MW
+lat = np.linspace(90, -90, MH, endpoint=False) - 90 / MH
+LO, LA = np.meshgrid(np.radians(lon), np.radians(lat))
+MD = np.stack([np.cos(LA) * np.sin(LO), np.sin(LA), np.cos(LA) * np.cos(LO)], -1)
+mh, _ = terrain_at(MD)
+gy, gx = np.gradient(mh)
+shade = np.clip(1.0 + (gx - gy) * 0.035, 0.6, 1.35)
+col = np.zeros((MH, MW, 3), np.float32)
+deep = np.clip(-mh / 30, 0, 1)[..., None]
+water = np.array([0.20, 0.62, 0.78]) * (1 - deep) + np.array([0.05, 0.25, 0.55]) * deep
+hn = np.clip(mh / 300, 0, 1)[..., None]
+land = np.array([0.38, 0.62, 0.30]) * (1 - hn) + np.array([0.52, 0.48, 0.42]) * hn
+land = np.where((mh > 230)[..., None], np.array([0.92, 0.93, 0.95]), land)
+land = np.where((mh < 3.5)[..., None], np.array([0.86, 0.80, 0.60]), land)
+col = np.where((mh > 0.2)[..., None], land * shade[..., None], water)
+img = Image.fromarray((np.clip(col, 0, 1) * 255).astype(np.uint8)).resize((2048, 1024), Image.BICUBIC)
+from PIL import ImageDraw as _ID
+dr = _ID.Draw(img)
+
+
+def ll_px(v):
+    v = np.asarray(v) / np.linalg.norm(v)
+    lo_, la_ = math.degrees(math.atan2(v[0], v[2])), math.degrees(math.asin(np.clip(v[1], -1, 1)))
+    return ((lo_ + 180) / 360 * 2048, (90 - la_) / 180 * 1024)
+
+
+for r in ROADS3:
+    pts = [ll_px(p[:3]) for p in r["pts"]]
+    for a_, b_ in zip(pts[:-1], pts[1:]):
+        if abs(a_[0] - b_[0]) < 500:
+            dr.line([a_, b_], fill=(70, 70, 74) if r["kind"] == "street" else (60, 56, 52), width=1 if r["kind"] == "street" else 2)
+for p_ in PARTS:
+    if "w" in p_:
+        x_, y_ = ll_px(p_["d"])
+        dr.rectangle([x_ - 0.8, y_ - 0.8, x_ + 0.8, y_ + 0.8], fill=(236, 230, 220))
+sq = Image.new("RGB", (2048, 2048), (8, 14, 28))
+sq.paste(img, (0, 512))
+sq.save(os.path.join(PUB, "planet_map.jpg"), quality=86)
+
+# ----------------------------------------------------------------------------------------------
 # write
 # ----------------------------------------------------------------------------------------------
 print("write...")
@@ -888,8 +1007,8 @@ img[..., 1] = q & 255
 Image.fromarray(img).save(os.path.join(PUB, "heights.png"), optimize=True)
 pois = [dict(id=p[0], name=p[1], d=[round(float(v), 6) for v in d3(p[2], p[3])], lon=p[2], lat=p[3], r=p[4], tier=p[5], desc=p[6]) for p in POIS]
 world = dict(version=3, R=R, N=N, hmin=HMIN, hmax=HMAX, faces=FACES, palette=[dict(c=c, k=k) for c, k in PALETTE], pois=pois,
-             roads=ROADS3, bridges=BRIDGES, junctions=JUNCTIONS, citymesh=CITYMESH, parts=PARTS, loot=LOOT, trees=TREES,
-             lava=dict(d=[round(float(v), 6) for v in d3(58, 52)], y=413.8 - 44, r=70))
+             roads=ROADS3, bridges=BRIDGES, junctions=JUNCTIONS, citymesh=CITYMESH, parts=PARTS, loot=LOOT, trees=TREES, bosses=BOSSES, vehicles=VEHICLES,
+             lava=dict(d=[round(float(v), 6) for v in d3(58, 52)], y=round(G['RIM'] - 44, 2), r=70))
 with open(os.path.join(PUB, "planet.json"), "w") as f:
     json.dump(world, f, separators=(",", ":"))
 print(json.dumps(dict(parts=len(PARTS), roads=len(ROADS3), bridges=len(BRIDGES), trees=len(TREES), loot=len(LOOT),
