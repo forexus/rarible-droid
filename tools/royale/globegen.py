@@ -119,6 +119,7 @@ POIS = [
     ("mintbay", "Mint Bay", -48, 36, 230, 1, "Fishing village on the north shore."),
     ("lighthouse", "Lighthouse Point", -100, 40, 200, 2, "Climb the lighthouse for a rare chest."),
     ("frost", "Frost Peak", -20, 74, 220, 4, "Ice station near the north pole. Legendary cache."),
+    ("cuenca", "Cuenca", -58, -42, 560, 2, "Colonial Andes city on a real street plan (OpenStreetMap)."),
 ]
 PD = {p[0]: p for p in POIS}
 
@@ -127,6 +128,7 @@ CAPS = [
     (2, 2, 900), (-18, -16, 620), (6, -26, 700), (22, 22, 650), (30, 42, 560), (55, 50, 620), (84, 34, 420),
     (110, 6, 760), (100, -22, 640), (132, -20, 600), (158, -40, 430), (-150, -18, 520), (-125, -46, 200),
     (-72, 12, 720), (-50, 34, 520), (-100, 40, 420), (-20, 74, 520), (168, 18, 0),
+    (-58, -42, 900),
 ]
 CAPSULES = [
     ([(0, 4), (24, 30), (40, 46), (58, 52)], 300),          # northern mountain arm
@@ -138,13 +140,15 @@ CAPSULES = [
     ([(-10, 40), (-20, 60), (-20, 74)], 200),                # ridge north to the frost peak
     ([(160, -40), (-178, -33), (-162, -24), (-150, -18)], 150),  # island chain: cove -> resort (walk all the way round)
     ([(-100, 40), (-118, 26), (-136, 6), (-150, -18)], 150),     # cape chain: lighthouse -> resort
+    ([(-18, -16), (-34, -28), (-50, -38)], 260),                 # south-west: Port Town -> Cuenca valley
 ]
 # water carved back: fjord (sea inlet) and the city canal
 FJORD = [(146, -46), (138, -36), (130, -28), (128, -20), (128, -14)]
 CANAL = [(-30, 3), (-14, 4), (14, 4), (24, 6)]
 # mountain ridges (polyline, height)
 RIDGES = [([(-6, 30), (14, 40), (26, 40), (40, 46), (52, 52)], 260), ([(100, 20), (118, 24), (130, 14)], 120),
-          ([(-90, 18), (-72, 22), (-60, 30)], 110), ([(-26, 62), (-20, 74), (-12, 80)], 200)]
+          ([(-90, 18), (-72, 22), (-60, 30)], 110), ([(-26, 62), (-20, 74), (-12, 80)], 200),
+          ([(-40, -62), (-58, -68), (-80, -60), (-88, -44)], 240)]  # the Andes wall behind Cuenca
 
 def terrain_at(P):
     """terrain height (m above sea level) for unit directions P (...,3); also returns the land field"""
@@ -180,6 +184,9 @@ def terrain_at(P):
     dang = gdist(P, d3(96, -24))
     k = np.clip(1 - (dang - 560) / 170, 0, 1)
     hgt = hgt * (1 - k) + 24 * k
+    dcu = gdist(P, d3(-58, -42))
+    k = np.clip(1 - (dcu - 680) / 170, 0, 1)
+    hgt = hgt * (1 - k) + 30 * k
     k = k * 0
     hgt = hgt * (1 - k) + 7 * k
     beach = np.clip(field / 30, 0, 1)
@@ -271,7 +278,8 @@ EDGES = [("city", "port"), ("city", "farms"), ("port", "farms"), ("city", "ridge
          ("observatory", "volcano"), ("volcano", "radar"), ("radar", "ashfall"), ("farms", "gasworks"),
          ("gasworks", "ashfall"), ("ashfall", "falls"), ("gasworks", "bridge"), ("bridge", "cove"), ("falls", "bridge"),
          ("city", "temple"), ("temple", "mintbay"), ("mintbay", "lighthouse"), ("ridge", "frost"), ("mintbay", "frost"),
-         ("cove", "resort"), ("resort", "lighthouse"), ("resort", "smuggler")]
+         ("cove", "resort"), ("resort", "lighthouse"), ("resort", "smuggler"),
+         ("port", "cuenca"), ("farms", "cuenca")]
 ROADS = []
 for a, b in EDGES:
     pa, pb = PD[a], PD[b]

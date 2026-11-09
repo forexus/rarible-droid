@@ -166,7 +166,7 @@ def to_lonlat(v):
 
 # --- real street plans from OpenStreetMap (tools/royale/osm_city.py): Rarible City + Angren ---
 CITIES = []
-for poi_id, fname, pad in [("city", "city_osm.json", 7.0), ("gasworks", "angren_osm.json", 24.0)]:
+for poi_id, fname, pad in [("city", "city_osm.json", 7.0), ("gasworks", "angren_osm.json", 24.0), ("cuenca", "cuenca_osm.json", 30.0)]:
     osm = json.load(open(os.path.join(ROOT, "out", fname)))
     c = d3(PD[poi_id][2], PD[poi_id][3])
     CITIES.append(dict(poi=poi_id, d=c, osm=osm, R=osm["radius"], pad=pad, rects=[],
@@ -494,6 +494,11 @@ def style_part(part, style):
 def choose(cty, x, z):
     r = math.hypot(x, z) / cty["R"]
     u = rng.random()
+    if cty["poi"] == "cuenca":  # Cuenca: colonial courtyard houses with tile roofs, churches, a few modern blocks
+        if u < 0.5: return "townhouse", rng.choice([2, 2, 3]), "house"
+        if u < 0.72: return "shop", rng.choice([2, 2, 3]), "shop"
+        if u < 0.9: return "apartment", rng.choice([3, 4, 5]), rng.choice(["plaster", "plaster", "brick"])
+        return "office", rng.randint(4, 8), rng.choice(["modern", "glass"])
     if cty["poi"] == "gasworks":  # Angren: a Soviet mining town
         if u < 0.5: return "apartment", rng.choice([4, 5, 5, 5, 9]), "panel"
         if u < 0.72: return "shop", rng.choice([1, 2, 2]), "shop"
@@ -540,7 +545,7 @@ def kit_pick(cty, kind, fl, xz):
             names = [m for m in KITS if m["pack"] == "metro" and m["h"] < 21]
         k = rng.uniform(1.0, 1.3)
     else:
-        if kind == "warehouse" and u < 0.9:
+        if cty["poi"] == "gasworks" and kind == "warehouse" and u < 0.9:
             names = [m for m in KITS if m["pack"] == "industrial" and m["w"] < 50 and m["d"] < 50 and "Cooling" not in m["name"]]
         k = rng.uniform(0.75, 0.95)
     if not names:
@@ -556,7 +561,7 @@ def build_city(cty):
     CITY = cty["d"]
     poi = cty["poi"]
     avoid = [rect(b["c"][0], b["c"][1], b["w"], b["d"], b["ang"]) for b in cty["osm"]["buildings"]]
-    S = Streets(cty["roads"], cty["gates"], cty["R"], rng, avoid=avoid, cut_area=9000 if poi == "city" else 7000)
+    S = Streets(cty["roads"], cty["gates"], cty["R"], rng, avoid=avoid, cut_area={"city": 9000, "gasworks": 7000}.get(poi, 6000))
     cty["streets"] = S
     rects, grid = [], {}
 
@@ -635,7 +640,9 @@ def build_city(cty):
         elif bd_["kind"] == "shop":
             kind, style = "shop", "shop"
         else:
-            kind, style = "apartment", rng.choice(["panel", "brick", "plaster"] if poi == "city" else ["panel", "panel", "plaster"])
+            kind, style = "apartment", rng.choice(["panel", "brick", "plaster"] if poi == "city" else ["panel", "panel", "plaster"] if poi == "gasworks" else ["plaster", "plaster", "brick"])
+            if poi == "cuenca" and fl <= 3:
+                kind, style = "townhouse", "house"
         if w * d > 1400 and fl <= 4:
             style = "modern"
         put(x, z, w, d, yaw, kind, max(1, min(fl, 24)), style)
@@ -643,7 +650,7 @@ def build_city(cty):
 
     # 2) perimeter blocks: buildings shoulder to shoulder along every street, fronts to the sidewalk
     fill = 0
-    cap = 720 if poi == "city" else 380
+    cap = {"city": 720, "gasworks": 380}.get(poi, 650)
     for blk in sorted(polys(S.blocks), key=lambda p: -p.area):
         if blk.area < 140 or fill >= cap:
             continue
@@ -698,7 +705,10 @@ def build_city(cty):
                 w, d = rng.uniform(30, 54), rng.uniform(12, 13.5)
                 xx, zz = x + rng.uniform(-5, 5), z + rng.uniform(-5, 5)
                 if fits(rect(xx, zz, w, d, yaw), 5.0):
-                    put(xx, zz, w, d, yaw, "apartment", rng.choice([5, 5, 9, 9, 12] if poi == "city" else [4, 5, 5]), "panel")
+                    if poi == "cuenca":
+                        put(xx, zz, min(w, 24), d, yaw, "apartment", rng.choice([3, 4]), "plaster")
+                    else:
+                        put(xx, zz, w, d, yaw, "apartment", rng.choice([5, 5, 9, 9, 12] if poi == "city" else [4, 5, 5]), "panel")
                     slabs += 1
     cty["rects"] = rects
     print(f"  {poi}: {len(S.new_streets)} new streets, {len(S.junctions)} junctions")

@@ -798,7 +798,7 @@ if __name__ == "__main__":
     for i, p in enumerate(P["parts"]):
         if "style" not in p or "w" not in p:
             continue
-        g = p.get("poi") if p.get("poi") in ("city", "gasworks") else "rural"
+        g = p.get("poi") if p.get("poi") in [c["poi"] for c in P.get("citymesh", [])] else "rural"
         if g != "rural":  # split each city into quadrants: smaller files that stream in one by one
             cm = next(c for c in P["citymesh"] if c["poi"] == g)
             cd = np.array(cm["d"])
