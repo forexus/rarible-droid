@@ -199,7 +199,7 @@ for i, p in enumerate(pieces):
         q, k = trim[(i, -1)]
         pts = pts[: len(pts) - k] + [q]
     if len(pts) >= 2:
-        roads.append(dict(cls=p["cls"], w=p["w"], oneway=p["oneway"], name=p["name"], pts=pts, a=p["nodes"][0], b=p["nodes"][-1],
+        roads.append(dict(cls=p["cls"], w=p["w"], oneway=p["oneway"], name=p["name"], pts=pts, full=[gpt(n) for n in p["nodes"]], a=p["nodes"][0], b=p["nodes"][-1],
                           exit=[int(not inside(p["nodes"][0])), int(not inside(p["nodes"][-1]))]))
 
 # gates: every street end that leaves the circle (the planet generator keeps the ones it connects)

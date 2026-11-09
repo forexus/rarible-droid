@@ -3,7 +3,7 @@
 import * as THREE from "three";
 import { architectureMaterial, cut, NOISE_GLSL, stylized } from "../world/materials";
 import { roadTexture, Writer } from "../world/architecture";
-import { boulder, foliageMaterial, jungleTree, leafyPlant, palm, swayShader, type Kind } from "../world/vegetation";
+import { boulder, broadleafTree, foliageMaterial, jungleTree, leafyPlant, palm, swayShader, type Kind } from "../world/vegetation";
 import { barkTex, frondTex, leafTex, rockTex } from "../world/textures";
 import { SUN_DIR } from "../world/environment";
 import { shared } from "../world/materials";
@@ -248,7 +248,7 @@ export function roadsMesh(P: Planet) {
   const up = new THREE.Vector3(), t = new THREE.Vector3(), side = new THREE.Vector3(), c = new THREE.Vector3();
   let ri = 0;
   for (const r of P.data.roads) {
-    if (r.kind === "street" && P.data.decals?.length) continue; // city streets are painted into the decals
+    if (r.kind === "street" && (P.data.decals?.length || r.mesh)) continue; // city streets come as decals or Blender meshes
     const pos: number[] = [], uv: number[] = [], idx: number[] = [];
     let dist = 0;
     const pts = r.pts.map((p) => new THREE.Vector3(p[0], p[1], p[2]).multiplyScalar(P.R + p[3] + 0.18));
@@ -280,7 +280,7 @@ export function roadsMesh(P: Planet) {
   {
     const pos: number[] = [], idx: number[] = [], uv: number[] = [];
     const cc = new THREE.Vector3(), q = new THREE.Vector3();
-    for (const j of P.data.decals?.length ? [] : P.data.junctions ?? []) {
+    for (const j of P.data.decals?.length || P.data.citymesh?.length ? [] : P.data.junctions ?? []) {
       cc.set(j.c[0], j.c[1], j.c[2]).normalize().multiplyScalar(P.R + j.y + 0.2);
       const base = pos.length / 3;
       pos.push(cc.x, cc.y, cc.z);
@@ -416,6 +416,7 @@ export class PlanetParts {
     const mat = planetArchMaterial();
     const buckets = new Map<string, number[]>();
     P.data.parts.forEach((p, i) => {
+      if (p.kit) return; // drawn by CityMeshes
       // bucket by coarse direction so distant groups can be hidden
       const k = `${Math.round(p.d[0] * 12)},${Math.round(p.d[1] * 12)},${Math.round(p.d[2] * 12)}`;
       let b = buckets.get(k);
@@ -509,18 +510,18 @@ export class PlanetTrees {
   readonly group = new THREE.Group();
   private cells: { center: THREE.Vector3; meshes: THREE.InstancedMesh[] }[] = [];
   constructor(P: Planet) {
-    const kinds: Kind[] = [palm(), jungleTree(), leafyPlant(), boulder()];
+    const kinds: Kind[] = [palm(), jungleTree(), leafyPlant(), boulder(), broadleafTree()];
     const barkMat = stylized({ map: barkTex(), vertexColors: true, roughness: 0.95 });
     barkMat.onBeforeCompile = (s) => swayShader(s, 0.02, 0);
     const rockMat = stylized({ map: rockTex(), vertexColors: true, roughness: 0.92 });
     const mats: [THREE.Material | null, THREE.Material | null][] = [
-      [barkMat, foliageMaterial(frondTex(), 0.03, 0)], [barkMat, foliageMaterial(leafTex(), 0.03, 0)], [null, foliageMaterial(leafTex(), 0.03, 0)], [rockMat, null],
+      [barkMat, foliageMaterial(frondTex(), 0.03, 0)], [barkMat, foliageMaterial(leafTex(), 0.03, 0)], [null, foliageMaterial(leafTex(), 0.03, 0)], [rockMat, null], [barkMat, foliageMaterial(leafTex(), 0.02, 0)],
     ];
     const buckets = new Map<string, number[][]>();
     P.data.trees.forEach((t, i) => {
       const k = `${Math.round(t[0] * 20)},${Math.round(t[1] * 20)},${Math.round(t[2] * 20)}`;
       let b = buckets.get(k);
-      if (!b) buckets.set(k, (b = [[], [], [], []]));
+      if (!b) buckets.set(k, (b = [[], [], [], [], []]));
       b[t[3]]?.push(i);
     });
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), qy = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(), d = new THREE.Vector3();

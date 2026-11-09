@@ -421,7 +421,8 @@ def add_building(spec, dirv, poi, **over):
         b = G["building"](spec, 0.0, 0.0, over.pop("w"), over.pop("d"), over.pop("floors"), CUR["rot"], over.pop("tier"), poi, over.pop("wall"), **over)
     rr = math.hypot(b["w"], b["d"]) / 2
     PARTS.append(dict(kind=spec, poi=poi, d=[round(float(v), 6) for v in d], base=b["base"], top=b["top"], w=b["w"], dd=b["d"], rot=b["rot"],
-                      floors=b["floors"], gable=b.get("gable", False), pad=b.get("pad"),
+                      floors=b["floors"], gable=b.get("gable", False), pad=b.get("pad"), fh=b.get("fh"), dr=b.get("dr"),
+                      gcol=b.get("gcol"), pitch=b.get("pitch", 0),
                       boxes=[[round(float(v), 2) for v in bx[:6]] + [int(bx[6])] for bx in G["BOXES"]],
                       ramps=[[round(float(v), 2) for v in rp[:7]] + [int(rp[7])] for rp in G["RAMPS"]]))
     for l in G["LOOT"]:
@@ -449,108 +450,263 @@ def scatter(poi, n, kinds, radius, tries=3000, center=None):
     return got
 
 
+import sys
+sys.path.insert(0, ROOT)
+from citystreets import Streets, rect, to_json, polys
+from shapely.geometry import Point
+from shapely.geometry.polygon import orient
+from shapely.ops import nearest_points
+G["NO_DECOR"] = True  # balconies, awnings and parapet trims are modelled in Blender now
+
+TINTS = dict(
+    plaster=["#efe3c8", "#f2efe8", "#ecd9a0", "#e8b9a0", "#cfe3d2", "#c9d9e6", "#d9b77a", "#e6cfc0", "#f0e6d0"],
+    panel=["#d8d6d0", "#e0d6c2", "#c8cfd2", "#dcd2c4", "#e4e1da", "#cdd6cf"],
+    brick=["#b5654a", "#9a5a44", "#c27a55", "#d6b98a", "#a8705a"],
+    glass=["#5c7f9e", "#5e8a84", "#3d4a57", "#7a6650", "#6c8fb0", "#4f6e7a"],
+    modern=["#d9d4c9", "#ece9e2", "#cfc6b6", "#e2dccf"],
+    shop=["#efe3c8", "#f2efe8", "#e8b9a0", "#d9b77a", "#cfe3d2", "#ecd9a0", "#e0c8b0"],
+    house=["#f2efe8", "#efe3c8", "#e8b9a0", "#cfe3d2", "#c9d9e6", "#ecd9a0", "#d8c6e0"],
+    warehouse=["#9aa3a6", "#7f8f86", "#a8574a", "#8c96a6", "#b0a58e"],
+    villa=["#f2efe8", "#efe3c8", "#f0e0c8"], rustic=["#8a6a4a", "#7a5a3a", "#9a7a5a"],
+    military=["#7d8264", "#6f7458"], station=["#e8e8e4", "#c9d0d4"],
+)
+STYLE_OF = dict(house="house", cottage="house", townhouse="house", farmhouse="house", villa="villa", shop="shop", apartment="plaster",
+                office="modern", warehouse="warehouse", barn="rustic", hut="rustic", shack="rustic", temple="rustic", barracks="military",
+                hangar="warehouse", watch="military", station="station", tower="glass", hotel="glass", church="villa", lighthouse="villa",
+                observatory="station")
+
+
+def yaw_to_part(cd, d, a):
+    """a yaw measured in the city's tangent plane, re-expressed in the building's own frame"""
+    _, ec, sc = frame(cd)
+    t = math.cos(a) * ec + math.sin(a) * sc
+    ub, eb, sb = frame(d)
+    t = t - (t @ ub) * ub
+    return math.atan2(float(t @ sb), float(t @ eb))
+
+
+def style_part(part, style):
+    part["style"] = style
+    part["tint"] = rng.choice(TINTS.get(style, TINTS["plaster"]))
+    part["seed"] = rng.randrange(1 << 30)
+
+
+def choose(cty, x, z):
+    r = math.hypot(x, z) / cty["R"]
+    u = rng.random()
+    if cty["poi"] == "gasworks":  # Angren: a Soviet mining town
+        if u < 0.5: return "apartment", rng.choice([4, 5, 5, 5, 9]), "panel"
+        if u < 0.72: return "shop", rng.choice([1, 2, 2]), "shop"
+        if u < 0.84: return "warehouse", 1, "warehouse"
+        return "townhouse", rng.choice([2, 3]), "house"
+    if r < 0.4:
+        if u < 0.22: return "tower", rng.randint(10, 22), rng.choice(["glass", "glass", "modern"])
+        if u < 0.45: return "office", rng.randint(5, 9), rng.choice(["modern", "glass", "brick"])
+        if u < 0.78: return "apartment", rng.randint(5, 9), rng.choice(["panel", "brick", "plaster", "modern"])
+        return "shop", rng.choice([2, 3]), "shop"
+    if r < 0.75:
+        if u < 0.55: return "apartment", rng.randint(4, 9), rng.choice(["panel", "panel", "brick", "plaster"])
+        if u < 0.7: return "office", rng.randint(4, 7), rng.choice(["modern", "plaster", "brick"])
+        return "shop", rng.choice([1, 2, 2, 3]), "shop"
+    if u < 0.4: return "apartment", rng.randint(3, 5), rng.choice(["plaster", "brick", "panel"])
+    if u < 0.7: return "townhouse", rng.choice([2, 3, 3]), "house"
+    return "shop", rng.choice([1, 2]), "shop"
+
+
+SIZE = dict(tower=lambda: (rng.uniform(22, 32), rng.uniform(20, 28)), office=lambda: (rng.uniform(20, 36), rng.uniform(14, 20)),
+            apartment=lambda: (rng.uniform(18, 46), rng.uniform(12, 15)), shop=lambda: (rng.uniform(9, 18), rng.uniform(10, 14)),
+            townhouse=lambda: (rng.uniform(8, 10.5), rng.uniform(11, 13)), warehouse=lambda: (rng.uniform(22, 32), rng.uniform(16, 20)))
+
+
+# CityBuilder 3D kits (blender_citybuilder.py): solid landmark buildings that replace some generated ones
+_mp = os.path.join(PUB, "cb_manifest.json")
+KITS = json.load(open(_mp)) if os.path.exists(_mp) else []
+
+
+def kit_pick(cty, kind, fl, xz):
+    if not KITS:
+        return None
+    r = math.hypot(*xz) / cty["R"]
+    u = rng.random()
+    names = None
+    if cty["poi"] == "city":
+        if kind == "tower" and u < 0.85:
+            names = [m for m in KITS if m["pack"] == "metro" and m["h"] >= 58]
+        elif kind == "office" and u < 0.55:
+            names = [m for m in KITS if m["pack"] == "metro" and 25 <= m["h"] < 70]
+        elif kind == "apartment" and r < 0.55 and u < 0.25:
+            names = [m for m in KITS if m["pack"] == "metro" and 25 <= m["h"] < 46]
+        elif kind == "shop" and r < 0.5 and u < 0.35:
+            names = [m for m in KITS if m["pack"] == "metro" and m["h"] < 21]
+        k = rng.uniform(1.0, 1.3)
+    else:
+        if kind == "warehouse" and u < 0.9:
+            names = [m for m in KITS if m["pack"] == "industrial" and m["w"] < 50 and m["d"] < 50 and "Cooling" not in m["name"]]
+        k = rng.uniform(0.75, 0.95)
+    if not names:
+        return None
+    m = rng.choice(names)
+    rot = rng.random() < 0.5
+    mw, md = (m["d"], m["w"]) if rot else (m["w"], m["d"])
+    return dict(name=m["name"], file=m["file"], w=mw * k, d=md * k, H=m["h"] * k, rot=int(rot), k=k)
+
+
 def build_city(cty):
     global CITY
     CITY = cty["d"]
-    # Rarible City: every OpenStreetMap footprint becomes an enterable building, rotated like the real one
-    street_pts = [(offset(CITY, x, z), w) for rd in cty["roads"] for (x, z), w in zip(rd["pts"], [rd["w"]] * len(rd["pts"]))]
-    seg_tree = cKDTree(np.array([q * R for q, _ in street_pts]))
-    OSM_KIND = {"church": "office", "temple": "temple"}
+    poi = cty["poi"]
+    avoid = [rect(b["c"][0], b["c"][1], b["w"], b["d"], b["ang"]) for b in cty["osm"]["buildings"]]
+    S = Streets(cty["roads"], cty["gates"], cty["R"], rng, avoid=avoid, cut_area=9000 if poi == "city" else 7000)
+    cty["streets"] = S
+    rects, grid = [], {}
 
+    def cells(poly, pad=0.0):
+        minx, minz, maxx, maxz = poly.bounds
+        for gx in range(int((minx - pad) // 30), int((maxx + pad) // 30) + 1):
+            for gz in range(int((minz - pad) // 30), int((maxz + pad) // 30) + 1):
+                yield gx, gz
 
-    CITY_RECTS = cty["rects"]  # (cx, cz, w, d, yaw) in the city's tangent plane
+    def overlaps(poly, gap):
+        pg = poly.buffer(gap, join_style="mitre")
+        return any(pg.intersects(q) for c in cells(poly, gap) for q in grid.get(c, ()))
 
+    def fits(poly, gap=1.4):
+        return S.blocks_p.contains(poly) and not overlaps(poly, gap)
 
-    def corners(cx, cz, w, d, yaw, grow=0.0):
-        c, s_ = math.cos(yaw), math.sin(yaw)
-        hw, hd = w / 2 + grow, d / 2 + grow
-        return np.array([[cx + c * x - s_ * z, cz + s_ * x + c * z] for x, z in ((-hw, -hd), (hw, -hd), (hw, hd), (-hw, hd))])
+    def put(x, z, w, d, yaw, kind, floors, style):
+        dd = offset(CITY, x, z)
+        if kind == "tower":
+            add_building("tower", dd, poi, w=w, d=d, floors=floors, tier=2, wall=C["glass"], fh=4.0, helipad=floors > 14, rot=0)
+        else:
+            add_building(kind, dd, poi, w=round(w, 2), d=round(d, 2), floors=floors, rot=0)
+        PARTS[-1]["yaw"] = round(yaw_to_part(CITY, dd, yaw), 4)
+        style_part(PARTS[-1], style)
+        placed[-1] = (dd, math.hypot(w, d) / 2)
+        poly = rect(x, z, w, d, yaw)
+        rects.append(poly)
+        for c in cells(poly):
+            grid.setdefault(c, []).append(poly)
 
+    def put_kit(x, z, w, d, yaw, kit):
+        dd = offset(CITY, x, z)
+        base = cty["pad"] + 0.1
+        H = kit["H"] * 0.96
+        PARTS.append(dict(kind="kit", poi=poi, d=[round(float(v), 6) for v in dd], base=round(base, 2), top=round(base + H, 2), w=round(w, 2), dd=round(d, 2),
+                          floors=max(1, int(H / 3.6)), yaw=round(yaw_to_part(CITY, dd, yaw), 4),
+                          kit=[kit["name"], kit["rot"], round(kit["k"], 4)], model=kit["file"],
+                          boxes=[[0.0, round(base + H / 2, 2), 0.0, round(w, 2), round(H, 2), round(d, 2), C["concrete"]]], ramps=[]))
+        placed.append((dd, math.hypot(w, d) / 2))
+        poly = rect(x, z, w, d, yaw)
+        rects.append(poly)
+        for c in cells(poly):
+            grid.setdefault(c, []).append(poly)
 
-    def rects_overlap(A, B):
-        """separating-axis test for two convex quads"""
-        for P in (A, B):
-            for k in range(4):
-                e = P[(k + 1) % 4] - P[k]
-                n = np.array([-e[1], e[0]])
-                a, b = A @ n, B @ n
-                if a.max() < b.min() or b.max() < a.min():
-                    return False
-        return True
-
-
-    def city_clear(d, w, dp, yaw=0.0):
-        """inside Rarible City: no overlap with streets or any other building (1.5 m gap)"""
-        x, _, z = local_of(CITY, d)
-        A = corners(x, z, w, dp, yaw, 1.5)
-        # streets: every corner and the centre must stay off the carriageway
-        for q in list(A) + [np.array([x, z])]:
-            dd_, ii_ = seg_tree.query(offset(CITY, q[0], q[1]) * R)
-            if dd_ < street_pts[ii_][1] / 2 + 1.0:
-                return False
-        for r_ in CITY_RECTS:
-            if math.hypot(r_[0] - x, r_[1] - z) > (math.hypot(w, dp) + math.hypot(r_[2], r_[3])) / 2 + 3:
-                continue
-            if rects_overlap(A, corners(*r_)):
-                return False
-        return True
-
-
-    def city_add(d, w, dp, yaw):
-        x, _, z = local_of(CITY, d)
-        CITY_RECTS.append((x, z, w, dp, yaw))
-
-
+    # 1) real OpenStreetMap footprints: nudged off the (wider) game streets or shrunk to fit,
+    #    and turned so the front door faces the nearest street
     nb = 0
     for bd_ in sorted(cty["osm"]["buildings"], key=lambda b: -b["w"] * b["d"]):
-        d = offset(CITY, *bd_["c"])
-        w, dp = float(bd_["w"]), float(bd_["d"])
-        if not city_clear(d, w, dp, bd_["ang"]):
+        cx, cz = bd_["c"]
+        ok = None
+        for sc in (1.0, 0.9, 0.8, 0.7):
+            for r_ in (0.0, 2.0, 4.0, 6.5):
+                for k in range(8 if r_ else 1):
+                    a = k * math.pi / 4
+                    x, z = cx + math.cos(a) * r_, cz + math.sin(a) * r_
+                    poly = rect(x, z, bd_["w"] * sc, bd_["d"] * sc, bd_["ang"])
+                    if fits(poly, 1.2):
+                        ok = (x, z, bd_["w"] * sc, bd_["d"] * sc)
+                        break
+                if ok: break
+            if ok: break
+        if not ok:
             continue
-        city_add(d, w, dp, bd_["ang"])
-        k = OSM_KIND.get(bd_["kind"], bd_["kind"])
-        if k not in G["SPECS"]:
-            k = "office"
+        x, z, w, d = ok
+        p_, q_ = nearest_points(Point(x, z), S.asphalt)
+        v = np.array([q_.x - x, q_.y - z])
+        best = max(range(4), key=lambda k: math.sin(bd_["ang"] + k * math.pi / 2) * v[0] - math.cos(bd_["ang"] + k * math.pi / 2) * v[1])
+        yaw = bd_["ang"] + best * math.pi / 2
+        if best % 2:
+            w, d = d, w
         fl = int(bd_["floors"])
         if fl >= 9:
-            add_building("tower", d, cty["poi"], w=w, d=dp, floors=fl, tier=2, wall=rng.choice([C["glass"], C["glass2"], C["glass3"]]), fh=4.0, helipad=fl > 14, rot=0)
+            kind, style = "tower", rng.choice(["glass", "glass", "modern"])
+        elif bd_["kind"] == "office":
+            kind, style = "office", rng.choice(["modern", "glass", "brick"]) if w * d < 1500 or fl > 3 else "modern"
+        elif bd_["kind"] == "shop":
+            kind, style = "shop", "shop"
         else:
-            add_building(k, d, cty["poi"], w=w, d=dp, floors=fl, rot=0)
-        PARTS[-1]["yaw"] = bd_["ang"]
-        placed[-1] = (d, math.hypot(w, dp) / 2)
+            kind, style = "apartment", rng.choice(["panel", "brick", "plaster"] if poi == "city" else ["panel", "panel", "plaster"])
+        if w * d > 1400 and fl <= 4:
+            style = "modern"
+        put(x, z, w, d, yaw, kind, max(1, min(fl, 24)), style)
         nb += 1
-    # fill empty city blocks with street-aligned buildings
+
+    # 2) perimeter blocks: buildings shoulder to shoulder along every street, fronts to the sidewalk
     fill = 0
-    for _ in range(3000):
-        if fill >= (160 if cty['poi'] == 'city' else 90):
-            break
-        a_ = rng.random() * math.tau
-        rr = (cty['R'] - 25) * math.sqrt(rng.random())
-        x, z = math.cos(a_) * rr, math.sin(a_) * rr
-        d = offset(CITY, x, z)
-        k = rng.choice(["apartment", "apartment", "shop", "office", "townhouse"])
-        sp_ = G["SPECS"][k]
-        w, dp = sp_["w"](), sp_["d"]()
-        dd_, ii_ = seg_tree.query(d * R)
-        if dd_ > 70:
-            continue  # leave the big parks open
-        # face the nearest street: yaw from the street's local direction
-        q = street_pts[ii_][0]
-        _, j2 = seg_tree.query(q * R, k=2)
-        q2 = street_pts[j2[1]][0]
-        tx, _, tz = local_of(d, q2)
-        ux, _, uz = local_of(d, q)
-        yaw = math.atan2(tz - uz, tx - ux)
-        # express the yaw in the building's own frame (city frame and building frame differ slightly)
-        if not city_clear(d, w, dp, yaw):
+    cap = 720 if poi == "city" else 380
+    for blk in sorted(polys(S.blocks), key=lambda p: -p.area):
+        if blk.area < 140 or fill >= cap:
             continue
-        city_add(d, w, dp, yaw)
-        add_building(k, d, cty["poi"], w=w, d=dp, rot=0)
-        PARTS[-1]["yaw"] = round(yaw, 4)
-        placed[-1] = (d, math.hypot(w, dp) / 2)
-        fill += 1
-    print(f"  {cty['poi']}: {nb} real buildings + {fill} fillers")
-    cty['seg_tree'], cty['street_pts'] = seg_tree, street_pts
+        ring = list(orient(blk.simplify(1.2), 1).exterior.coords)
+        for p, q in zip(ring[:-1], ring[1:]):
+            p, q = np.array(p), np.array(q)
+            L = float(np.linalg.norm(q - p))
+            if L < 9:
+                continue
+            t = (q - p) / L
+            n = np.array([-t[1], t[0]])
+            if not S.pave_p.contains(Point(*((p + q) / 2))):
+                continue  # this edge is not on a street
+            if not blk.contains(Point(*((p + q) / 2 + n * 1.0))):
+                n = -n
+            yaw = math.atan2(-n[0], n[1])
+            s_ = 0.6
+            while s_ < L - 7 and fill < cap:
+                mid = p + t * (s_ + 5)
+                kind, fl, style = choose(cty, *mid)
+                kit = kit_pick(cty, kind, fl, mid)
+                if kit and kit["w"] <= L - s_ - 0.4:
+                    bw, bd = kit["w"], kit["d"]
+                else:
+                    kit = None
+                    bw, bd = SIZE[kind]()
+                    bw = min(bw, L - s_ - 0.4)
+                if bw < 7.5 and not kit:
+                    break
+                c = p + t * (s_ + bw / 2) + n * (bd / 2 + 0.4)
+                if fits(rect(c[0], c[1], bw, bd, yaw)):
+                    if kit:
+                        put_kit(c[0], c[1], bw, bd, yaw, kit)
+                    else:
+                        put(c[0], c[1], bw, bd, yaw, kind, fl, style)
+                    fill += 1
+                    s_ += bw + rng.uniform(1.5, 3.2)
+                else:
+                    s_ += 2.0
+    # 3) Soviet "mikrorayon" slabs inside the big blocks, with roomy courtyards
+    slabs = 0
+    for blk in polys(S.blocks):
+        if blk.area < 2600:
+            continue
+        mrr = list(blk.minimum_rotated_rectangle.exterior.coords)
+        e0 = np.array(mrr[1]) - np.array(mrr[0])
+        ax = math.atan2(e0[1], e0[0])
+        minx, minz, maxx, maxz = blk.bounds
+        for x in np.arange(minx + 8, maxx - 8, 18):
+            for z in np.arange(minz + 8, maxz - 8, 18):
+                yaw = ax + rng.choice([0, math.pi / 2, math.pi, -math.pi / 2])
+                w, d = rng.uniform(30, 54), rng.uniform(12, 13.5)
+                xx, zz = x + rng.uniform(-5, 5), z + rng.uniform(-5, 5)
+                if fits(rect(xx, zz, w, d, yaw), 5.0):
+                    put(xx, zz, w, d, yaw, "apartment", rng.choice([5, 5, 9, 9, 12] if poi == "city" else [4, 5, 5]), "panel")
+                    slabs += 1
+    cty["rects"] = rects
+    print(f"  {poi}: {len(S.new_streets)} new streets, {len(S.junctions)} junctions")
+    print(f"  {poi}: {sum(1 for q in PARTS if q.get('kit') and q['poi'] == poi)} CityBuilder kit buildings")
+    print(f"  {poi}: {nb} real buildings + {fill} along the streets + {slabs} courtyard slabs")
+    street_pts = [(offset(CITY, x, z), rd["w"]) for L, rd in S.lines for (x, z) in L.segmentize(10).coords]
+    cty["seg_tree"] = cKDTree(np.array([q * R for q, _ in street_pts]))
+    cty["street_pts"] = street_pts
 
 
 for cty in CITIES:
@@ -614,6 +770,11 @@ for r in ROADS3:
                 add_building(k, d, "roadside", w=w, d=dp)
 print(f"  {sum(1 for p in PARTS if p['kind'] not in ('bridge', 'quay'))} buildings, {len(PARTS)} parts")
 
+# every building gets a Blender style (the city ones already have theirs)
+for p_ in PARTS:
+    if "base" in p_ and p_["kind"] not in ("bridge", "quay", "bunker", "kit") and "style" not in p_:
+        style_part(p_, STYLE_OF.get(p_["kind"], "plaster"))
+
 # flatten terrain under every building
 fl = DIRS.reshape(-1, 3)
 ftree = cKDTree(fl * R)
@@ -653,7 +814,7 @@ for c in cand:
     if len(TREES) >= 26000:
         break
     d = fl[c]
-    if any(np.arccos(np.clip(d @ c['d'], -1, 1)) * R < c['R'] + 10 and c['seg_tree'].query(d * R)[0] < 30 for c in CITIES):
+    if any(np.arccos(np.clip(d @ c['d'], -1, 1)) * R < c['R'] + 12 for c in CITIES):
         continue
     h = hflat[c]
     dens = 0.32 + 0.7 * jungle[c] + (0.3 if h < 12 else 0) - (0.35 if h > 220 else 0)
@@ -666,91 +827,44 @@ for c in cand:
     TREES.append([*[round(float(v), 6) for v in jit], typ, round(rng.uniform(0.8, 1.35), 2)])
 for c in cand[::7][:3000]:
     d = fl[c]
-    if any(np.arccos(np.clip(d @ c['d'], -1, 1)) * R < c['R'] + 10 and c['seg_tree'].query(d * R)[0] < 30 for c in CITIES):
+    if any(np.arccos(np.clip(d @ c['d'], -1, 1)) * R < c['R'] + 12 for c in CITIES):
         continue
     TREES.append([*[round(float(v), 6) for v in d], 3, round(rng.uniform(0.7, 1.8), 2)])
 
 # ----------------------------------------------------------------------------------------------
-# city road surfaces: each city's streets are painted into one texture (seamless junctions, twin
-# carriageways merged into avenues, curbs, sidewalks and centre lines) and draped over its flat pad
+# city streets as geometry: markings, lamps, traffic lights and trees, written for blender_city.py
 # ----------------------------------------------------------------------------------------------
-print("city road decals...")
-from PIL import ImageDraw
-from skimage.morphology import skeletonize, disk
-from scipy.ndimage import binary_dilation as _bd
-bdil = lambda m, fp: _bd(m, structure=fp)
-DECALS = []
+print("city streets...")
+CITYMESH = []
 for cty in CITIES:
-    half = cty["R"] + 45
-    px = 0.33
-    n = int(2 * half / px)
-    im = Image.new("L", (n, n), 0)
-    dr = ImageDraw.Draw(im)
-    tp = lambda x, z: ((x + half) / px, (z + half) / px)
-    for rd in cty["roads"]:
-        pts = [tp(x, z) for x, z in rd["pts"]]
-        wpx = max(2, int(round(rd["w"] / px)))
-        dr.line(pts, fill=255, width=wpx, joint="curve")
-        for q in (pts[0], pts[-1]):
-            dr.ellipse([q[0] - wpx / 2, q[1] - wpx / 2, q[0] + wpx / 2, q[1] + wpx / 2], fill=255)
-    for j in cty["osm"]["junctions"]:
-        dr.polygon([tp(x, z) for x, z in j["poly"]], fill=255)
-    # outside roads entering the city: paint their first 60 m so they join the street surface
-    for g in cty["gates"]:
-        if g["used"]:
-            x, z = g["p"]
-            L = math.hypot(x, z) or 1
-            a = tp(x, z)
-            b_ = tp(x / L * (cty["R"] + 40), z / L * (cty["R"] + 40))
-            dr.line([a, b_], fill=255, width=int(11 / px))
-    mask = np.array(im) > 127
-    mask = ndimage.binary_closing(mask, structure=disk(int(3.2 / px)))  # merge medians of twin carriageways
-    mask = ndimage.gaussian_filter(mask.astype(np.float32), sigma=2.2 / px) > 0.5  # smooth the raster staircase and carriageway jogs
-    din_ = ndimage.distance_transform_edt(mask) * px
-    dout_ = ndimage.distance_transform_edt(~mask) * px
-    sk = skeletonize(mask)
-    nb_ = ndimage.convolve(sk.astype(np.uint8), np.ones((3, 3), np.uint8), mode="constant") * sk
-    branch = bdil(nb_ > 3, disk(int(11 / px)))
-    rgba = np.zeros((n, n, 4), np.uint8)
-    noise = (np.random.RandomState(3).rand(n, n) * 14 - 7)
-    base = np.stack([56 + noise, 58 + noise, 63 + noise], -1)
-    rgba[..., :3] = np.clip(base, 0, 255)
-    rgba[..., 3] = np.where(mask, 255, 0)
-    edge = mask & (din_ > 0.45) & (din_ < 0.85)
-    rgba[edge, :3] = (226, 224, 214)
-    wide = bdil(sk & (din_ >= 5.0) & ~branch, disk(1))
-    rgba[wide, :3] = (238, 196, 38)
-    # dashed white lane lines on the widest avenues
-    lane = sk & (din_ >= 7.5) & ~branch
-    side = mask & (np.abs(din_ - np.clip(ndimage.maximum_filter(din_ * sk, size=int(16 / px)) / 2, 3, 99)) < 0.2) & ~branch
-    yy, xx = np.mgrid[0:n, 0:n]
-    dash = ((xx + yy) // int(4 / px)) % 2 == 0
-    walk = (~mask) & (dout_ < 2.6)
-    rgba[walk, :3] = np.clip(np.stack([168 + noise[walk], 166 + noise[walk], 158 + noise[walk]], -1), 0, 255)
-    rgba[walk, 3] = 255
-    curb = (~mask) & (dout_ < 0.35)
-    rgba[curb, :3] = (120, 118, 112)
-    # soft outer edge instead of a pixel staircase
-    rgba[..., 3] = np.clip((2.9 - np.where(mask, -1.0, dout_)) / 0.5, 0, 1) * 255
-    # save as a grid of 1024 px tiles (sharper sampling and lighter on GPU memory than one huge image)
-    T_ = 4
-    tile = int(math.ceil(n / T_))
-    files = []
-    for ti in range(T_):
-        for tj in range(T_):
-            sub = rgba[ti * tile:(ti + 1) * tile, tj * tile:(tj + 1) * tile]
-            pad_ = np.zeros((tile, tile, 4), np.uint8)
-            pad_[: sub.shape[0], : sub.shape[1]] = sub
-            fn = f"{cty['poi']}_roads_{ti}{tj}.webp"
-            Image.fromarray(pad_, "RGBA").save(os.path.join(PUB, fn), quality=90, method=6)
-            files.append(fn)
-    fname = files[0]
-    DECALS.append(dict(poi=cty["poi"], d=[round(float(v), 6) for v in cty["d"]], half=round(half, 2), y=cty["pad"], file=fname,
-                       tiles=T_, tilem=round(tile * px, 3), files=files))
-    print(f"  {fname}: {n}x{n} px")
+    S = cty["streets"]
+    white, yellow, zebra = S.markings()
+    lamps, lights, strees = S.props(cty["rects"])
+    # courtyard trees: open ground inside the blocks, clear of buildings
+    from shapely.prepared import prep as _prep
+    from shapely.ops import unary_union as _uu
+    occ_ = _prep(_uu([r_.buffer(3.0) for r_ in cty["rects"]]))
+    blk = S.blocks.buffer(-2.0)
+    bp_ = _prep(blk)
+    minx, minz, maxx, maxz = blk.bounds
+    ctrees = []
+    for _ in range(int(blk.area / 160)):
+        x, z = rng.uniform(minx, maxx), rng.uniform(minz, maxz)
+        if bp_.contains(Point(x, z)) and not occ_.contains(Point(x, z)):
+            ctrees.append([x, z])
+    for x, z in strees + ctrees:
+        dd = offset(cty["d"], x, z)
+        TREES.append([*[round(float(v), 6) for v in dd], 4, round(rng.uniform(0.8, 1.15), 2)])
+    out = dict(poi=cty["poi"], d=[float(v) for v in cty["d"]], pad=cty["pad"], R=cty["R"],
+               asphalt=to_json(S.asphalt), blocks=to_json(S.blocks.buffer(0.3)), medians=to_json(S.medians), sidewalks=to_json(S.sidewalks),
+               white=to_json(white, 3), yellow=to_json(yellow, 3), zebra=to_json(zebra, 3), lamps=lamps, lights=lights)
+    json.dump(out, open(os.path.join(ROOT, "out", f"{cty['poi']}_streets.json"), "w"))
+    CITYMESH.append(dict(poi=cty["poi"], d=[round(float(v), 6) for v in cty["d"]], pad=cty["pad"], R=round(cty["R"], 2),
+                         streets=f"{cty['poi']}_streets.glb", lamps=lamps, lights=lights))
+    print(f"  {cty['poi']}: {len(lamps)} lamps, {len(lights)} traffic lights, {len(strees)} street + {len(ctrees)} courtyard trees")
 for r in ROADS3:
     if r["kind"] == "street":
-        r["decal"] = 1
+        r["mesh"] = 1
 
 # ----------------------------------------------------------------------------------------------
 # write
@@ -764,7 +878,7 @@ img[..., 1] = q & 255
 Image.fromarray(img).save(os.path.join(PUB, "heights.png"), optimize=True)
 pois = [dict(id=p[0], name=p[1], d=[round(float(v), 6) for v in d3(p[2], p[3])], lon=p[2], lat=p[3], r=p[4], tier=p[5], desc=p[6]) for p in POIS]
 world = dict(version=3, R=R, N=N, hmin=HMIN, hmax=HMAX, faces=FACES, palette=[dict(c=c, k=k) for c, k in PALETTE], pois=pois,
-             roads=ROADS3, bridges=BRIDGES, junctions=JUNCTIONS, decals=DECALS, parts=PARTS, loot=LOOT, trees=TREES,
+             roads=ROADS3, bridges=BRIDGES, junctions=JUNCTIONS, citymesh=CITYMESH, parts=PARTS, loot=LOOT, trees=TREES,
              lava=dict(d=[round(float(v), 6) for v in d3(58, 52)], y=413.8 - 44, r=70))
 with open(os.path.join(PUB, "planet.json"), "w") as f:
     json.dump(world, f, separators=(",", ":"))

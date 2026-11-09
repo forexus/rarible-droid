@@ -55,6 +55,12 @@ export class Patch {
           this.doors.set(boxes.length / 7 - 1, pi);
         }
       });
+      for (const bx of p.deco ?? []) {
+        pf.toWorld(bx[0], bx[1], bx[2], tmp);
+        F.toLocal(tmp, a);
+        boxes.push(a.x, a.y, a.z, bx[3], bx[4], bx[5], 0);
+        yaws.push(yaw);
+      }
       for (const r of p.ramps) {
         pf.toWorld(r[0], r[1], r[2], tmp);
         F.toLocal(tmp, a);

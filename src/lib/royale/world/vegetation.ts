@@ -98,6 +98,37 @@ export function jungleTree(): Kind {
   return { trunk: mergeGeometries(trunk)!, leaves: mergeGeometries(leaves)! };
 }
 
+/** a city street tree (plane / elm): straight trunk, a few limbs, a round crown of leaf cards */
+export function broadleafTree(): Kind {
+  const trunk: THREE.BufferGeometry[] = [];
+  const t = new THREE.CylinderGeometry(0.18, 0.3, 4.2, 7);
+  t.translate(0, 2.1, 0);
+  trunk.push(tint(t, "#a89a88"));
+  for (const [ang, h, tilt] of [[0.3, 3.4, 0.7], [2.3, 3.8, 0.6], [4.2, 3.6, 0.75], [5.4, 4.1, 0.5]]) {
+    const br = new THREE.CylinderGeometry(0.07, 0.13, 2.4, 5);
+    br.translate(0, 1.2, 0);
+    br.rotateZ(tilt);
+    br.rotateY(ang);
+    br.translate(0, h, 0);
+    trunk.push(tint(br, "#a89a88"));
+  }
+  const leaves: THREE.BufferGeometry[] = [];
+  const n = 90;
+  for (let i = 0; i < n; i++) {
+    // points spread over an ellipsoid crown (golden spiral), cards facing outward
+    const yv = 1 - (i / (n - 1)) * 1.7;
+    const r = Math.sqrt(Math.max(0, 1 - yv * yv));
+    const a = i * 2.399;
+    const nx = Math.cos(a) * r, nz = Math.sin(a) * r;
+    const card = new THREE.PlaneGeometry(1.7, 1.5);
+    card.rotateX(-Math.PI / 2 + (Math.random() - 0.5) * 0.9);
+    card.rotateY(-a + Math.random() * 0.6);
+    card.translate(nx * 3.0, 6.2 + yv * 2.3, nz * 3.0);
+    leaves.push(tint(card, ["#ffffff", "#e8f2d8", "#d6e8c0", "#f2f8e6"][i % 4]));
+  }
+  return { trunk: mergeGeometries(trunk)!, leaves: mergeGeometries(leaves)! };
+}
+
 export function leafyPlant(): Kind {
   const leaves: THREE.BufferGeometry[] = [];
   const n = 9;

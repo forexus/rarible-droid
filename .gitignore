@@ -12,3 +12,7 @@ __pycache__/
 *.pyc
 .project_id
 .DS_Store
+
+# CityBuilder 3D conversions are licensed to the owner: keep them out of the repo
+public/royale/planet/cb_*.glb
+public/royale/planet/cb_manifest.json

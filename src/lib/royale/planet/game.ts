@@ -12,6 +12,7 @@ import { Sky, SKY, SUN_DIR } from "../world/environment";
 import { Actor, CHUTE_MAX, moveActor, type MoveInput } from "../game/actor";
 import { loadPlanet, type Planet } from "./data";
 import { Patch, REANCHOR } from "./patch";
+import { CityMeshes } from "./citymesh";
 import { atmosphere, cityDecals, PlanetParts, PlanetTerrain, PlanetTrees, roadsMesh, waterSphere } from "./render";
 
 export type PlanetOptions = { container: HTMLElement; name: string; onProgress?: (p: number, label: string) => void; onExit?: () => void };
@@ -43,6 +44,7 @@ export class PlanetGame {
   terrain!: PlanetTerrain;
   parts!: PlanetParts;
   trees!: PlanetTrees;
+  city: CityMeshes | null = null;
   sky!: Sky;
   water!: { mesh: THREE.Mesh; mat: THREE.ShaderMaterial };
   atmo!: THREE.Mesh;
@@ -98,6 +100,11 @@ export class PlanetGame {
     await tick();
     this.parts = new PlanetParts(P);
     this.scene.add(this.parts.group);
+    if (CityMeshes.has(P)) {
+      this.city = new CityMeshes(P, r.capabilities.getMaxAnisotropy());
+      await this.city.load((p) => prog(0.7 + p * 0.12, "Raising buildings"));
+      this.scene.add(this.city.group);
+    }
     prog(0.82, "Planting trees");
     await tick();
     this.trees = new PlanetTrees(P);
@@ -308,6 +315,7 @@ export class PlanetGame {
       this.lodT = 0.3;
       this.terrain.update(this.camera.position, this.meW);
       this.parts.update(this.meW, Math.min(2200, 900 + alt * 2));
+      this.city?.update(this.camera.position, Math.min(2600, 1100 + alt * 2));
       this.trees.update(this.meW, Math.min(1600, 500 + alt * 2));
     }
     this.envFor(this.up, alt);

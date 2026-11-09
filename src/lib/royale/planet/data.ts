@@ -9,13 +9,19 @@ export type Part = {
   floors?: number; pad?: [number, number] | null; door?: number;
   /** rotation of the building around its up axis (radians, x toward z) */
   yaw?: number;
+  /** Blender model file holding mesh "b<index>" (blender_city.py) */
+  model?: string;
+  /** CityBuilder kit instance: model name, rotated 90 degrees (0/1), uniform scale */
+  kit?: [string, number, number];
+  /** extra colliders that only the model draws (roof gear, chimneys): cx, cy, cz, sx, sy, sz */
+  deco?: number[][];
   /** cx, cy, cz, sx, sy, sz, colour (local frame) */
   boxes: number[][];
   /** ax, ay, az, bx, by, bz, width, colour (local frame) */
   ramps: number[][];
 };
 export type PlanetPoi = { id: string; name: string; d: [number, number, number]; lon: number; lat: number; r: number; tier: number; desc: string };
-export type PlanetRoad = { w: number; kind: string; pts: [number, number, number, number][]; bridge: number[] };
+export type PlanetRoad = { w: number; kind: string; pts: [number, number, number, number][]; bridge: number[]; mesh?: number };
 export type PlanetData = {
   R: number; N: number; hmin: number; hmax: number;
   faces: [number[], number[], number[]][];
@@ -27,6 +33,8 @@ export type PlanetData = {
   junctions: { c: number[]; poly: number[][]; y: number }[];
   /** painted city road surfaces draped over each city pad */
   decals?: { poi: string; d: number[]; half: number; y: number; file: string; tiles?: number; tilem?: number; files?: string[] }[];
+  /** Blender-built cities: street mesh file, lamps [x, z, yaw] and traffic lights [x, z, yaw, arm] in the city plane */
+  citymesh?: { poi: string; d: number[]; pad: number; R: number; streets: string; lamps: number[][]; lights: number[][] }[];
   parts: Part[];
   loot: { part: number; p: number[]; tier: number; kind: number }[];
   /** dx, dy, dz, type, scale */

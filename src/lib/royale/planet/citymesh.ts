@@ -1,0 +1,332 @@
+// The Blender-built cities (tools/royale/blender_city.py): unique building meshes placed in their own frames,
+// street surfaces bent from each city's tangent plane onto the sphere, and instanced lamps / traffic lights.
+import * as THREE from "three";
+import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
+import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
+import { asset, packed } from "../assets";
+import { Frame, type Planet } from "./data";
+
+const TEX = (n: string) => asset(`planet/tex/${n}.webp`);
+
+/** vertex colour tints only where the albedo's alpha says so (plaster yes, window glass no) */
+function maskedTint(m: THREE.MeshStandardMaterial) {
+  m.onBeforeCompile = (s) => {
+    s.fragmentShader = s.fragmentShader.replace(
+      "#include <color_fragment>",
+      `#if defined( USE_COLOR ) && defined( USE_MAP )
+        diffuseColor.rgb *= mix( vec3( 1.0 ), vColor.rgb, sampledDiffuseColor.a );
+        diffuseColor.a = opacity;
+      #elif defined( USE_COLOR )
+        diffuseColor.rgb *= vColor.rgb;
+      #endif`,
+    );
+  };
+  m.customProgramCacheKey = () => "maskedTint";
+  return m;
+}
+
+function makeMaterials(aniso: number) {
+  const loader = new THREE.TextureLoader();
+  const tex = (name: string, srgb: boolean, repeat = true) => {
+    const t = loader.load(TEX(name));
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.anisotropy = aniso;
+    if (repeat) t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.flipY = false;
+    return t;
+  };
+  const set = (name: string, extra: THREE.MeshStandardMaterialParameters = {}, tint = false, repeat = true) => {
+    const orm = tex(`${name}_orm`, false, repeat);
+    const m = new THREE.MeshStandardMaterial({
+      map: tex(`${name}_albedo`, true, repeat), normalMap: tex(`${name}_normal`, false, repeat), roughnessMap: orm, metalnessMap: orm, aoMap: orm,
+      roughness: 1, metalness: 1, vertexColors: true, ...extra,
+    });
+    m.normalScale.set(1, -1);
+    return tint ? maskedTint(m) : m;
+  };
+  const facade = set("facade", { envMapIntensity: 1.1 }, true, false);
+  // the atlas has 64 cells: keep mip blur from bleeding neighbours in, but stay sharp up close
+  const mats: Record<string, THREE.Material> = {
+    facade,
+    trim: set("concrete", {}, true),
+    gravel: set("gravel"),
+    tile: set("tile", {}, true),
+    roofmetal: set("metal", {}, true),
+    awning: set("awning", { side: THREE.DoubleSide }, true),
+    asphalt: set("asphalt", { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 }),
+    paver: set("paver"),
+    curb: set("curb"),
+    grass: set("grass"),
+    metal: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.45, metalness: 0.55 }),
+    paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
+    glass: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.05, metalness: 0.8 }),
+    wood: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }),
+  };
+  const glow = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: "#ffffff", emissiveIntensity: 1.6 });
+  glow.onBeforeCompile = (s) => {
+    s.fragmentShader = s.fragmentShader.replace("#include <emissivemap_fragment>", "totalEmissiveRadiance *= vColor.rgb;");
+  };
+  mats.glow = glow;
+  const sign = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, emissive: "#ffffff", emissiveIntensity: 0.9 });
+  sign.onBeforeCompile = glow.onBeforeCompile;
+  mats.sign = sign;
+  return mats;
+}
+
+type Chunk = { center: THREE.Vector3; radius: number; meshes: THREE.Mesh[] };
+
+export class CityMeshes {
+  readonly group = new THREE.Group();
+  private chunks: Chunk[] = [];
+  private mats: Record<string, THREE.Material>;
+  /** parts that have a Blender model */
+  readonly modelled = new Set<number>();
+
+  constructor(private P: Planet, aniso = 8) {
+    this.mats = makeMaterials(aniso);
+  }
+
+  static has(P: Planet) {
+    return !!P.data.citymesh?.length;
+  }
+
+  async load(onProgress?: (p: number) => void) {
+    const P = this.P;
+    const draco = new DRACOLoader().setDecoderPath(asset("draco/"));
+    if (packed) draco.setDecoderConfig({ type: "js" });
+    const loader = new GLTFLoader().setDRACOLoader(draco);
+    const url = (f: string) => asset("planet/" + (packed ? f + ".json" : f));
+    const files = new Map<string, number[]>();
+    P.data.parts.forEach((p, i) => {
+      if (!p.model) return;
+      let l = files.get(p.model);
+      if (!l) files.set(p.model, (l = []));
+      l.push(i);
+    });
+    const jobs: (() => Promise<void>)[] = [];
+    for (const [file, ids] of files)
+      jobs.push(() => loader.loadAsync(url(file)).then((g) => (file.startsWith("cb_") ? this.addKits(g.scene, ids) : this.addBuildings(g.scene, ids))));
+    for (const cm of P.data.citymesh ?? []) jobs.push(() => loader.loadAsync(url(cm.streets)).then((g) => this.addStreets(g.scene, cm)));
+    jobs.push(() => loader.loadAsync(url("props.glb")).then((g) => this.addProps(g.scene)));
+    let done = 0;
+    await Promise.all(
+      jobs.map((j) =>
+        j()
+          .catch((e) => console.warn("[city] load failed", e))
+          .finally(() => onProgress?.(++done / jobs.length)),
+      ),
+    );
+    draco.dispose();
+  }
+
+  private matFor(m: THREE.Material | THREE.Material[]) {
+    const name = (Array.isArray(m) ? m[0] : m).name;
+    return this.mats[name] ?? this.mats.trim;
+  }
+
+  private collect(root: THREE.Object3D, name: string) {
+    const node = root.getObjectByName(name);
+    const out: THREE.Mesh[] = [];
+    node?.traverse((o) => {
+      if ((o as THREE.Mesh).isMesh) out.push(o as THREE.Mesh);
+    });
+    return out;
+  }
+
+  private emit(byMat: Map<THREE.Material, THREE.BufferGeometry[]>, center: THREE.Vector3, radius: number, shadows = true) {
+    const meshes: THREE.Mesh[] = [];
+    for (const [mat, geos] of byMat) {
+      const g = mergeGeometries(geos, false);
+      geos.forEach((x) => x.dispose());
+      if (!g) continue;
+      g.computeBoundingSphere();
+      const m = new THREE.Mesh(g, mat);
+      m.castShadow = shadows && mat !== this.mats.paint && mat !== this.mats.asphalt;
+      m.receiveShadow = true;
+      m.matrixAutoUpdate = false;
+      this.group.add(m);
+      meshes.push(m);
+    }
+    this.chunks.push({ center, radius, meshes });
+  }
+
+  private addBuildings(root: THREE.Object3D, ids: number[]) {
+    const P = this.P;
+    const f = new Frame();
+    const m4 = new THREE.Matrix4();
+    const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+    const center = new THREE.Vector3();
+    let n = 0;
+    for (const i of ids) {
+      const p = P.data.parts[i];
+      const meshes = this.collect(root, `b${i}`);
+      if (!meshes.length) continue;
+      f.set(new THREE.Vector3(p.d[0], p.d[1], p.d[2]), P.R, p.yaw ?? 0);
+      f.matrix(m4);
+      center.add(f.o);
+      n++;
+      for (const me of meshes) {
+        const g = me.geometry.clone();
+        g.applyMatrix4(m4);
+        const mat = this.matFor(me.material);
+        let l = byMat.get(mat);
+        if (!l) byMat.set(mat, (l = []));
+        l.push(g);
+      }
+      this.modelled.add(i);
+    }
+    if (!n) return;
+    center.divideScalar(n);
+    let radius = 0;
+    for (const i of ids) {
+      const d = P.data.parts[i].d;
+      radius = Math.max(radius, center.distanceTo(new THREE.Vector3(d[0], d[1], d[2]).multiplyScalar(P.R)) + 80);
+    }
+    this.emit(byMat, center, radius);
+  }
+
+  /** CityBuilder kit buildings: one InstancedMesh per model primitive, placed and scaled per part */
+  private addKits(root: THREE.Object3D, ids: number[]) {
+    const P = this.P;
+    const f = new Frame();
+    const byModel = new Map<string, THREE.Matrix4[]>();
+    const center = new THREE.Vector3();
+    const t = new THREE.Matrix4(), r = new THREE.Matrix4(), sc = new THREE.Matrix4();
+    for (const i of ids) {
+      const p = P.data.parts[i];
+      if (!p.kit) continue;
+      const [name, rot, k] = p.kit;
+      f.set(new THREE.Vector3(p.d[0], p.d[1], p.d[2]), P.R, p.yaw ?? 0);
+      const m = f.matrix(new THREE.Matrix4()).multiply(t.makeTranslation(0, p.base ?? 0, 0)).multiply(r.makeRotationY(rot ? Math.PI / 2 : 0)).multiply(sc.makeScale(k, k, k));
+      let l = byModel.get(name);
+      if (!l) byModel.set(name, (l = []));
+      l.push(m);
+      center.add(f.o);
+      this.modelled.add(i);
+    }
+    if (!byModel.size) return;
+    center.divideScalar(ids.length);
+    const meshes: THREE.Mesh[] = [];
+    for (const [name, mats] of byModel) {
+      for (const me of this.collect(root, name)) {
+        const mat = me.material as THREE.MeshStandardMaterial;
+        mat.envMapIntensity = 1.0;
+        const im = new THREE.InstancedMesh(me.geometry, mat, mats.length);
+        mats.forEach((m, k) => im.setMatrixAt(k, m));
+        im.castShadow = im.receiveShadow = true;
+        im.computeBoundingSphere();
+        this.group.add(im);
+        meshes.push(im);
+      }
+    }
+    this.chunks.push({ center, radius: 900, meshes });
+  }
+
+  /** city tangent plane -> sphere (exponential map), normals rotated with the surface */
+  private bender(cm: { d: number[] }) {
+    const R = this.P.R;
+    const up = new THREE.Vector3(cm.d[0], cm.d[1], cm.d[2]).normalize();
+    const f = new Frame(up, R);
+    const t = new THREE.Vector3(), d = new THREE.Vector3(), q = new THREE.Quaternion(), v = new THREE.Vector3();
+    return {
+      up, f,
+      dir(x: number, z: number, out: THREE.Vector3) {
+        t.copy(f.e).multiplyScalar(x).addScaledVector(f.s, z);
+        const L = t.length();
+        if (L < 1e-6) return out.copy(up);
+        const a = L / R;
+        return out.copy(up).multiplyScalar(Math.cos(a)).addScaledVector(t, Math.sin(a) / L);
+      },
+      bend(g: THREE.BufferGeometry) {
+        const pos = g.getAttribute("position") as THREE.BufferAttribute;
+        const nor = g.getAttribute("normal") as THREE.BufferAttribute | undefined;
+        const P2 = new Float32Array(pos.count * 3), N2 = new Float32Array(pos.count * 3);
+        for (let k = 0; k < pos.count; k++) {
+          const x = pos.getX(k), y = pos.getY(k), z = pos.getZ(k);
+          this.dir(x, z, d);
+          P2[k * 3] = d.x * (R + y); P2[k * 3 + 1] = d.y * (R + y); P2[k * 3 + 2] = d.z * (R + y);
+          q.setFromUnitVectors(up, d);
+          if (nor) v.set(0, 0, 0).addScaledVector(f.e, nor.getX(k)).addScaledVector(f.u, nor.getY(k)).addScaledVector(f.s, nor.getZ(k)).applyQuaternion(q);
+          else v.copy(d);
+          N2[k * 3] = v.x; N2[k * 3 + 1] = v.y; N2[k * 3 + 2] = v.z;
+        }
+        g.setAttribute("position", new THREE.BufferAttribute(P2, 3));
+        g.setAttribute("normal", new THREE.BufferAttribute(N2, 3));
+      },
+    };
+  }
+
+  private addStreets(root: THREE.Object3D, cm: { d: number[]; R: number }) {
+    const B = this.bender(cm);
+    // group the 120 m tiles into ~4 chunks by quadrant so distant ones can be hidden
+    const quads = new Map<string, Map<THREE.Material, THREE.BufferGeometry[]>>();
+    root.traverse((o) => {
+      const me = o as THREE.Mesh;
+      if (!me.isMesh) return;
+      const g = me.geometry.clone();
+      me.updateWorldMatrix(true, false);
+      g.applyMatrix4(me.matrixWorld);
+      g.computeBoundingBox();
+      const c = g.boundingBox!.getCenter(new THREE.Vector3());
+      B.bend(g);
+      const key = `${c.x > 0 ? 1 : 0}${c.z > 0 ? 1 : 0}`;
+      let byMat = quads.get(key);
+      if (!byMat) quads.set(key, (byMat = new Map()));
+      const mat = this.matFor(me.material);
+      let l = byMat.get(mat);
+      if (!l) byMat.set(mat, (l = []));
+      l.push(g);
+    });
+    for (const [key, byMat] of quads) {
+      const qx = key[0] === "1" ? 1 : -1, qz = key[1] === "1" ? 1 : -1;
+      const c = B.dir(qx * cm.R * 0.5, qz * cm.R * 0.5, new THREE.Vector3()).multiplyScalar(this.P.R);
+      this.emit(byMat, c, cm.R * 0.8 + 60, false);
+    }
+  }
+
+  private addProps(root: THREE.Object3D) {
+    const P = this.P;
+    const proto = (name: string) => this.collect(root, name).map((m) => ({ geo: m.geometry, mat: this.matFor(m.material) }));
+    const lamp = proto("lamp"), pole = proto("tl_pole"), arm = proto("tl_arm"), head = proto("tl_head");
+    const m4 = new THREE.Matrix4(), s = new THREE.Matrix4(), e = new THREE.Vector3(), up = new THREE.Vector3(), so = new THREE.Vector3(), d = new THREE.Vector3(), pos = new THREE.Vector3();
+    for (const cm of P.data.citymesh ?? []) {
+      const B = this.bender(cm);
+      const y = cm.pad + 0.17;
+      const place = (x: number, z: number, yaw: number) => {
+        B.dir(x, z, d);
+        up.copy(d);
+        // yaw is measured in the city's tangent plane; carry that direction over to this point
+        e.copy(B.f.e).multiplyScalar(Math.cos(yaw)).addScaledVector(B.f.s, Math.sin(yaw));
+        e.addScaledVector(up, -e.dot(up)).normalize();
+        so.copy(e).cross(up);
+        pos.copy(d).multiplyScalar(P.R + y);
+        return m4.makeBasis(e, up, so).setPosition(pos);
+      };
+      const inst = (parts: { geo: THREE.BufferGeometry; mat: THREE.Material }[], mats: THREE.Matrix4[]) => {
+        if (!mats.length) return;
+        const meshes: THREE.Mesh[] = [];
+        for (const { geo, mat } of parts) {
+          const im = new THREE.InstancedMesh(geo, mat, mats.length);
+          mats.forEach((mm, k) => im.setMatrixAt(k, mm));
+          im.castShadow = true;
+          im.computeBoundingSphere();
+          this.group.add(im);
+          meshes.push(im);
+        }
+        this.chunks.push({ center: B.up.clone().multiplyScalar(P.R), radius: cm.R + 80, meshes });
+      };
+      inst(lamp, cm.lamps.map(([x, z, yaw]) => place(x, z, yaw).clone()));
+      inst(pole, cm.lights.map(([x, z, yaw]) => place(x, z, yaw).clone()));
+      inst(arm, cm.lights.map(([x, z, yaw, l]) => place(x, z, yaw).clone().multiply(s.makeScale(l, 1, 1))));
+      inst(head, cm.lights.map(([x, z, yaw, l]) => place(x, z, yaw).clone().multiply(s.makeTranslation(l, 0, 0))));
+    }
+  }
+
+  update(cam: THREE.Vector3, viewDist: number) {
+    for (const c of this.chunks) {
+      const dd = c.center.distanceTo(cam) - c.radius;
+      for (const m of c.meshes) m.visible = dd < viewDist;
+    }
+  }
+}

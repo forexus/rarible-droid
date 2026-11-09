@@ -691,15 +691,15 @@ def building(kind, x, z, w, d, floors, rot, tier, poi_id, wall, slab=C["floor"],
             if yb - ya > 0.2:
                 b.box(-w / 2, ya, -hz, -w / 2 + T, yb, hz, wall)
                 b.box(w / 2 - T, ya, -hz, w / 2, yb, hz, wall)
-    elif trim is not None:
+    elif trim is not None and not globals().get("NO_DECOR"):
         y0, y1 = top + 1.1, top + 1.35
         b.box(-w / 2 - 0.15, y0, -d / 2 - 0.15, w / 2 + 0.15, y1, -d / 2 + T + 0.05, trim)
         b.box(-w / 2 - 0.15, y0, d / 2 - T - 0.05, w / 2 + 0.15, y1, d / 2 + 0.15, trim)
         b.box(-w / 2 - 0.15, y0, -d / 2 + T + 0.05, -w / 2 + T + 0.05, y1, d / 2 - T - 0.05, trim)
         b.box(w / 2 - T - 0.05, y0, -d / 2 + T + 0.05, w / 2 + 0.15, y1, d / 2 - T - 0.05, trim)
-    if awning is not None:  # shop-front awning over the door
+    if awning is not None and not globals().get("NO_DECOR"):  # shop-front awning over the door
         b.box(-w / 2 + 0.5, dh + 0.25, -d / 2 - 2.2, w / 2 - 0.5, dh + 0.45, -d / 2, awning)
-    if balcony and floors > 2:
+    if balcony and floors > 2 and not globals().get("NO_DECOR"):
         for k in range(1, floors):
             if k % 2 == 0:
                 continue
@@ -731,7 +731,9 @@ def building(kind, x, z, w, d, floors, rot, tier, poi_id, wall, slab=C["floor"],
         pad = [round(v, 2) for v in b.world(pcx, 0)]
     BUILDINGS.append(dict(id=len(BUILDINGS), kind=kind, poi=poi_id, x=round(x, 2), z=round(z, 2), w=w, d=d,
                           rot=rot, floors=floors, fh=fh, base=round(base, 2), top=round(base + top, 2),
-                          b0=b.b0, b1=len(BOXES), r0=b.r0, r1=len(RAMPS), pad=pad, gable=gable is not None))
+                          b0=b.b0, b1=len(BOXES), r0=b.r0, r1=len(RAMPS), pad=pad, gable=gable is not None,
+                          dr=[round(dx, 3), round(dw, 3), round(dh, 3), int(w >= 16), round(H_, 3), fh, round(x0, 3), round(L, 3), round(zB0, 3)],
+                          wall=wall, gcol=gable, pitch=(0.55 if kind != "warehouse" else 0.25) if gable is not None else 0))
     footprints.append((x, z, math.hypot(w, d) / 2))
     return BUILDINGS[-1]
 
@@ -806,10 +808,12 @@ def place(spec_name, x, z, poi_id, rot=None, tier=None, **over):
     s = SPECS[spec_name]
     w, d = over.pop("w", None) or s["w"](), over.pop("d", None) or s["d"]()
     fl = over.pop("floors", None) or s["floors"]()
-    return building(spec_name, x, z, w, d, fl, face_road(x, z) if rot is None else rot, s["tier"] if tier is None else tier, poi_id,
-                    s["wall"](), slab=s.get("slab", C["floor"]), roof=s.get("roof", C["roof"]), fh=s.get("fh", 3.6),
-                    trim=s.get("trim", lambda: None)(), chest_p=s.get("chest", 0.35), gable=s.get("gable", lambda: None)(),
-                    awning=s.get("awning", lambda: None)(), balcony=s.get("balcony", False), **over)
+    kw = dict(slab=s.get("slab", C["floor"]), roof=s.get("roof", C["roof"]), fh=s.get("fh", 3.6),
+              trim=s.get("trim", lambda: None)(), chest_p=s.get("chest", 0.35), gable=s.get("gable", lambda: None)(),
+              awning=s.get("awning", lambda: None)(), balcony=s.get("balcony", False))
+    wall = over.pop("wall", None) or s["wall"]()
+    kw.update(over)
+    return building(spec_name, x, z, w, d, fl, face_road(x, z) if rot is None else rot, s["tier"] if tier is None else tier, poi_id, wall, **kw)
 
 
 def scatter(poi_id, n, kinds, cx, cz, radius, tries=4000, road=4.0):
