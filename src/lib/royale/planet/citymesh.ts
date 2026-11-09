@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
-import { asset, packed } from "../assets";
+import { asset, loadModel, packed } from "../assets";
 import { cutMaterial } from "../world/materials";
 import { Frame, type Planet } from "./data";
 
@@ -118,9 +118,9 @@ export class CityMeshes {
     });
     const jobs: [string, () => Promise<void>][] = [];
     for (const [file, ids] of files)
-      jobs.push([file, () => loader.loadAsync(url(file)).then((g) => (file.startsWith("cb_") ? this.addKits(g.scene, ids) : this.addBuildings(g.scene, ids)))]);
-    for (const cm of P.data.citymesh ?? []) jobs.push([cm.streets, () => loader.loadAsync(url(cm.streets)).then((g) => this.addStreets(g.scene, cm))]);
-    jobs.push(["props.glb", () => loader.loadAsync(url("props.glb")).then((g) => this.addProps(g.scene))]);
+      jobs.push([file, () => loadModel(loader, url(file)).then((g) => (file.startsWith("cb_") ? this.addKits(g.scene, ids) : this.addBuildings(g.scene, ids)))]);
+    for (const cm of P.data.citymesh ?? []) jobs.push([cm.streets, () => loadModel(loader, url(cm.streets)).then((g) => this.addStreets(g.scene, cm))]);
+    jobs.push(["props.glb", () => loadModel(loader, url("props.glb")).then((g) => this.addProps(g.scene))]);
     let done = 0;
     // a few at a time: decoding everything at once can run a browser tab out of memory
     const queue = [...jobs];

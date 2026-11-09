@@ -2,7 +2,7 @@
 // tools/royale/blender_kitbash_city.py). They dress the exteriors of Rarible City's towers;
 // the generated floors, stairs and walls stay underneath for collision, so every tower is still enterable.
 import * as THREE from "three";
-import { asset, packed } from "../assets";
+import { asset, loadModel, packed } from "../assets";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import type { Building, World } from "./world";
@@ -60,7 +60,7 @@ export class CityModels {
     await Promise.all(
       needed.map(async (file) => {
         try {
-          const g = await loader.loadAsync(BASE() + (packed ? file + ".json" : file));
+          const g = await loadModel(loader, BASE() + (packed ? file + ".json" : file));
           g.scene.traverse((o) => {
             const m = o as THREE.Mesh;
             if (!m.isMesh) return;
