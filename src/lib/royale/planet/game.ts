@@ -92,19 +92,20 @@ export class PlanetGame {
     this.terrain.prebuild();
     prog(0.6, "Laying roads and bridges");
     await tick();
-    this.scene.add(this.terrain.group, roadsMesh(P), cityDecals(P));
+    this.scene.add(this.terrain.group, cityDecals(P));
     this.water = waterSphere(P);
     this.atmo = atmosphere(P);
     this.scene.add(this.water.mesh, this.atmo);
     prog(0.7, "Raising buildings");
     await tick();
-    this.parts = new PlanetParts(P);
-    this.scene.add(this.parts.group);
     if (CityMeshes.has(P)) {
       this.city = new CityMeshes(P, r.capabilities.getMaxAnisotropy());
       await this.city.load((p) => prog(0.7 + p * 0.12, "Raising buildings"));
       this.scene.add(this.city.group);
     }
+    this.scene.add(roadsMesh(P, !!this.city?.streetsOk));
+    this.parts = new PlanetParts(P, this.city?.modelled);
+    this.scene.add(this.parts.group);
     prog(0.82, "Planting trees");
     await tick();
     this.trees = new PlanetTrees(P);

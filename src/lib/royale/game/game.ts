@@ -58,7 +58,7 @@ type Phase = "loading" | "select" | "live" | "over";
 export async function mountRoyale(opts: RoyaleOptions): Promise<RoyaleHandle> {
   const planet = opts.planet ?? !opts.online;
   const g: Game = planet ? new (await import("../planet/royale")).PlanetRoyale(opts) : new Game(opts);
-  if (import.meta.env.DEV) {
+  if (import.meta.env.DEV || location.search.includes("qa=1")) {
     // dev hook for QA scripts: always points at the live (not disposed) game
     LIVE.add(g);
     if (!Object.getOwnPropertyDescriptor(window, "__royale")?.get)
@@ -864,7 +864,7 @@ export class Game {
       if (p.bullet) this.effects.orientBullet(p as unknown as { mesh: THREE.Mesh }, p.pos, p.vel);
       else {
         p.mesh.position.copy(p.pos);
-        p.mesh.lookAt(tmp.copy(p.pos).add(p.vel));
+        p.mesh.quaternion.setFromUnitVectors(_Zf, tmp.copy(p.vel).normalize());
         p.trail -= dt;
         if (p.trail <= 0) {
           p.trail = 0.035;
@@ -1788,6 +1788,8 @@ export class Game {
     const p = v ? v.pos : me.pos;
     cut.uPlayer.value.copy(p);
     cut.uCam.value.copy(this.camera.position);
+    cut.uUp.value.set(0, 1, 0);
+    cut.uIndoorR.value = 34;
     const inside = !me.sky && !me.inPlane && !v && this.col.ceiling(p.x, p.z, p.y + 1.9, 0.2) < p.y + 60;
     cut.uIndoor.value = inside ? 1 : 0;
     if (me.inPlane || me.sky) cut.uPlayer.value.y = -9999;
@@ -1928,3 +1930,4 @@ function raySphere(o: THREE.Vector3, d: THREE.Vector3, c: THREE.Vector3, r: numb
 }
 
 export { weaponLabel, VCFG };
+const _Zf = new THREE.Vector3(0, 0, 1);

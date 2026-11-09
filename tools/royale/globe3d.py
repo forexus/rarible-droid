@@ -1006,7 +1006,7 @@ img[..., 0] = q >> 8
 img[..., 1] = q & 255
 Image.fromarray(img).save(os.path.join(PUB, "heights.png"), optimize=True)
 pois = [dict(id=p[0], name=p[1], d=[round(float(v), 6) for v in d3(p[2], p[3])], lon=p[2], lat=p[3], r=p[4], tier=p[5], desc=p[6]) for p in POIS]
-world = dict(version=3, R=R, N=N, hmin=HMIN, hmax=HMAX, faces=FACES, palette=[dict(c=c, k=k) for c, k in PALETTE], pois=pois,
+world = dict(version=3, build=int(__import__('time').time()), R=R, N=N, hmin=HMIN, hmax=HMAX, faces=FACES, palette=[dict(c=c, k=k) for c, k in PALETTE], pois=pois,
              roads=ROADS3, bridges=BRIDGES, junctions=JUNCTIONS, citymesh=CITYMESH, parts=PARTS, loot=LOOT, trees=TREES, bosses=BOSSES, vehicles=VEHICLES,
              lava=dict(d=[round(float(v), 6) for v in d3(58, 52)], y=round(G['RIM'] - 44, 2), r=70))
 with open(os.path.join(PUB, "planet.json"), "w") as f:

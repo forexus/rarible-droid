@@ -2,7 +2,7 @@
 // Positions are 3D with the planet centre at the origin. A "frame" for a unit direction D has its
 // origin on the sea-level sphere at R*D, x = east, y = up (metres above sea level), z = south.
 import * as THREE from "three";
-import { asset } from "../assets";
+import { asset, setAssetVersion } from "../assets";
 
 export type Part = {
   kind: string; poi?: string; d: [number, number, number]; base?: number; top?: number; w?: number; dd?: number; rot?: number;
@@ -142,10 +142,9 @@ export class Frame {
 }
 
 export async function loadPlanet(onProgress?: (p: number) => void): Promise<Planet> {
-  const [json, img] = await Promise.all([
-    fetch(asset("planet/planet.json")).then((r) => r.json()),
-    fetch(asset("planet/heights.png")).then((r) => r.blob()).then((b) => createImageBitmap(b, { colorSpaceConversion: "none", premultiplyAlpha: "none" })),
-  ]);
+  const json = await fetch(asset("planet/planet.json"), { cache: "no-cache" }).then((r) => r.json());
+  setAssetVersion(json.build);
+  const img = await fetch(asset("planet/heights.png")).then((r) => r.blob()).then((b) => createImageBitmap(b, { colorSpaceConversion: "none", premultiplyAlpha: "none" }));
   onProgress?.(0.5);
   const cv = document.createElement("canvas");
   cv.width = img.width;

@@ -5,6 +5,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { asset, packed } from "../assets";
+import { cutMaterial } from "../world/materials";
 import { Frame, type Planet } from "./data";
 
 const TEX = (n: string) => asset(`planet/tex/${n}.webp`);
@@ -71,6 +72,11 @@ function makeMaterials(aniso: number) {
   const sign = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.5, emissive: "#ffffff", emissiveIntensity: 0.9 });
   sign.onBeforeCompile = glow.onBeforeCompile;
   mats.sign = sign;
+  // buildings open up around the player (look-through circle, roofs off indoors); streets never cut
+  for (const k of ["facade", "trim", "gravel", "tile", "roofmetal", "awning", "metal", "glass", "wood", "glow", "sign"]) cutMaterial(mats[k] as THREE.MeshStandardMaterial);
+  // streets sit a few cm above the flat city pad: a depth bias keeps them on top at any distance
+  for (const k of ["asphalt", "paver", "curb", "grass"]) Object.assign(mats[k], { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -40 });
+  Object.assign(mats.paint, { polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -60 });
   return mats;
 }
 
@@ -82,6 +88,12 @@ export class CityMeshes {
   private mats: Record<string, THREE.Material>;
   /** parts that have a Blender model */
   readonly modelled = new Set<number>();
+  /** files that failed to load (their content falls back to the simple renderers) */
+  readonly failed: string[] = [];
+  /** every city street mesh loaded */
+  get streetsOk() {
+    return !this.failed.some((f) => f.endsWith("_streets.glb"));
+  }
 
   constructor(private P: Planet, aniso = 8) {
     this.mats = makeMaterials(aniso);
@@ -104,19 +116,27 @@ export class CityMeshes {
       if (!l) files.set(p.model, (l = []));
       l.push(i);
     });
-    const jobs: (() => Promise<void>)[] = [];
+    const jobs: [string, () => Promise<void>][] = [];
     for (const [file, ids] of files)
-      jobs.push(() => loader.loadAsync(url(file)).then((g) => (file.startsWith("cb_") ? this.addKits(g.scene, ids) : this.addBuildings(g.scene, ids))));
-    for (const cm of P.data.citymesh ?? []) jobs.push(() => loader.loadAsync(url(cm.streets)).then((g) => this.addStreets(g.scene, cm)));
-    jobs.push(() => loader.loadAsync(url("props.glb")).then((g) => this.addProps(g.scene)));
+      jobs.push([file, () => loader.loadAsync(url(file)).then((g) => (file.startsWith("cb_") ? this.addKits(g.scene, ids) : this.addBuildings(g.scene, ids)))]);
+    for (const cm of P.data.citymesh ?? []) jobs.push([cm.streets, () => loader.loadAsync(url(cm.streets)).then((g) => this.addStreets(g.scene, cm))]);
+    jobs.push(["props.glb", () => loader.loadAsync(url("props.glb")).then((g) => this.addProps(g.scene))]);
     let done = 0;
-    await Promise.all(
-      jobs.map((j) =>
-        j()
-          .catch((e) => console.warn("[city] load failed", e))
-          .finally(() => onProgress?.(++done / jobs.length)),
-      ),
-    );
+    // a few at a time: decoding everything at once can run a browser tab out of memory
+    const queue = [...jobs];
+    const worker = async () => {
+      for (let j = queue.shift(); j; j = queue.shift()) {
+        const [file, run] = j;
+        try {
+          await run();
+        } catch (e) {
+          console.error("[city] could not load", file, e);
+          this.failed.push(file);
+        }
+        onProgress?.(++done / jobs.length);
+      }
+    };
+    await Promise.all([worker(), worker(), worker()]);
     draco.dispose();
   }
 
@@ -212,6 +232,7 @@ export class CityMeshes {
       for (const me of this.collect(root, name)) {
         const mat = me.material as THREE.MeshStandardMaterial;
         mat.envMapIntensity = 1.0;
+        cutMaterial(mat);
         const im = new THREE.InstancedMesh(me.geometry, mat, mats.length);
         mats.forEach((m, k) => im.setMatrixAt(k, m));
         im.castShadow = im.receiveShadow = true;

@@ -46,7 +46,7 @@ export class Collision {
       const o = t * TREEN;
       const x = world.trees[o], y = world.trees[o + 1], z = world.trees[o + 2], ty = world.trees[o + 3], s = world.trees[o + 4];
       const r = ty === 2 ? 0 : ty === 3 ? 1.05 * s : 0.35 * s;
-      const h = ty === 0 ? 9 * s : ty === 1 ? 7 * s : ty === 3 ? 1.5 * s : 0;
+      const h = ty === 0 ? 9 * s : ty === 1 ? 7 * s : ty === 3 ? 1.5 * s : ty === 4 ? 4.5 * s : 0;
       this.setBox(nb + t, x - r, y - 1, z - r, x + r, y + h, z + r);
     }
     for (let i = 0; i < this.n; i++) {

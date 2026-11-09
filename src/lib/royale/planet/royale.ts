@@ -15,7 +15,7 @@ import { Vehicle } from "../game/vehicles";
 import { def, hashSeed, randomWeapon, rng } from "../game/weapons";
 import { Sky, SKY, SUN_DIR } from "../world/environment";
 import { uninstallCurvature } from "../world/curve";
-import { shared } from "../world/materials";
+import { cut, shared } from "../world/materials";
 import type { VehicleType } from "../world/world";
 import { CityMeshes } from "./citymesh";
 import { Frame, loadPlanet, type Planet } from "./data";
@@ -84,16 +84,18 @@ export class PlanetRoyale extends Game {
     this.pterrain.prebuild();
     this.pwater = waterSphere(P);
     this.atmo = atmosphere(P);
-    this.scene.add(this.pterrain.group, roadsMesh(P), this.pwater.mesh, this.atmo, this.root);
+    this.scene.add(this.pterrain.group, this.pwater.mesh, this.atmo, this.root);
     prog(0.55, "Raising the cities");
     await tick();
-    this.parts = new PlanetParts(P);
-    this.scene.add(this.parts.group);
     if (CityMeshes.has(P)) {
       this.cityMesh = new CityMeshes(P, r.capabilities.getMaxAnisotropy());
       await this.cityMesh.load((p) => prog(0.55 + p * 0.2, "Raising the cities"));
       this.scene.add(this.cityMesh.group);
     }
+    // anything whose model did not load is drawn the simple way, so nothing is ever an invisible wall
+    this.scene.add(roadsMesh(P, !!this.cityMesh?.streetsOk));
+    this.parts = new PlanetParts(P, this.cityMesh?.modelled);
+    this.scene.add(this.parts.group);
     prog(0.78, "Planting trees");
     await tick();
     this.trees = new PlanetTrees(P);
@@ -478,6 +480,7 @@ export class PlanetRoyale extends Game {
     this.updateCamera(dt);
     this.updatePods(dt);
     if (live) this.updateAim();
+    this.updateCut();
     this.pushNet(dt);
     // streaming
     this.F.toWorld(this.me.pos.x, this.me.pos.y, this.me.pos.z, this.meW);
@@ -554,6 +557,24 @@ export class PlanetRoyale extends Game {
     const fog = this.scene.fog as THREE.Fog;
     fog.near = 400 + alt * 2;
     fog.far = 2600 + alt * 6;
+  }
+
+  /** look-through circle: walls between camera and player vanish, and indoors the roof opens up a little */
+  updateCut() {
+    const me = this.me;
+    const v = me.vehicle ? this.vehicles.get(me.vehicle) : null;
+    const p = v ? v.pos : me.pos;
+    const inside = this.phase === "live" && !me.sky && !me.inPlane && !v && this.col.ceiling(p.x, p.z, p.y + 1.9, 0.2) < p.y + 60;
+    if (this.phase !== "live" || me.sky || me.inPlane) {
+      cut.uPlayer.value.set(1e7, 1e7, 1e7);
+      cut.uIndoor.value = 0;
+      return;
+    }
+    this.F.toWorld(p.x, p.y, p.z, cut.uPlayer.value);
+    cut.uUp.value.copy(cut.uPlayer.value).normalize();
+    cut.uCam.value.copy(this.renderCam.position);
+    cut.uIndoor.value = inside ? 1 : 0;
+    cut.uIndoorR.value = 9;
   }
 
   openDoor(box: number) {

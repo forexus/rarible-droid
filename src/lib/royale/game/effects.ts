@@ -190,7 +190,9 @@ export class Effects {
   orientBullet(b: { mesh: THREE.Object3D }, pos: THREE.Vector3, vel: THREE.Vector3) {
     const sp = vel.length();
     b.mesh.position.copy(pos);
-    b.mesh.lookAt(_v.copy(pos).add(vel));
+    // orient in the parent's space (lookAt works in world space, which breaks once the group is moved,
+    // as on the planet where everything lives in a re-centring bubble)
+    if (sp > 1e-6) b.mesh.quaternion.setFromUnitVectors(_Z, _v.copy(vel).divideScalar(sp));
     b.mesh.scale.set(1, 1, Math.min(9, Math.max(1.2, sp * 0.018)));
   }
 
@@ -235,7 +237,7 @@ export class Effects {
     const d = dir ? _v.copy(dir).normalize() : _v.set(0, 0, 1);
     const f = new THREE.Mesh(this.flashGeo, this.flashMat);
     f.position.copy(p);
-    f.lookAt(_w.copy(p).add(d));
+    f.quaternion.setFromUnitVectors(_Z, d);
     f.rotateZ(Math.random() * Math.PI);
     f.scale.set(s * (0.8 + Math.random() * 0.4), s * (0.8 + Math.random() * 0.4), s * (0.7 + Math.random() * 0.6));
     this.group.add(f);
@@ -615,3 +617,4 @@ export function projectileMesh(kind: "rocket" | "lava" | "cannon") {
   }
   return g;
 }
+const _Z = new THREE.Vector3(0, 0, 1);

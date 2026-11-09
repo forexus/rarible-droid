@@ -20,16 +20,23 @@ export const cut = {
   uPlayer: { value: new THREE.Vector3(0, -9999, 0) },
   uCam: { value: new THREE.Vector3(0, 9999, 0) },
   uIndoor: { value: 0 },
+  /** local up (the planet's up changes with where you stand) */
+  uUp: { value: new THREE.Vector3(0, 1, 0) },
+  /** radius of the opened-up roof while indoors */
+  uIndoorR: { value: 34 },
 };
 export const CUT_GLSL = `
-uniform vec3 uPlayer; uniform vec3 uCam; uniform float uIndoor;
+uniform vec3 uPlayer; uniform vec3 uCam; uniform float uIndoor; uniform vec3 uUp; uniform float uIndoorR;
 float rrCut(vec3 w, float radius){
-  if (uIndoor > 0.5 && w.y > uPlayer.y + 2.95 && length(w.xz - uPlayer.xz) < 34.0) return 1.0;
-  vec3 a = uPlayer + vec3(0.0, 1.0, 0.0);
+  vec3 rel = w - uPlayer;
+  float hy = dot(rel, uUp);
+  float hd = length(rel - uUp * hy);
+  if (uIndoor > 0.5 && hy > 2.95 && hd < uIndoorR) return 1.0;
+  vec3 a = uPlayer + uUp;
   vec3 ab = uCam - a;
   float t = clamp(dot(w - a, ab) / dot(ab, ab), 0.0, 1.0);
   float d = length(w - (a + ab * t));
-  if (w.y > uPlayer.y + 2.6 && d < radius + t * radius * 1.4) return 1.0;
+  if (hy > 2.6 && d < radius + t * radius * 1.4) return 1.0;
   return 0.0;
 }
 `;
@@ -37,6 +44,8 @@ function addCut(s: { uniforms: Record<string, THREE.IUniform> ; fragmentShader: 
   s.uniforms.uPlayer = cut.uPlayer;
   s.uniforms.uCam = cut.uCam;
   s.uniforms.uIndoor = cut.uIndoor;
+  s.uniforms.uUp = cut.uUp;
+  s.uniforms.uIndoorR = cut.uIndoorR;
   s.fragmentShader = s.fragmentShader
     .replace("#include <common>", "#include <common>\n" + CUT_GLSL)
     .replace("#include <clipping_planes_fragment>", "#include <clipping_planes_fragment>\nif (rrCut(vWPos, " + radius.toFixed(1) + ") > 0.5) discard;");
@@ -168,6 +177,9 @@ export function cutMaterial(m: THREE.MeshStandardMaterial) {
   if (!m || m.userData.rrCut) return m;
   m.userData.rrCut = true;
   const prev = m.onBeforeCompile;
+  const prevKey = m.customProgramCacheKey();
+  // the wrapper's source is the same for every material: keep the inner shader's key in the cache key
+  m.customProgramCacheKey = () => "rrCut|" + prevKey;
   m.onBeforeCompile = (s, r) => {
     prev?.call(m, s, r);
     s.vertexShader = s.vertexShader

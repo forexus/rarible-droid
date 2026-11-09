@@ -241,14 +241,14 @@ export function atmosphere(P: Planet) {
 
 // ------------------------------------------------------------------------------------------------
 /** road ribbons and bridge decks on the sphere */
-export function roadsMesh(P: Planet) {
+export function roadsMesh(P: Planet, cityStreets = true) {
   const grp = new THREE.Group();
   const tex = roadTexture();
   const mats = [0, 1, 2, 3].map((k) => stylized({ map: tex, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 - k, polygonOffsetUnits: -4 - k * 2 }));
   const up = new THREE.Vector3(), t = new THREE.Vector3(), side = new THREE.Vector3(), c = new THREE.Vector3();
   let ri = 0;
   for (const r of P.data.roads) {
-    if (r.kind === "street" && (P.data.decals?.length || r.mesh)) continue; // city streets come as decals or Blender meshes
+    if (r.kind === "street" && (P.data.decals?.length || (r.mesh && cityStreets))) continue; // city streets come as decals or Blender meshes
     const pos: number[] = [], uv: number[] = [], idx: number[] = [];
     let dist = 0;
     const pts = r.pts.map((p) => new THREE.Vector3(p[0], p[1], p[2]).multiplyScalar(P.R + p[3] + 0.18));
@@ -399,8 +399,12 @@ function planetArchMaterial() {
     s.vertexShader = s.vertexShader
       .replace("attribute float aStyle;", "attribute float aStyle;\nattribute vec3 aLocal;\nattribute vec3 aLNorm;")
       .replace("vWPos = (modelMatrix * vec4(transformed, 1.0)).xyz;", "vWPos = aLocal;")
-      .replace("vWNorm = normalize(mat3(modelMatrix) * normal);", "vWNorm = aLNorm;");
+      .replace("vWNorm = normalize(mat3(modelMatrix) * normal);", "vWNorm = aLNorm;\nvCutW = (modelMatrix * vec4(transformed, 1.0)).xyz;")
+      .replace("#include <common>", "#include <common>\nvarying vec3 vCutW;");
+    // the cut-away needs real world positions (vWPos holds building-local ones here)
+    s.fragmentShader = s.fragmentShader.replace("#include <common>", "#include <common>\nvarying vec3 vCutW;").replace(/rrCut\(vWPos,/g, "rrCut(vCutW,");
   };
+  m.customProgramCacheKey = () => "planetArch";
   return m;
 }
 
@@ -411,12 +415,13 @@ export class PlanetParts {
   readonly group = new THREE.Group();
   readonly doors = new Map<number, THREE.Mesh>();
   private groups: Group[] = [];
-  constructor(P: Planet) {
+  /** modelled: parts whose Blender / CityBuilder model loaded (a kit without its model falls back to boxes) */
+  constructor(P: Planet, private modelled: Set<number> = new Set()) {
     const pal = P.data.palette.map((p) => new THREE.Color(p.c));
     const mat = planetArchMaterial();
     const buckets = new Map<string, number[]>();
     P.data.parts.forEach((p, i) => {
-      if (p.kit) return; // drawn by CityMeshes
+      if (p.kit && this.modelled.has(i)) return; // drawn by CityMeshes
       // bucket by coarse direction so distant groups can be hidden
       const k = `${Math.round(p.d[0] * 12)},${Math.round(p.d[1] * 12)},${Math.round(p.d[2] * 12)}`;
       let b = buckets.get(k);
@@ -495,7 +500,7 @@ export class PlanetParts {
       this.group.add(m);
       this.groups.push({ center: center.divideScalar(ids.length), meshes: [m] });
     }
-    // no roof cut-away on the planet yet: park the cut uniforms far away
+    // the cut-away stays parked until a match moves it (planet/royale.ts updateCut)
     cut.uPlayer.value.set(1e7, 1e7, 1e7);
     cut.uCam.value.set(1e7, 1e7, 1e7);
     cut.uIndoor.value = 0;

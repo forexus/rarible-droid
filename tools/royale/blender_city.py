@@ -836,6 +836,7 @@ if __name__ == "__main__":
     for name, mb in props_meshes().items():
         to_blender(mb, name, coll)
     export(os.path.join(PUB, "props.glb"), coll)
+    P["build"] = int(time.time())
     with open(os.path.join(PUB, "planet.json"), "w") as f:
         json.dump(P, f, separators=(",", ":"))
     print(f"done in {time.time() - t0:.0f}s")
