@@ -294,6 +294,7 @@ EDGES = [("city", "port"), ("city", "farms"), ("port", "farms"), ("city", "ridge
          ("cove", "resort"), ("resort", "lighthouse"), ("resort", "smuggler"),
          ("port", "cuenca"), ("farms", "cuenca")]
 # a denser network: every town also links to its nearest neighbours, so the roads form loops all over the map
+N_MANUAL = len(EDGES)
 _land = [p for p in POIS if p[0] not in ("carrier", "smuggler")]
 _have = {frozenset(e) for e in EDGES}
 for p in _land:
@@ -303,9 +304,22 @@ for p in _land:
             _have.add(frozenset((p[0], qid)))
             EDGES.append((p[0], qid))
 ROADS = []
-for a, b in EDGES:
+for ei, (a, b) in enumerate(EDGES):
     pa, pb = PD[a], PD[b]
-    ROADS.append(dict(a=a, b=b, pts=astar((pa[2], pa[3]), (pb[2], pb[3]))))
+    pts_ = astar((pa[2], pa[3]), (pb[2], pb[3]))
+    if ei >= N_MANUAL:
+        # extra links only where they stay on land: no long bridges across the sea
+        D_ = np.array([d3(lo, la) for lo, la in pts_])
+        hh = terrain_at(D_)[0]
+        seg = np.r_[0, np.linalg.norm(np.diff(D_, axis=0), axis=1) * R]
+        wet, run = 0.0, 0.0
+        for k in range(len(hh)):
+            run = run + seg[k] if hh[k] < 0.8 else 0.0
+            wet = max(wet, run)
+        if wet > 60:
+            print(f"  {a} -> {b}: skipped ({wet:.0f} m over water)")
+            continue
+    ROADS.append(dict(a=a, b=b, pts=pts_))
     print(f"  {a} -> {b}: {len(ROADS[-1]['pts'])}")
 
 

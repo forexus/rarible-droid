@@ -137,7 +137,7 @@ class Streets:
                 med.append(p)
         self.medians = unary_union(med).buffer(-0.05) if med else Polygon()
         self.pave = unary_union([self.asphalt, self.medians])
-        self.sidewalks = self.pave.buffer(SIDEWALK, quad_segs=6).difference(self.pave).intersection(Point(0, 0).buffer(radius + 30, quad_segs=64))
+        self.sidewalks = self.pave.buffer(SIDEWALK, quad_segs=6).difference(self.pave).intersection(Point(0, 0).buffer(radius + 72, quad_segs=64))
         self.blocks = Point(0, 0).buffer(self.ring_r, quad_segs=64).difference(self.pave.buffer(SIDEWALK + 0.1, quad_segs=4))
         self.blocks_p = prep(self.blocks)
         self.pave_p = prep(self.pave.buffer(SIDEWALK + 0.6))

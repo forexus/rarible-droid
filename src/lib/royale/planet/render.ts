@@ -290,6 +290,9 @@ export function roadsMesh(P: Planet, cityStreets = true) {
       open = ok;
     }
   };
+  // pass 1: dense centre lines for every country road
+  type RL = { r: (typeof P.data.roads)[number]; pts: THREE.Vector3[]; sides: THREE.Vector3[]; dists: number[] };
+  const lines: RL[] = [];
   for (const r of P.data.roads) {
     if (r.kind === "street" && (P.data.decals?.length || (r.mesh && cityStreets))) continue; // city streets come as decals or Blender meshes
     const raw = r.pts.map((p) => new THREE.Vector3(p[0], p[1], p[2]).multiplyScalar(P.R + p[3] + 0.18));
@@ -309,19 +312,59 @@ export function roadsMesh(P: Planet, cityStreets = true) {
       if (i > 0) dist += pts[i].distanceTo(pts[i - 1]);
       dists.push(dist);
     }
+    lines.push({ r, pts, sides, dists });
+  }
+  // spatial hash of every sample, to find where two roads cross or join
+  const CELL = 12;
+  const hash = new Map<string, [number, number][]>();
+  const key = (v: THREE.Vector3) => `${Math.floor(v.x / CELL)},${Math.floor(v.y / CELL)},${Math.floor(v.z / CELL)}`;
+  lines.forEach((L, li) => L.pts.forEach((p, i) => {
+    if (i % 2) return;
+    const k = key(p);
+    let l = hash.get(k);
+    if (!l) hash.set(k, (l = []));
+    l.push([li, i]);
+  }));
+  const cities = (P.data.citymesh ?? []).map((c) => ({ d: new THREE.Vector3(c.d[0], c.d[1], c.d[2]).normalize(), R: c.R }));
+  // pass 2: build the strips
+  lines.forEach((L, li) => {
+    const { r, pts, sides, dists } = L;
     const hw = r.w / 2;
-    // paint stays off junctions: find stretches near any road end
-    const nearEnd = dists.map((_, i) => ends.some((e) => e.distanceToSquared(pts[i]) < (hw + 9) ** 2));
+    const near = new Uint8Array(pts.length);
+    for (let i = 0; i < pts.length; i++) {
+      const p = pts[i];
+      if (ends.some((e) => e.distanceToSquared(p) < (hw + 9) ** 2)) { near[i] = 1; continue; }
+      const cx = Math.floor(p.x / CELL), cy = Math.floor(p.y / CELL), cz = Math.floor(p.z / CELL);
+      outer: for (let dx = -1; dx <= 1; dx++)
+        for (let dy = -1; dy <= 1; dy++)
+          for (let dz = -1; dz <= 1; dz++) {
+            for (const [lj, j] of hash.get(`${cx + dx},${cy + dy},${cz + dz}`) ?? []) {
+              if (lj === li) continue;
+              const o = lines[lj];
+              if (o.pts[j].distanceToSquared(p) < (hw + o.r.w / 2 + 2) ** 2) { near[i] = 1; break outer; }
+            }
+          }
+    }
+    // stop the paint a few metres before every junction or crossing
+    const nearEnd = Array.from(near, (_, i) => { for (let k = Math.max(0, i - 4); k <= Math.min(near.length - 1, i + 4); k++) if (near[k]) return true; return false; });
     let ci = 0;
     const clear = (d: number) => {
       while (ci < dists.length - 1 && dists[ci] < d) ci++;
       while (ci > 0 && dists[ci] > d) ci--;
       return !nearEnd[ci];
     };
-    strip(B.gravel, pts, sides, dists, -hw - 1.9, -hw - 0.3, -0.04, 3, null);
-    strip(B.gravel, pts, sides, dists, hw + 0.3, hw + 1.9, -0.04, 3, null);
-    strip(B.curb, pts, sides, dists, -hw - 0.3, -hw, 0.0, 2, null);
-    strip(B.curb, pts, sides, dists, hw, hw + 0.3, 0.0, 2, null);
+    // curbs and shoulders fade out where the road runs into a city (its sidewalks take over)
+    const inCity = pts.map((p) => cities.some((c) => _rd.copy(p).normalize().angleTo(c.d) * P.R < c.R + 46));
+    let rk = 0;
+    const rural = (d: number) => {
+      while (rk < dists.length - 1 && dists[rk] < d) rk++;
+      while (rk > 0 && dists[rk] > d) rk--;
+      return !inCity[rk];
+    };
+    strip(B.gravel, pts, sides, dists, -hw - 1.9, -hw - 0.3, -0.04, 3, null, rural);
+    strip(B.gravel, pts, sides, dists, hw + 0.3, hw + 1.9, -0.04, 3, null, rural);
+    strip(B.curb, pts, sides, dists, -hw - 0.3, -hw, 0.0, 2, null, rural);
+    strip(B.curb, pts, sides, dists, hw, hw + 0.3, 0.0, 2, null, rural);
     strip(B.asphalt, pts, sides, dists, -hw, hw, 0.0, 12, null);
     if (r.w >= 6) {
       strip(B.paint, pts, sides, dists, -hw + 0.35, -hw + 0.5, 0.02, 1, WHITE, clear);
@@ -331,7 +374,7 @@ export function roadsMesh(P: Planet, cityStreets = true) {
         strip(B.paint, pts, sides, dists, 0.08, 0.22, 0.02, 1, YELLOW, clear);
       } else strip(B.paint, pts, sides, dists, -0.08, 0.08, 0.02, 1, YELLOW, (d) => d % 8 < 3 && clear(d));
     }
-  }
+  });
   for (const [k, buf] of Object.entries(B)) {
     if (!buf.idx.length) continue;
     const g = new THREE.BufferGeometry();

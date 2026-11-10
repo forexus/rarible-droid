@@ -871,9 +871,12 @@ for r in ROADS3:
         tw = tw - (tw @ uc) * uc
         yaw = math.atan2(float(tw @ sc_), float(tw @ ec))
         base = round(y + 0.05, 2)
-        boxes = [[0.0, base + 0.2, 0.0, 14.0, 0.4, 9.6, C["concrete"]], [0.0, base + 3.4, -0.4, 1.8, 6.4, 1.6, C["concrete"]],
-                 [-3.7, base + 1.5, 0.5, 1.4, 2.6, 1.0, C["steel"]], [3.7, base + 1.5, 0.5, 1.4, 2.6, 1.0, C["steel"]],
-                 [0.0, base + 8.9, 0.0, 15.0, 0.8, 11.0, C["concrete"]]]
+        # colliders follow tools/royale/blender_gas.py (Blender x, y -> game x, -z)
+        boxes = [[0.0, base + 0.15, 0.0, 14.4, 0.3, 6.4, C["concrete"]], [0.0, base + 6.75, 0.0, 16.0, 1.5, 10.0, C["concrete"]]]
+        for bx_, by_ in ((-5.4, -1.3), (0.4, 1.6), (5.4, 1.3)):
+            boxes.append([bx_, base + 3.15, -by_, 1.0, 5.7, 1.0, C["concrete"]])
+        for bx_, by_ in ((-2.7, -0.5), (2.9, 0.4)):
+            boxes.append([bx_, base + 1.58, -by_, 1.5, 2.56, 0.95, C["steel"]])
         PARTS.append(dict(kind="gas", poi="gas", d=[round(float(v), 6) for v in c], base=base, top=base + 9.4, w=34.0, dd=24.0, floors=1,
                           yaw=round(yaw, 4), model="kit_gas.glb", kit=["gas_station", 0, 1.0], gas=1, boxes=[[round(v, 3) if isinstance(v, float) else v for v in bx] for bx in boxes], ramps=[]))
         placed.append((c, 22.0))
