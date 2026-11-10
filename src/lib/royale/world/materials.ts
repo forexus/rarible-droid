@@ -24,9 +24,11 @@ export const cut = {
   uUp: { value: new THREE.Vector3(0, 1, 0) },
   /** radius of the opened-up roof while indoors */
   uIndoorR: { value: 34 },
+  /** scales the see-through cylinder between camera and player */
+  uCutK: { value: 1 },
 };
 export const CUT_GLSL = `
-uniform vec3 uPlayer; uniform vec3 uCam; uniform float uIndoor; uniform vec3 uUp; uniform float uIndoorR;
+uniform vec3 uPlayer; uniform vec3 uCam; uniform float uIndoor; uniform vec3 uUp; uniform float uIndoorR; uniform float uCutK;
 float rrCut(vec3 w, float radius){
   vec3 rel = w - uPlayer;
   float hy = dot(rel, uUp);
@@ -36,7 +38,8 @@ float rrCut(vec3 w, float radius){
   vec3 ab = uCam - a;
   float t = clamp(dot(w - a, ab) / dot(ab, ab), 0.0, 1.0);
   float d = length(w - (a + ab * t));
-  if (hy > 2.6 && d < radius + t * radius * 1.4) return 1.0;
+  float rr = radius * uCutK;
+  if (hy > 2.6 && d < rr + t * rr * 1.4) return 1.0;
   return 0.0;
 }
 `;
@@ -46,6 +49,7 @@ function addCut(s: { uniforms: Record<string, THREE.IUniform> ; fragmentShader: 
   s.uniforms.uIndoor = cut.uIndoor;
   s.uniforms.uUp = cut.uUp;
   s.uniforms.uIndoorR = cut.uIndoorR;
+  s.uniforms.uCutK = cut.uCutK;
   s.fragmentShader = s.fragmentShader
     .replace("#include <common>", "#include <common>\n" + CUT_GLSL)
     .replace("#include <clipping_planes_fragment>", "#include <clipping_planes_fragment>\nif (rrCut(vWPos, " + radius.toFixed(1) + ") > 0.5) discard;");

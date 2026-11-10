@@ -247,35 +247,106 @@ export function roadsMesh(P: Planet, cityStreets = true) {
   const mats = [0, 1, 2, 3].map((k) => stylized({ map: tex, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 - k, polygonOffsetUnits: -4 - k * 2 }));
   const up = new THREE.Vector3(), t = new THREE.Vector3(), side = new THREE.Vector3(), c = new THREE.Vector3();
   let ri = 0;
+  // country roads in the city style: textured asphalt, painted edge lines and centre line, a granite
+  // curb stone and a gravel shoulder on both sides
+  const tl = new THREE.TextureLoader();
+  const ptex = (n: string, srgb: boolean) => {
+    const t = tl.load(asset(`planet/tex/${n}.webp`));
+    t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.anisotropy = 8;
+    return t;
+  };
+  const setMat = (n: string, k: number) => {
+    const orm = ptex(`${n}_orm`, false);
+    const m = new THREE.MeshStandardMaterial({ map: ptex(`${n}_albedo`, true), normalMap: ptex(`${n}_normal`, false), roughnessMap: orm, aoMap: orm, roughness: 1, metalness: 0,
+      side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 - k, polygonOffsetUnits: -40 - k * 20 });
+    return m;
+  };
+  const asphaltM = setMat("asphalt", 1), gravelM = setMat("gravel", 0), curbM = setMat("curb", 0);
+  const paintM = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -90 });
+  // road ends (junctions, city gates): keep paint off them
+  const ends: THREE.Vector3[] = [];
+  for (const r of P.data.roads) {
+    if (r.kind === "street" || r.pts.length < 2) continue;
+    for (const p of [r.pts[0], r.pts[r.pts.length - 1]]) ends.push(new THREE.Vector3(p[0], p[1], p[2]).multiplyScalar(P.R));
+  }
+  type Buf = { pos: number[]; uv: number[]; col: number[]; idx: number[] };
+  const nb = (): Buf => ({ pos: [], uv: [], col: [], idx: [] });
+  const B = { asphalt: nb(), gravel: nb(), curb: nb(), paint: nb() };
+  const WHITE = [0.92, 0.92, 0.9], YELLOW = [0.95, 0.74, 0.18];
+  /** a strip between lateral offsets a..b along the road, lifted by y, only where keep(dist) is true */
+  const strip = (buf: Buf, pts: THREE.Vector3[], sides: THREE.Vector3[], dists: number[], a: number, b: number, lift: number, tile: number, col: number[] | null, keep?: (d: number) => boolean) => {
+    let open = false;
+    for (let i = 0; i < pts.length; i++) {
+      const ok = !keep || keep(dists[i]);
+      const n = buf.pos.length / 3;
+      const upv = _rd.copy(pts[i]).normalize().multiplyScalar(lift);
+      const pa = _ra.copy(pts[i]).addScaledVector(sides[i], a).add(upv), pb = _rb.copy(pts[i]).addScaledVector(sides[i], b).add(upv);
+      buf.pos.push(pa.x, pa.y, pa.z, pb.x, pb.y, pb.z);
+      buf.uv.push(a / tile, dists[i] / tile, b / tile, dists[i] / tile);
+      if (col) buf.col.push(...col, ...col);
+      if (open && ok) buf.idx.push(n - 2, n - 1, n, n - 1, n + 1, n);
+      open = ok;
+    }
+  };
   for (const r of P.data.roads) {
     if (r.kind === "street" && (P.data.decals?.length || (r.mesh && cityStreets))) continue; // city streets come as decals or Blender meshes
-    const pos: number[] = [], uv: number[] = [], idx: number[] = [];
+    const raw = r.pts.map((p) => new THREE.Vector3(p[0], p[1], p[2]).multiplyScalar(P.R + p[3] + 0.18));
+    if (raw.length < 2) continue;
+    // 2 m samples so dashes and curves come out clean
+    const pts: THREE.Vector3[] = [raw[0]];
+    for (let i = 1; i < raw.length; i++) {
+      const n = Math.max(1, Math.ceil(raw[i].distanceTo(raw[i - 1]) / 2));
+      for (let k = 1; k <= n; k++) pts.push(raw[i - 1].clone().lerp(raw[i], k / n));
+    }
+    const sides: THREE.Vector3[] = [], dists: number[] = [];
     let dist = 0;
-    const pts = r.pts.map((p) => new THREE.Vector3(p[0], p[1], p[2]).multiplyScalar(P.R + p[3] + 0.18));
     for (let i = 0; i < pts.length; i++) {
       up.copy(pts[i]).normalize();
       t.copy(pts[Math.min(pts.length - 1, i + 1)]).sub(pts[Math.max(0, i - 1)]);
-      side.copy(t).cross(up).normalize().multiplyScalar(r.w / 2);
+      sides.push(t.clone().cross(up).normalize());
       if (i > 0) dist += pts[i].distanceTo(pts[i - 1]);
-      c.copy(pts[i]).add(side);
-      pos.push(c.x, c.y, c.z);
-      c.copy(pts[i]).sub(side);
-      pos.push(c.x, c.y, c.z);
-      uv.push(0, dist / 18, 1, dist / 18);
-      if (i > 0) {
-        const k = (i - 1) * 2;
-        idx.push(k, k + 1, k + 2, k + 1, k + 3, k + 2);
-      }
+      dists.push(dist);
     }
+    const hw = r.w / 2;
+    // paint stays off junctions: find stretches near any road end
+    const nearEnd = dists.map((_, i) => ends.some((e) => e.distanceToSquared(pts[i]) < (hw + 9) ** 2));
+    let ci = 0;
+    const clear = (d: number) => {
+      while (ci < dists.length - 1 && dists[ci] < d) ci++;
+      while (ci > 0 && dists[ci] > d) ci--;
+      return !nearEnd[ci];
+    };
+    strip(B.gravel, pts, sides, dists, -hw - 1.9, -hw - 0.3, -0.04, 3, null);
+    strip(B.gravel, pts, sides, dists, hw + 0.3, hw + 1.9, -0.04, 3, null);
+    strip(B.curb, pts, sides, dists, -hw - 0.3, -hw, 0.0, 2, null);
+    strip(B.curb, pts, sides, dists, hw, hw + 0.3, 0.0, 2, null);
+    strip(B.asphalt, pts, sides, dists, -hw, hw, 0.0, 12, null);
+    if (r.w >= 6) {
+      strip(B.paint, pts, sides, dists, -hw + 0.35, -hw + 0.5, 0.02, 1, WHITE, clear);
+      strip(B.paint, pts, sides, dists, hw - 0.5, hw - 0.35, 0.02, 1, WHITE, clear);
+      if (r.w >= 10) {
+        strip(B.paint, pts, sides, dists, -0.22, -0.08, 0.02, 1, YELLOW, clear);
+        strip(B.paint, pts, sides, dists, 0.08, 0.22, 0.02, 1, YELLOW, clear);
+      } else strip(B.paint, pts, sides, dists, -0.08, 0.08, 0.02, 1, YELLOW, (d) => d % 8 < 3 && clear(d));
+    }
+  }
+  for (const [k, buf] of Object.entries(B)) {
+    if (!buf.idx.length) continue;
     const g = new THREE.BufferGeometry();
-    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
-    g.setIndex(idx);
+    g.setAttribute("position", new THREE.Float32BufferAttribute(buf.pos, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(buf.uv, 2));
+    if (buf.col.length) g.setAttribute("color", new THREE.Float32BufferAttribute(buf.col, 3));
+    g.setIndex(buf.idx);
     g.computeVertexNormals();
-    const m = new THREE.Mesh(g, mats[r.kind === "street" ? 0 : 1 + (ri++ % 3)]);
+    const m = new THREE.Mesh(g, k === "asphalt" ? asphaltM : k === "gravel" ? gravelM : k === "curb" ? curbM : paintM);
     m.receiveShadow = true;
+    m.frustumCulled = false;
     grp.add(m);
   }
+  void mats;
+  void ri;
   // city junction plates: plain asphalt where streets meet (drawn over the ribbons' trimmed ends)
   {
     const pos: number[] = [], idx: number[] = [], uv: number[] = [];
@@ -572,3 +643,4 @@ export class PlanetTrees {
     }
   }
 }
+const _ra = new THREE.Vector3(), _rb = new THREE.Vector3(), _rd = new THREE.Vector3();

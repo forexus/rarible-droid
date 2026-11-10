@@ -163,6 +163,8 @@ export class Game {
   protected cleanup: (() => void)[] = [];
   /** parent of everything that lives in simulation coordinates (the planet mode moves this with its bubble) */
   dynRoot: THREE.Object3D = this.scene;
+  /** camera distance multiplier (the planet plays zoomed out) */
+  camScale = 1;
 
   constructor(opts: RoyaleOptions) {
     this.opts = opts;
@@ -1704,6 +1706,7 @@ export class Game {
     else if (v) dist = v.cfg.kind === "air" ? 95 : v.type === "tank" || v.type === "truck" ? 58 : 48;
     else if (this.ads) dist = cls === "sniper" ? 62 : cls === "dmr" ? 48 : 38;
     if (!me.alive) dist = 30;
+    if (!(me.sky && !me.glide)) dist *= this.camScale;
     this.camDist += (dist - this.camDist) * Math.min(1, dt * 3);
     // look-ahead toward the cursor (more when aiming down sights)
     const base = v ? v.pos : me.pos;
@@ -1790,6 +1793,7 @@ export class Game {
     cut.uCam.value.copy(this.camera.position);
     cut.uUp.value.set(0, 1, 0);
     cut.uIndoorR.value = 34;
+    cut.uCutK.value = 1;
     const inside = !me.sky && !me.inPlane && !v && this.col.ceiling(p.x, p.z, p.y + 1.9, 0.2) < p.y + 60;
     cut.uIndoor.value = inside ? 1 : 0;
     if (me.inPlane || me.sky) cut.uPlayer.value.y = -9999;

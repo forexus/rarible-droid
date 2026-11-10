@@ -57,6 +57,7 @@ export class PlanetRoyale extends Game {
     super(opts);
     this.root.matrixAutoUpdate = false;
     this.dynRoot = this.root;
+    this.camScale = 2;
   }
 
   // ----------------------------------------------------------------------------------------------
@@ -574,7 +575,8 @@ export class PlanetRoyale extends Game {
     cut.uUp.value.copy(cut.uPlayer.value).normalize();
     cut.uCam.value.copy(this.renderCam.position);
     cut.uIndoor.value = inside ? 1 : 0;
-    cut.uIndoorR.value = 9;
+    cut.uIndoorR.value = 4.5;
+    cut.uCutK.value = 0.5;
   }
 
   openDoor(box: number) {
