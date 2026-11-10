@@ -293,6 +293,15 @@ EDGES = [("city", "port"), ("city", "farms"), ("port", "farms"), ("city", "ridge
          ("city", "temple"), ("temple", "mintbay"), ("mintbay", "lighthouse"), ("ridge", "frost"), ("mintbay", "frost"),
          ("cove", "resort"), ("resort", "lighthouse"), ("resort", "smuggler"),
          ("port", "cuenca"), ("farms", "cuenca")]
+# a denser network: every town also links to its nearest neighbours, so the roads form loops all over the map
+_land = [p for p in POIS if p[0] not in ("carrier", "smuggler")]
+_have = {frozenset(e) for e in EDGES}
+for p in _land:
+    near = sorted(((gdist(d3(p[2], p[3]), d3(q[2], q[3])), q[0]) for q in _land if q[0] != p[0]))
+    for dist_, qid in near[:3]:
+        if dist_ < 2300 and frozenset((p[0], qid)) not in _have:
+            _have.add(frozenset((p[0], qid)))
+            EDGES.append((p[0], qid))
 ROADS = []
 for a, b in EDGES:
     pa, pb = PD[a], PD[b]

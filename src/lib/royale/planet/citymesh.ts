@@ -118,7 +118,7 @@ export class CityMeshes {
     });
     const jobs: [string, () => Promise<void>][] = [];
     for (const [file, ids] of files)
-      jobs.push([file, () => loadModel(loader, url(file)).then((g) => (file.startsWith("cb_") ? this.addKits(g.scene, ids) : this.addBuildings(g.scene, ids)))]);
+      jobs.push([file, () => loadModel(loader, url(file)).then((g) => (file.startsWith("cb_") || file.startsWith("kit_") ? this.addKits(g.scene, ids) : this.addBuildings(g.scene, ids)))]);
     for (const cm of P.data.citymesh ?? []) jobs.push([cm.streets, () => loadModel(loader, url(cm.streets)).then((g) => this.addStreets(g.scene, cm))]);
     jobs.push(["props.glb", () => loadModel(loader, url("props.glb")).then((g) => this.addProps(g.scene))]);
     let done = 0;
@@ -228,6 +228,36 @@ export class CityMeshes {
     if (!byModel.size) return;
     center.divideScalar(ids.length);
     const meshes: THREE.Mesh[] = [];
+    // gas stations stand on a paved forecourt with parking bays
+    const apron: THREE.BufferGeometry[] = [], paint: THREE.BufferGeometry[] = [];
+    for (const i of ids) {
+      const p = P.data.parts[i];
+      if (!p.gas) continue;
+      f.set(new THREE.Vector3(p.d[0], p.d[1], p.d[2]), P.R, p.yaw ?? 0);
+      const m = f.matrix(new THREE.Matrix4());
+      const pl = new THREE.PlaneGeometry(p.w ?? 34, p.dd ?? 24, 6, 4).rotateX(-Math.PI / 2);
+      const uv = pl.getAttribute("uv") as THREE.BufferAttribute;
+      for (let k = 0; k < uv.count; k++) uv.setXY(k, (uv.getX(k) * (p.w ?? 34)) / 12, (uv.getY(k) * (p.dd ?? 24)) / 12);
+      pl.translate(0, (p.base ?? 0) + 0.04, 0).applyMatrix4(m);
+      pl.setAttribute("color", new THREE.Float32BufferAttribute(new Array(pl.getAttribute("position").count * 3).fill(1), 3));
+      apron.push(pl);
+      for (const sz of [-1, 1])
+        for (let k = -4; k <= 4; k++) {
+          const ln = new THREE.PlaneGeometry(0.14, 4.6).rotateX(-Math.PI / 2).translate(k * 3.2, (p.base ?? 0) + 0.07, sz * 8.6).applyMatrix4(m);
+          ln.setAttribute("color", new THREE.Float32BufferAttribute(new Array(ln.getAttribute("position").count * 3).fill(0.92), 3));
+          paint.push(ln);
+        }
+    }
+    for (const [geos, mat] of [[apron, this.mats.asphalt], [paint, this.mats.paint]] as const) {
+      if (!geos.length) continue;
+      const g = mergeGeometries(geos.map((x) => x.index ? x.toNonIndexed() : x), false);
+      if (!g) continue;
+      g.computeBoundingSphere();
+      const mesh = new THREE.Mesh(g, mat);
+      mesh.receiveShadow = true;
+      this.group.add(mesh);
+      meshes.push(mesh);
+    }
     for (const [name, mats] of byModel) {
       for (const me of this.collect(root, name)) {
         const mat = me.material as THREE.MeshStandardMaterial;

@@ -13,6 +13,8 @@ export type Part = {
   model?: string;
   /** CityBuilder kit instance: model name, rotated 90 degrees (0/1), uniform scale */
   kit?: [string, number, number];
+  /** a gas station (gets a paved forecourt) */
+  gas?: number;
   /** extra colliders that only the model draws (roof gear, chimneys): cx, cy, cz, sx, sy, sz */
   deco?: number[][];
   /** cx, cy, cz, sx, sy, sz, colour (local frame) */
@@ -38,6 +40,8 @@ export type PlanetData = {
   /** battle royale: boss lairs and parked vehicles (yaw in the spawn's own frame; "part" = inside a part, p in its frame) */
   bosses?: { id: string; name: string; poi: string; hp: number; style: "magma" | "pirate" | "mech"; d: number[]; y: number }[];
   vehicles?: { type: string; d?: number[]; y?: number; yaw: number; locked: boolean; part?: number; p?: number[] }[];
+  /** gas stations: forecourt centre (direction) and its height; vehicles stopping there get repaired */
+  gas?: { d: number[]; y: number }[];
   parts: Part[];
   loot: { part: number; p: number[]; tier: number; kind: number }[];
   /** dx, dy, dz, type, scale */

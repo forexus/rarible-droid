@@ -56,7 +56,11 @@ class Streets:
             if g.get("used"):
                 x, z = g["p"]
                 Lr = math.hypot(x, z) or 1
-                L = LineString([(x * 0.9, z * 0.9), (x / Lr * (radius + 70), z / Lr * (radius + 70))])
+                if g.get("path") and len(g["path"]) >= 2:
+                    # follow the country road out of town, so the two meet without a kink
+                    L = LineString([(x * 0.9, z * 0.9), (x, z)] + [tuple(q) for q in g["path"][1:]])
+                else:
+                    L = LineString([(x * 0.9, z * 0.9), (x / Lr * (radius + 70), z / Lr * (radius + 70))])
                 self.lines.append((L, dict(w=11.0, oneway=False, cls="gate")))
         # a ring boulevard just inside the city edge: every new street can end on it
         self.ring_r = radius - 14
@@ -124,7 +128,7 @@ class Streets:
 
     def _surfaces(self, radius):
         raw = self._pave_of(self.lines)
-        disc = Point(0, 0).buffer(radius + 45, quad_segs=64)
+        disc = Point(0, 0).buffer(radius + 80, quad_segs=64)
         self.asphalt = raw.buffer(2.2, join_style="round", quad_segs=6).buffer(-2.2, join_style="round", quad_segs=6).intersection(disc)
         closed = raw.buffer(3.4, quad_segs=6).buffer(-3.4, quad_segs=6)
         med = []

@@ -23,10 +23,10 @@ import { Patch } from "./patch";
 import { atmosphere, PlanetParts, PlanetTerrain, PlanetTrees, roadsMesh, waterSphere } from "./render";
 import { PlanetZone, walk } from "./zone";
 
-const BUBBLE_R = 460;   // collision radius of the simulation bubble
-const REANCHOR = 60;    // re-centre after moving this far from the bubble centre
-const FAR_OUT = 430;    // bots further than this leave the bubble (abstract simulation)
-const FAR_IN = 380;     // ...and come back in here
+const BUBBLE_R = 380;   // collision radius of the simulation bubble
+const REANCHOR = 90;    // re-centre after moving this far from the bubble centre
+const FAR_OUT = 350;    // bots further than this leave the bubble (abstract simulation)
+const FAR_IN = 300;     // ...and come back in here
 const DEG = 180 / Math.PI;
 const POD_ALT = 7000;
 
@@ -113,11 +113,11 @@ export class PlanetRoyale extends Game {
     this.spawnVehicles();
     this.effects.ground = (x, z, y) => this.col.ground(x, z, y, 1.0, 0.1);
     // the HUD map is the whole globe, unrolled (x = longitude, z = -latitude, in degrees)
-    const mapPois = P.data.pois.filter((p) => p.id !== "carrier").map((p) => ({ id: p.id, name: p.name, x: p.lon, z: -p.lat, r: p.r, tier: p.tier, desc: p.desc }));
+    const mapPois = P.data.pois.filter((p) => p.id !== "carrier").map((p) => ({ id: p.id, name: p.name, x: p.lon, z: -p.lat * 2, r: p.r, tier: p.tier, desc: p.desc }));
     this.hud = new Hud(container, 360, mapPois);
     (this.hud as unknown as { mapImg: HTMLImageElement }).mapImg.src = asset("planet/planet_map.jpg");
     this.hud.onDropPick = (x, z) => {
-      this.pickDir = dirLL(x, -z);
+      this.pickDir = dirLL(x, -z / 2);
       this.dropPoint = { x, z };
     };
     this.hud.onPlayAgain = () => this.playAgain();
@@ -133,6 +133,12 @@ export class PlanetRoyale extends Game {
     this.bindInput();
     this.onResize();
     prog(1, "Ready");
+    // compile every shader now instead of stuttering the first time each one is seen
+    try {
+      this.renderer.compile(this.scene, this.renderCam);
+    } catch {
+      /* ignore */
+    }
     this.startSelect();
     let last = performance.now();
     const loop = () => {
@@ -477,6 +483,7 @@ export class PlanetRoyale extends Game {
       if (a) a.rig.root.visible = false;
     }
     this.updateVehicles(dt);
+    if (live) this.gasRepair(dt);
     this.updateProjectiles(dt);
     this.updateCamera(dt);
     this.updatePods(dt);
@@ -560,6 +567,28 @@ export class PlanetRoyale extends Game {
     fog.far = 2600 + alt * 6;
   }
 
+  private gasW: THREE.Vector3[] | null = null;
+  private gasT = 0;
+  /** a vehicle that stops at a gas station (within 15 m of the pumps) is repaired to full */
+  gasRepair(dt: number) {
+    this.gasT -= dt;
+    if (this.gasT > 0) return;
+    this.gasT = 0.5;
+    const P = this.P;
+    this.gasW ??= (P.data.gas ?? []).map((g) => new THREE.Vector3(g.d[0], g.d[1], g.d[2]).normalize().multiplyScalar(P.R + g.y));
+    const w = new THREE.Vector3();
+    for (const v of this.vehicles.values()) {
+      if (v.destroyed || v.hp >= v.cfg.hp || Math.abs(v.speed) > 1.5) continue;
+      this.F.toWorld(v.pos.x, v.pos.y, v.pos.z, w);
+      if (!this.gasW.some((g) => g.distanceToSquared(w) < 15 * 15)) continue;
+      v.hp = v.cfg.hp;
+      if (this.me.vehicle === v.id) {
+        this.hud.toast("⛽ Repaired at the gas station: hull 100%");
+        this.audio.pickup?.();
+      }
+    }
+  }
+
   /** look-through circle: walls between camera and player vanish, and indoors the roof opens up a little */
   updateCut() {
     const me = this.me;
@@ -595,7 +624,7 @@ export class PlanetRoyale extends Game {
     const R = this.P.R;
     const toMap = (x: number, z: number) => {
       const w = this.F.toWorld(x, 0, z, new THREE.Vector3()).normalize();
-      return { x: Math.atan2(w.x, w.z) * DEG, z: -Math.asin(Math.max(-1, Math.min(1, w.y))) * DEG };
+      return { x: Math.atan2(w.x, w.z) * DEG, z: -Math.asin(Math.max(-1, Math.min(1, w.y))) * DEG * 2 };
     };
     const capMap = () => {
       const z = this.pzone;
@@ -616,7 +645,7 @@ export class PlanetRoyale extends Game {
 
 function ll(d: number[]) {
   const v = new THREE.Vector3(d[0], d[1], d[2]).normalize();
-  return { x: Math.atan2(v.x, v.z) * DEG, z: -Math.asin(Math.max(-1, Math.min(1, v.y))) * DEG };
+  return { x: Math.atan2(v.x, v.z) * DEG, z: -Math.asin(Math.max(-1, Math.min(1, v.y))) * DEG * 2 };
 }
 function dirLL(lon: number, lat: number) {
   const lo = lon / DEG, la = Math.max(-85, Math.min(85, lat)) / DEG;
