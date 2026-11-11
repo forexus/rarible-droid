@@ -340,13 +340,12 @@ def lay(pts, w, kind, smooth=True):
                         P_.insert(0, jp); B_.insert(0, 0); H_.insert(0, float(q[3]))
                     else:
                         P_.append(jp); B_.append(0); H_.append(float(q[3]))
-        rd = dict(w=w, kind="street" if kind == "street" else "road", cls=kind, pts=P_, bridge=B_)
+        rd = dict(w=w, kind="street" if kind == "street" else "road", cls=kind, pts=P_, bridge=B_, _hs=H_)
         ROADS3.append(rd)
         out.append(rd)
         laid.extend((*p[:3], p[3]) for p in P_)
         if kind != "street":
             LINES.append(rd)
-            bridge_parts(P_, B_, H_, w)
     return out
 
 
@@ -529,6 +528,68 @@ for rd, z in list(SIDE):
                 if got:
                     SIDE.append((got[0], z))
 print(f"  {len(SIDE)} side streets and lanes")
+# ----------------------------------------------------------------------------------------------
+# one consistent height field: two stretches of road that lie close together on the map (hairpins,
+# junctions, parallel lanes) may only differ in height by what the gap between them allows. Without
+# this a switchback on a slope has two road levels fighting over the same strip of ground.
+# ----------------------------------------------------------------------------------------------
+_idx, _X, _h, _fix = [], [], [], []
+for li, rd in enumerate(ROADS3):
+    for k, p in enumerate(rd["pts"]):
+        _idx.append((li, k))
+        _X.append(np.array(p[:3]) * R)
+        _h.append(p[3])
+        fixed = rd["kind"] == "street" or bool(rd["bridge"][k]) or any(math.acos(np.clip(np.array(p[:3]) @ c["d"], -1, 1)) * R < c["R"] + 58 for c in CITIES)
+        _fix.append(fixed)
+_X, _h, _fix = np.array(_X), np.array(_h, float), np.array(_fix)
+# only stretches whose carriageways and sidewalks would touch: different roads, or the same road coming back on itself
+_pairs = cKDTree(_X).query_pairs(25.0, output_type="ndarray")
+_li = np.array([i for i, _ in _idx])
+_ki = np.array([k for _, k in _idx])
+_keep = (_li[_pairs[:, 0]] != _li[_pairs[:, 1]]) | (np.abs(_ki[_pairs[:, 0]] - _ki[_pairs[:, 1]]) > 8)
+_pairs = _pairs[_keep]
+_d = np.linalg.norm(_X[_pairs[:, 0]] - _X[_pairs[:, 1]], axis=1)
+_h0 = _h.copy()
+_start = np.cumsum([0] + [len(rd["pts"]) for rd in ROADS3])
+_lim = 0.06 * _d + 0.25
+for it in range(600):
+    dh = _h[_pairs[:, 0]] - _h[_pairs[:, 1]]
+    ex = np.sign(dh) * np.maximum(np.abs(dh) - _lim, 0)
+    bad = int((np.abs(ex) > 0.3).sum())
+    if it % 100 == 0:
+        print(f"    height pass {it}: worst clash {np.abs(ex).max():.2f} m, {bad} pairs")
+    if bad == 0:
+        break
+    acc = np.zeros(len(_h))
+    cnt = np.zeros(len(_h))
+    m = ex != 0
+    fa, fb = _fix[_pairs[m, 0]], _fix[_pairs[m, 1]]
+    wa = np.where(fa, 0.0, np.where(fb, 1.0, 0.5))
+    wb = np.where(fb, 0.0, np.where(fa, 1.0, 0.5))
+    np.add.at(acc, _pairs[m, 0], -ex[m] * wa)
+    np.add.at(acc, _pairs[m, 1], ex[m] * wb)
+    np.add.at(cnt, _pairs[m, 0], 1)
+    np.add.at(cnt, _pairs[m, 1], 1)
+    _h += np.where(cnt > 0, acc / np.maximum(cnt, 1), 0)
+    # spread each correction along the road so no step is left behind
+    sm = _h.copy()
+    sm[1:-1] = _h[1:-1] * 0.5 + (_h[:-2] + _h[2:]) * 0.25
+    ends = np.zeros(len(_h), bool)
+    ends[_start[:-1]] = True
+    ends[_start[1:] - 1] = True
+    moved = np.abs(_h - _h0) > 0.02
+    near_moved = ndimage.binary_dilation(moved, iterations=6)
+    _h = np.where(_fix | ends | ~near_moved, _h, sm)
+dh = np.abs(_h[_pairs[:, 0]] - _h[_pairs[:, 1]]) - _lim
+print(f"    left: worst clash {dh.max():.2f} m, {int((dh > 0.3).sum())} pairs of {len(_pairs)}")
+print(f"  road heights reconciled: moved up to {np.abs(_h - _h0).max():.1f} m, {int((np.abs(_h - _h0) > 1).sum())} of {len(_h)} samples by more than 1 m")
+for (li, k), hv in zip(_idx, _h):
+    ROADS3[li]["pts"][k][3] = round(float(hv), 2)
+for rd in LINES:
+    bridge_parts(rd["pts"], rd["bridge"], rd.pop("_hs"), rd["w"])
+for rd in ROADS3:
+    rd.pop("_hs", None)
+
 JUNCTIONS = []
 for cty in CITIES:
     endpts = np.array([p for rd in cty["roads"] for p in (rd["pts"][0], rd["pts"][-1])])
@@ -559,13 +620,19 @@ dd, ii = rtree.query(flat, distance_upper_bound=40)
 hc = HC.reshape(-1)
 ok = np.isfinite(dd)
 wid = np.where(ok, dense[np.minimum(ii, len(dense) - 1), 4], 10)
-yv = np.where(ok, dense[np.minimum(ii, len(dense) - 1), 3], 0)
+# road height at a texel: a distance-weighted blend of the centre-line samples around it (the same rule the road mesh uses)
+yv = np.zeros(len(flat))
+_oki = np.nonzero(ok)[0]
+_dk, _ik = rtree.query(flat[_oki], k=24, distance_upper_bound=46)
+_ik = np.minimum(_ik, len(dense) - 1)
+_wk = np.where(np.isfinite(_dk), np.exp(-((np.where(np.isfinite(_dk), _dk, 0) - _dk[:, :1]) / 3.5) ** 2), 0)
+yv[_oki] = (_wk * dense[_ik, 3]).sum(1) / _wk.sum(1)
 core = ok & (dd < wid / 2 + SW + 9.0)
 blend = ok & ~core & (dd < wid / 2 + SW + 30)
 k = np.clip(1 - (dd - wid / 2 - SW - 9.0) / 21.0, 0, 1)
 k = k * k * (3 - 2 * k)
-hc = np.where(core, yv - 0.1, hc)
-hc = np.where(blend, hc * (1 - k) + (yv - 0.1) * k, hc)
+hc = np.where(core, yv - 0.22, hc)
+hc = np.where(blend, hc * (1 - k) + (yv - 0.22) * k, hc)
 road_near = ok & (dd < wid / 2 + SW + 5)
 HC = hc.reshape(6, M, M).astype(np.float32)
 ROAD_CORE = (np.where(ok, dd, 1e9), wid, yv)
@@ -1222,6 +1289,7 @@ for p_ in PARTS:
 fl = DIRS.reshape(-1, 3)
 ftree = cKDTree(fl * R)
 hc = HC.reshape(-1)
+_num, _den, _wmx = np.zeros(len(hc)), np.zeros(len(hc)), np.zeros(len(hc))
 for p in PARTS:
     if "base" not in p or p["kind"] in ("bridge", "quay"):
         continue
@@ -1236,12 +1304,23 @@ for p in PARTS:
     if p["kind"] == "gas":
         hc[idx] = hc[idx] * (1 - kk) + (p["base"] - 0.06) * kk  # level forecourt you can drive onto
         continue
-    tgt = p["base"] - 0.3
-    hc[idx] = np.minimum(hc[idx], hc[idx] * (1 - kk) + tgt * kk)
+    # level the plot to just below the floor: cut the uphill side, fill the downhill side, so the door is always at ground level.
+    # Neighbouring plots share the ground between them by weight.
+    rr2 = math.hypot(p.get("w", 30), p.get("dd", 30)) / 2 + 3.0
+    idx = np.array(ftree.query_ball_point(d * R, rr2 + 14))
+    dist = np.linalg.norm(fl[idx] * R - d * R, axis=1)
+    kk = np.clip(1 - (dist - rr2) / 14, 0, 1)
+    kk = kk * kk * (3 - 2 * kk)
+    wq = kk ** 4 + 1e-9
+    _num[idx] += wq * (p["base"] - 0.12)
+    _den[idx] += wq
+    _wmx[idx] = np.maximum(_wmx[idx], kk)
+_tg = np.where(_den > 0, _num / np.maximum(_den, 1e-12), hc)
+hc[:] = hc * (1 - _wmx) + _tg * _wmx
 # the road bed wins over anything a building or forecourt did next to it
 _dd, _wid, _yv = ROAD_CORE
 _m = _dd < _wid / 2 + SW + 1.6
-hc[_m] = (_yv - 0.1)[_m]
+hc[_m] = (_yv - 0.22)[_m]
 HC = hc.reshape(6, M, M)
 
 # ----------------------------------------------------------------------------------------------
@@ -1440,7 +1519,10 @@ for ci, c in enumerate(cent):
     lamps, lights, strees = S.props([])
     H3 = np.array(hsamp)
     htree = cKDTree(H3[:, :2])
-    yat = lambda x, z: float(H3[htree.query((x, z))[1], 2])
+    def yat(x, z):
+        dk, ik = htree.query((x, z), k=16)
+        wk = np.exp(-((dk - dk[0]) / 3.5) ** 2)
+        return float((wk * H3[ik, 2]).sum() / wk.sum())
     lamps = [[x, z, yaw, round(yat(x, z), 2)] for x, z, yaw in lamps if cellp.contains(Point(x, z))]
     lights = [[x, z, yaw, l_, round(yat(x, z), 2)] for x, z, yaw, l_ in lights if cellp.contains(Point(x, z))]
     for x, z in strees:
@@ -1542,38 +1624,56 @@ land = np.array([0.40, 0.64, 0.32]) * (1 - hn) + np.array([0.52, 0.48, 0.42]) * 
 land = np.where((mh > 190)[..., None], np.array([0.92, 0.93, 0.95]), land)
 land = np.where((mh < 3.5)[..., None], np.array([0.88, 0.82, 0.62]), land)
 col = np.where((mh > 0.2)[..., None], land * shade[..., None], water)
-MP = 3072
-img = Image.fromarray((np.clip(col, 0, 1) * 255).astype(np.uint8)).resize((MP, MP), Image.BICUBIC)
+# a dark tactical chart, 2:1 like any map of a globe: graphite land with relief and contour lines, black sea,
+# a fine graticule, roads in Rarible yellow
+MP, MPH = 4096, 2048
+sea = np.array([0.035, 0.04, 0.05]) * (1 - deep) + np.array([0.02, 0.022, 0.03]) * deep
+shal = np.clip(1 + mh / 6, 0, 1)[..., None] * (mh <= 0.2)[..., None]
+sea = sea + np.array([0.035, 0.04, 0.045]) * shal
+hn2 = np.clip(mh / 240, 0, 1)[..., None]
+landc = np.array([0.105, 0.115, 0.125]) * (1 - hn2) + np.array([0.27, 0.28, 0.29]) * hn2
+landc = np.where((mh > 190)[..., None], np.array([0.42, 0.43, 0.45]), landc)
+cont = (np.abs((mh / 30) - np.round(mh / 30)) < 0.035) & (mh > 6)
+landc = landc * shade[..., None] + np.array([0.05, 0.05, 0.05]) * cont[..., None]
+coast = ndimage.binary_dilation(mh > 0.2, iterations=1) & ~(mh > 0.2)
+col = np.where((mh > 0.2)[..., None], landc, sea)
+col = np.where(coast[..., None], np.array([0.55, 0.57, 0.6]), col)
+img = Image.fromarray((np.clip(col, 0, 1) * 255).astype(np.uint8)).resize((MP, MPH), Image.BICUBIC)
 from PIL import ImageDraw as _ID
-dr = _ID.Draw(img)
+dr = _ID.Draw(img, "RGBA")
+for k_ in range(0, 360, 15):
+    x_ = k_ / 360 * MP
+    dr.line([(x_, 0), (x_, MPH)], fill=(255, 255, 255, 14 if k_ % 90 else 30), width=1)
+for k_ in range(15, 180, 15):
+    y_ = k_ / 180 * MPH
+    dr.line([(0, y_), (MP, y_)], fill=(255, 255, 255, 14 if k_ != 90 else 30), width=1)
 
 
 def ll_px(v):
     v = np.asarray(v) / np.linalg.norm(v)
     lo_, la_ = math.degrees(math.atan2(v[0], v[2])), math.degrees(math.asin(np.clip(v[1], -1, 1)))
-    return ((lo_ + 180) / 360 * MP, (90 - la_) / 180 * MP)
+    return ((lo_ + 180) / 360 * MP, (90 - la_) / 180 * MPH)
 
 
-# city blocks: a light pavement tone under each city
 for cty in CITIES:
     cx_, cy_ = ll_px(cty["d"])
     rx = cty["R"] / (2 * math.pi * R * math.cos(math.asin(np.clip(cty["d"][1], -1, 1)))) * MP
-    ry = cty["R"] / (math.pi * R) * MP
-    dr.ellipse([cx_ - rx, cy_ - ry, cx_ + rx, cy_ + ry], fill=(178, 182, 170))
-for kind_, wpx, colr in (("road", 5, (58, 58, 62)), ("street", 2, (70, 70, 74))):
+    ry = cty["R"] / (math.pi * R) * MPH
+    dr.ellipse([cx_ - rx, cy_ - ry, cx_ + rx, cy_ + ry], fill=(52, 56, 62, 255), outline=(250, 255, 0, 90))
+for kind_, wpx, colr in (("street", 1, (128, 132, 140, 255)), ("road", 3, (16, 16, 18, 255))):
     for r in ROADS3:
         if r["kind"] != kind_:
             continue
         pts = [ll_px(p[:3]) for p in r["pts"]]
         for a_, b_ in zip(pts[:-1], pts[1:]):
             if abs(a_[0] - b_[0]) < 500:
-                dr.line([a_, b_], fill=colr, width=wpx)
+                dr.line([a_, b_], fill=colr, width=wpx if r.get("cls") != "side" else 2)
 for r in ROADS3:
     if r["kind"] == "road":
         pts = [ll_px(p[:3]) for p in r["pts"]]
         for a_, b_ in zip(pts[:-1], pts[1:]):
             if abs(a_[0] - b_[0]) < 500:
-                dr.line([a_, b_], fill=(210, 176, 70), width=1)
+                dr.line([a_, b_], fill=(250, 255, 0, 235) if r.get("cls") == "road" else (190, 194, 120, 255), width=1)
 # every building as its real footprint
 for p_ in PARTS:
     if "w" not in p_ or p_["kind"] in ("bridge", "quay"):
@@ -1588,9 +1688,11 @@ for p_ in PARTS:
         cs.append(ll_px(q))
     if max(c_[0] for c_ in cs) - min(c_[0] for c_ in cs) > 200:
         continue
-    fill = (230, 70, 50) if p_["kind"] == "gas" else (244, 240, 232)
-    dr.polygon(cs, fill=fill, outline=(150, 146, 140) if p_["kind"] != "gas" else (255, 210, 0))
-img.save(os.path.join(PUB, "planet_map.jpg"), quality=84)
+    if p_["kind"] == "gas":
+        dr.polygon(cs, fill=(250, 255, 0, 255), outline=(10, 10, 10, 255))
+    else:
+        dr.polygon(cs, fill=(150, 156, 166, 255) if p_["kind"] != "ubld" else (250, 255, 0, 255))
+img.convert("RGB").save(os.path.join(PUB, "planet_map.jpg"), quality=86)
 
 # ----------------------------------------------------------------------------------------------
 # write

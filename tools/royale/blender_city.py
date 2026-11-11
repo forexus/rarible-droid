@@ -666,7 +666,10 @@ def streets_mesh(js):
         curb_deep = 0.6
 
         def hof(V):
-            return H3[htree.query(np.asarray(V)[:, :2])[1], 2]
+            # a blend of the centre-line samples nearest to each vertex: flat across the road, smooth where two roads meet
+            dk, ik = htree.query(np.asarray(V)[:, :2], k=min(24, len(H3)))
+            wk = np.exp(-((dk - dk[:, :1]) / 3.5) ** 2)
+            return (wk * H3[ik, 2]).sum(1) / wk.sum(1)
     else:
         def hof(V):
             return np.full(len(V), pad)

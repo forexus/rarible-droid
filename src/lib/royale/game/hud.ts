@@ -8,11 +8,11 @@ import type { Item } from "./loot";
 import { itemColor, itemName } from "./loot";
 import { levelName } from "./progression";
 
-const ACCENT = "#fbf000";
+const ACCENT = "#faff00";
 const CSS = `
 .rr{position:absolute;inset:0;pointer-events:none;font-family:Nunito,system-ui,sans-serif;color:#fff;user-select:none;overflow:hidden;cursor:none}
 .rr *{box-sizing:border-box}
-.rr .h{font-family:"Barlow Condensed",Impact,system-ui,sans-serif;font-weight:800;text-transform:uppercase;letter-spacing:.01em}
+.rr .h{font-family:"Chakra Petch","Barlow Condensed",Impact,system-ui,sans-serif;font-weight:800;text-transform:uppercase;letter-spacing:.01em}
 .rr .sp{font-weight:800;text-transform:uppercase;letter-spacing:.18em;font-size:12px}
 .rr .glass{background:rgba(14,32,32,.72);border:1px solid rgba(255,255,255,.07);backdrop-filter:blur(6px);border-radius:14px}
 .rr .sh{text-shadow:0 2px 0 rgba(0,0,0,.55),0 0 8px rgba(0,0,0,.35)}
@@ -48,13 +48,13 @@ const CSS = `
 .rr-bar>div{height:100%;border-radius:999px;transition:width .15s}
 .rr-vrow b{font-size:40px;line-height:.9;min-width:74px}
 .rr-lvl{display:inline-flex;align-items:center;gap:8px;padding:4px 12px 4px 6px;border-radius:999px;background:rgba(14,32,32,.72);width:max-content;font-size:12px;font-weight:800;margin-bottom:4px}
-.rr-lvl .chip{background:${ACCENT};color:#111;border-radius:999px;padding:1px 8px;font-family:"Barlow Condensed",Impact,sans-serif;font-weight:800;font-size:15px}
+.rr-lvl .chip{background:${ACCENT};color:#111;border-radius:999px;padding:1px 8px;font-family:"Chakra Petch","Barlow Condensed",Impact,sans-serif;font-weight:800;font-size:15px}
 .rr-lvl .xp{width:90px;height:5px;background:rgba(255,255,255,.15);border-radius:3px;overflow:hidden}
 .rr-lvl .xp div{height:100%;background:${ACCENT}}
 .rr-hot{position:absolute;right:26px;bottom:24px;display:flex;gap:12px;align-items:flex-end}
 .rr-slot{width:112px;height:92px;border-radius:18px;background:#163233;border:3px solid #0d2322;position:relative;display:flex;align-items:center;justify-content:center;box-shadow:0 5px 0 rgba(0,0,0,.35)}
 .rr-slot.on{width:118px;height:100px;border-color:#e9f2ef;background:linear-gradient(180deg,#c9d6d6,#8fa3a6)}
-.rr-slot .num{position:absolute;left:8px;bottom:8px;width:24px;height:24px;border-radius:50%;background:${ACCENT};color:#111;font-size:14px;display:flex;align-items:center;justify-content:center;font-family:"Barlow Condensed",sans-serif;font-weight:800}
+.rr-slot .num{position:absolute;left:8px;bottom:8px;width:24px;height:24px;border-radius:50%;background:${ACCENT};color:#111;font-size:14px;display:flex;align-items:center;justify-content:center;font-family:"Chakra Petch","Barlow Condensed",sans-serif;font-weight:800}
 .rr-slot .empty{opacity:.55;font-size:18px}
 .rr-slot .cnt{position:absolute;right:10px;bottom:4px;font-size:26px}
 .rr-slot .rar{position:absolute;left:10px;right:10px;top:7px;height:4px;border-radius:2px}
@@ -74,7 +74,7 @@ const CSS = `
 .rr-prompt{position:absolute;left:50%;top:62%;transform:translateX(-50%);display:none;padding:10px 16px;font-size:16px;font-weight:800;align-items:center;gap:10px}
 .rr-toast{position:absolute;left:50%;top:28%;transform:translateX(-50%);font-size:46px;text-align:center;opacity:0;transition:opacity .3s}
 .rr-toast .s{font-family:Nunito,sans-serif;font-size:15px;letter-spacing:.18em;font-weight:800;margin-top:8px}
-.rr-dmg{position:absolute;font-family:"Barlow Condensed",Impact,sans-serif;font-weight:800;font-size:28px;text-shadow:0 3px 0 #000;pointer-events:none;white-space:nowrap}
+.rr-dmg{position:absolute;font-family:"Chakra Petch","Barlow Condensed",Impact,sans-serif;font-weight:800;font-size:28px;text-shadow:0 3px 0 #000;pointer-events:none;white-space:nowrap}
 .rr-big{position:absolute;inset:0;background:rgba(6,18,18,.82);display:none;align-items:center;justify-content:center;pointer-events:auto;cursor:crosshair}
 .rr-big canvas{width:min(86vh,86vw);height:min(86vh,86vw);border-radius:28px;border:6px solid #102624}
 .rr-big .t{position:absolute;top:2.5vh;left:0;right:0;text-align:center;font-size:34px}
@@ -98,12 +98,54 @@ const CSS = `
 .rr-scope{position:absolute;inset:0;display:none;background:radial-gradient(circle at var(--x) var(--y),transparent 0,transparent 26vh,rgba(0,0,0,.55) 26.3vh)}
 .rr-drop{position:absolute;inset:0;background:rgba(6,18,18,.84);display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;pointer-events:auto;cursor:crosshair}
 .rr-drop canvas{width:min(72vh,86vw);height:min(72vh,86vw);border-radius:28px;border:6px solid ${ACCENT}}
+/* ---- Rarible Royale theme: black, white and Rarible yellow; chamfered panels, hairlines, no rounded toy shapes ---- */
+.rr{--y:#faff00;--k:rgba(9,9,10,.86);--ln:rgba(255,255,255,.16);font-family:"Chakra Petch",Nunito,system-ui,sans-serif}
+.rr .h{font-weight:700;letter-spacing:.03em}
+.rr .sp{letter-spacing:.24em;font-size:11px;font-weight:600}
+.rr .sh{text-shadow:0 1px 0 rgba(0,0,0,.8),0 0 10px rgba(0,0,0,.5)}
+.rr .glass{background:var(--k);border:1px solid var(--ln);border-left:3px solid var(--y);border-radius:0;backdrop-filter:blur(8px)}
+.rr-mm{border-radius:0;border:1px solid rgba(250,255,0,.75);box-shadow:0 0 0 1px #000,0 0 28px rgba(0,0,0,.6);background:#07080a;clip-path:polygon(0 0,calc(100% - 22px) 0,100% 22px,100% 100%,22px 100%,0 calc(100% - 22px))}
+.rr-mode .lbl i{background:var(--y);opacity:1}
+.rr-timer{border-radius:0;background:var(--k);border:1px solid var(--ln);border-left:3px solid var(--y);padding:6px 14px 6px 10px}
+.rr-pill{border-radius:0;background:var(--k);border:1px solid var(--ln);clip-path:polygon(0 0,calc(100% - 9px) 0,100% 9px,100% 100%,9px 100%,0 calc(100% - 9px));padding:6px 16px}
+.rr-pill b{font-size:24px}
+.rr-compass span{font-size:13px;font-weight:600}
+.rr-compass .tick{background:var(--y);height:10px}
+.rr-bar{height:14px;border-radius:0;background:rgba(255,255,255,.07);border:1px solid var(--ln);box-shadow:none;transform:skewX(-18deg)}
+.rr-bar>div{border-radius:0}
+.rr-vrow b{font-size:34px;min-width:66px}
+.rr-lvl{border-radius:0;background:var(--k);border:1px solid var(--ln);border-left:3px solid var(--y);padding:4px 12px 4px 8px;letter-spacing:.06em}
+.rr-lvl .chip{border-radius:0;font-family:"Chakra Petch",sans-serif;font-weight:700;font-size:13px;padding:1px 7px}
+.rr-lvl .xp{border-radius:0;height:3px}
+.rr-slot{width:104px;height:84px;border-radius:0;background:var(--k);border:1px solid var(--ln);box-shadow:none;clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,12px 100%,0 calc(100% - 12px))}
+.rr-slot.on{width:112px;height:92px;border:1px solid var(--y);background:linear-gradient(180deg,rgba(250,255,0,.30),rgba(250,255,0,.07)),rgba(9,9,10,.86);box-shadow:inset 0 -3px 0 var(--y)}
+.rr-slot .num{border-radius:0;width:20px;height:20px;font-family:"Chakra Petch",sans-serif;font-size:12px;left:6px;bottom:6px}
+.rr-slot .rar{border-radius:0;height:3px;left:0;right:0;top:0}
+.rr-slot .cnt{font-size:22px}
+.rr-ammo .big{font-size:68px}
+.rr-cons .c{border-radius:0;background:var(--k);border:1px solid var(--ln)}
+.rr-cons .c i{border-radius:0}
+.rr-banner .pill{border-radius:0;background:#0b0b0c;color:var(--y);border:1px solid var(--y);box-shadow:0 0 40px rgba(250,255,0,.18);font-size:52px;padding:12px 44px;clip-path:polygon(0 0,calc(100% - 18px) 0,100% 18px,100% 100%,18px 100%,0 calc(100% - 18px))}
+.rr-key{border-radius:2px;background:var(--y);box-shadow:none;font-weight:700}
+.rr-toast{font-size:38px}
+.rr-big{background:rgba(4,4,5,.9)}
+.rr-drop{background:rgba(4,4,5,.92)}
+.rr-big canvas,.rr-drop canvas{border-radius:0;border:1px solid var(--y);box-shadow:0 0 0 1px #000,0 0 80px rgba(250,255,0,.10);height:auto;width:min(94vw,160vh)}
+.rr-heal .bar{border-radius:0}.rr-heal .bar div{background:var(--y)}
+.rr-end{background:radial-gradient(circle at 50% 40%,rgba(20,20,22,.6),rgba(3,3,4,.95))}
+.rr-end h1{font-size:104px;color:var(--y)}
+.rr-btn{border-radius:0;box-shadow:none;font-family:"Chakra Petch",sans-serif;font-weight:700;letter-spacing:.08em;text-transform:uppercase;clip-path:polygon(0 0,calc(100% - 12px) 0,100% 12px,100% 100%,12px 100%,0 calc(100% - 12px))}
+.rr-btn.alt{background:#fff}
+.rr-card{border-radius:0}
+.rr-storm{background:radial-gradient(circle at center,transparent 40%,rgba(120,40,200,.45))}
+.rr-brand{display:flex;align-items:center;gap:12px;font-size:15px;letter-spacing:.34em;font-weight:700}
+.rr-brand i{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;background:var(--y);color:#0b0b0c;font-style:normal;font-weight:700;letter-spacing:0;font-size:17px;border-radius:6px}
 .rr-help{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);display:none;padding:14px 18px;font-size:14px;line-height:1.7;font-weight:700;max-width:640px}
 @keyframes rrIn{from{transform:translateX(20px);opacity:0}}
 `;
 
-const HEART = `<svg width="38" height="34" viewBox="0 0 24 22"><path d="M12 21s-9-5.6-9-12A5 5 0 0 1 12 6a5 5 0 0 1 9 3c0 6.4-9 12-9 12z" fill="#8be04e" stroke="#163a17" stroke-width="1.6"/></svg>`;
-const SHIELD = `<svg width="38" height="36" viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.6 9.3-8 11-4.4-1.7-8-6-8-11V5z" fill="#3fa4ff" stroke="#0f2b4a" stroke-width="1.6"/></svg>`;
+const HEART = `<svg width="26" height="24" viewBox="0 0 24 22"><path d="M12 21s-9-5.6-9-12A5 5 0 0 1 12 6a5 5 0 0 1 9 3c0 6.4-9 12-9 12z" fill="#faff00"/></svg>`;
+const SHIELD = `<svg width="26" height="26" viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.6 9.3-8 11-4.4-1.7-8-6-8-11V5z" fill="#eef2f5"/></svg>`;
 const PERSON = `<svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4.5" fill="#fff"/><path d="M3 22c0-5 4-8 9-8s9 3 9 8z" fill="#fff"/></svg>`;
 const SKULL = `<svg width="20" height="20" viewBox="0 0 24 24"><path d="M12 2C6.5 2 3 5.8 3 10.5c0 2.6 1.2 4.4 3 5.6V20h3v-2h2v2h2v-2h2v2h3v-3.9c1.8-1.2 3-3 3-5.6C21 5.8 17.5 2 12 2z" fill="#fff"/><circle cx="8.5" cy="11" r="2.2" fill="#13221f"/><circle cx="15.5" cy="11" r="2.2" fill="#13221f"/></svg>`;
 const BURST = `<svg width="20" height="20" viewBox="0 0 24 24"><path d="M12 1l2.4 6.2L21 5l-3.4 5.6L23 13l-6.2 1.2L18 21l-6-3.6L6 21l1.2-6.8L1 13l5.4-2.4L3 5l6.6 2.2z" fill="#fff"/></svg>`;
@@ -178,8 +220,8 @@ export class Hud {
       <div class="rr-feed sh" data-k="feed"></div>
       <div class="rr-vitals" data-k="vitals">
         <div data-k="lvl"></div>
-        <div class="rr-vrow">${HEART}<div class="rr-bar"><div data-k="hp" style="background:linear-gradient(180deg,#c6f56a,#8be04e)"></div></div><b class="h sh" data-k="hpt">100</b></div>
-        <div class="rr-vrow">${SHIELD}<div class="rr-bar"><div data-k="sh" style="background:linear-gradient(180deg,#8fd1ff,#3fa4ff)"></div></div><b class="h sh" data-k="sht">0</b></div>
+        <div class="rr-vrow">${HEART}<div class="rr-bar"><div data-k="hp" style="background:#faff00"></div></div><b class="h sh" data-k="hpt">100</b></div>
+        <div class="rr-vrow">${SHIELD}<div class="rr-bar"><div data-k="sh" style="background:#eef2f5"></div></div><b class="h sh" data-k="sht">0</b></div>
       </div>
       <div class="rr-ammo h sh" data-k="ammo"></div>
       <div class="rr-cons" data-k="cons"></div>
@@ -195,13 +237,20 @@ export class Hud {
       <div class="rr-reticle" data-k="ret"><div class="ring" data-k="ring"></div><div class="dot"></div></div>
       <div class="rr-hit" data-k="hit"></div>
       <div class="rr-big" data-k="big"><div class="t h sh">Island map · click to mark your drop · M to close</div><canvas width="1000" height="1000"></canvas></div>
-      <div class="rr-drop" data-k="drop"><div class="h sh" style="font-size:52px" data-k="dropt">Pick your landing zone</div><canvas width="1000" height="1000"></canvas><div class="sp sh" style="opacity:.9">Click the island to choose where your drop pod lands · nobody else can see your pick</div></div>
+      <div class="rr-drop" data-k="drop"><div class="rr-brand"><i>R</i>RARIBLE ROYALE</div><div class="h sh" style="font-size:34px" data-k="dropt">Pick your landing zone</div><canvas width="1000" height="1000"></canvas><div class="sp sh" style="opacity:.9">Click the map to choose where your drop pod lands · nobody else can see your pick</div></div>
       <div class="rr-end" data-k="end"></div>`;
     container.appendChild(r);
     this.root = r;
     r.querySelectorAll<HTMLElement>("[data-k]").forEach((e) => (this.el[e.dataset.k!] = e));
     this.mm = (this.el.mm as HTMLCanvasElement).getContext("2d")!;
     this.mapImg.src = asset("minimap.jpg");
+    if (!document.getElementById("rr-font")) {
+      const l = document.createElement("link");
+      l.id = "rr-font";
+      l.rel = "stylesheet";
+      l.href = "https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&display=swap";
+      document.head.appendChild(l);
+    }
     const bigCv = this.el.big.querySelector("canvas")!;
     this.bigCtx = bigCv.getContext("2d")!;
     const dropCv = this.el.drop.querySelector("canvas")!;
@@ -231,27 +280,46 @@ export class Hud {
     h.style.display = (force ?? h.style.display !== "block") ? "block" : "none";
   }
 
+  /** height / width of the map: 1 for the flat island, 0.5 for the unrolled globe (360 x 180 degrees) */
+  ky = 1;
+  setMapAspect(ky: number) {
+    this.ky = ky;
+    for (const cv of [this.bigCtx.canvas, this.dropCtx.canvas]) {
+      cv.height = Math.round(cv.width * ky);
+      cv.style.aspectRatio = `${1 / ky}`;
+      if (ky === 1) cv.style.width = "min(80vh,86vw)";
+    }
+  }
+
   private w2m(x: number, z: number, px: number) {
-    return [(x / this.size + 0.5) * px, (z / this.size + 0.5) * px];
+    return [(x / this.size + 0.5) * px, (z / this.size + 0.5) * px * this.ky];
   }
 
   private labels(ctx: CanvasRenderingContext2D, px: number, fontPx: number, ox = 0, oy = 0, w = px, h = px) {
-    ctx.font = `800 ${fontPx}px "Barlow Condensed", Impact, sans-serif`;
+    const fp = Math.max(9, fontPx * 0.78);
+    ctx.font = `600 ${fp}px "Chakra Petch", "Barlow Condensed", sans-serif`;
     ctx.textAlign = "center";
     for (const p of this.pois) {
       const [x, y] = this.w2m(p.x, p.z, px);
       if (x + ox < -60 || x + ox > w + 60 || y + oy < -20 || y + oy > h + 20) continue;
-      ctx.fillStyle = "#fbf000";
-      ctx.strokeStyle = "#13221f";
-      ctx.lineWidth = 2;
+      const d = fp * 0.36;
+      ctx.fillStyle = "#faff00";
+      ctx.strokeStyle = "#0b0b0c";
+      ctx.lineWidth = 1.5;
       ctx.beginPath();
-      ctx.arc(x, y + 2, fontPx * 0.32, 0, Math.PI * 2);
+      ctx.moveTo(x, y - d);
+      ctx.lineTo(x + d, y);
+      ctx.lineTo(x, y + d);
+      ctx.lineTo(x - d, y);
+      ctx.closePath();
       ctx.fill();
       ctx.stroke();
-      ctx.lineWidth = Math.max(3, fontPx * 0.22);
-      ctx.strokeText(p.name.toUpperCase(), x, y - fontPx * 0.45);
+      const t = p.name.toUpperCase();
+      const tw = ctx.measureText(t).width;
+      ctx.fillStyle = "rgba(9,9,10,.78)";
+      ctx.fillRect(x - tw / 2 - 4, y - fp * 1.75, tw + 8, fp * 1.25);
       ctx.fillStyle = "#fff";
-      ctx.fillText(p.name.toUpperCase(), x, y - fontPx * 0.45);
+      ctx.fillText(t, x, y - fp * 0.78);
     }
   }
 
@@ -274,18 +342,28 @@ export class Hud {
   private zoneDraw(ctx: CanvasRenderingContext2D, px: number, zone: { cur: { x: number; z: number; r: number }; next: { x: number; z: number; r: number } } | null, region: [number, number, number, number]) {
     if (!zone) return;
     const s = px / this.size;
+    // on the unrolled globe a circle on the ground is an ellipse on the map (wider toward the poles)
+    const globe = this.ky !== 1;
+    const rx = (z: number, r: number) => (globe ? (r * s) / Math.max(0.25, Math.cos(((z / 2) * Math.PI) / 180)) : r * s);
     const [cx, cy] = this.w2m(zone.cur.x, zone.cur.z, px);
-    ctx.fillStyle = "rgba(120,40,200,.38)";
+    ctx.fillStyle = "rgba(120,40,200,.34)";
     ctx.beginPath();
     ctx.rect(...region);
-    ctx.arc(cx, cy, zone.cur.r * s, 0, Math.PI * 2, true);
+    ctx.ellipse(cx, cy, rx(zone.cur.z, zone.cur.r), zone.cur.r * s, 0, 0, Math.PI * 2, true);
     ctx.fill();
+    ctx.strokeStyle = "rgba(190,120,255,.9)";
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.ellipse(cx, cy, rx(zone.cur.z, zone.cur.r), zone.cur.r * s, 0, 0, Math.PI * 2);
+    ctx.stroke();
     const [nx, ny] = this.w2m(zone.next.x, zone.next.z, px);
     ctx.strokeStyle = "#fff";
-    ctx.lineWidth = 2.5;
+    ctx.lineWidth = 2;
+    ctx.setLineDash([6, 5]);
     ctx.beginPath();
-    ctx.arc(nx, ny, zone.next.r * s, 0, Math.PI * 2);
+    ctx.ellipse(nx, ny, rx(zone.next.z, zone.next.r), zone.next.r * s, 0, 0, Math.PI * 2);
     ctx.stroke();
+    ctx.setLineDash([]);
   }
 
   private arrow(ctx: CanvasRenderingContext2D, x: number, y: number, yaw: number, s = 1) {
@@ -293,8 +371,8 @@ export class Hud {
     ctx.translate(x, y);
     ctx.rotate(-yaw);
     ctx.scale(s, s);
-    ctx.fillStyle = "#c6f56a";
-    ctx.strokeStyle = "#13221f";
+    ctx.fillStyle = "#faff00";
+    ctx.strokeStyle = "#0b0b0c";
     ctx.lineWidth = 2.5;
     ctx.beginPath();
     ctx.moveTo(0, -13);
@@ -308,11 +386,12 @@ export class Hud {
   }
 
   drawMap(ctx: CanvasRenderingContext2D, px: number, me: { x: number; z: number; yaw: number } | null, zone: Parameters<Hud["zoneDraw"]>[2], markers: { x: number; z: number; c: string; r?: number }[] = []) {
-    ctx.clearRect(0, 0, px, px);
-    ctx.fillStyle = "#0d7fc4";
-    ctx.fillRect(0, 0, px, px);
-    if (this.mapImg.complete) ctx.drawImage(this.mapImg, 0, 0, px, px);
-    this.zoneDraw(ctx, px, zone, [0, 0, px, px]);
+    const ph = px * this.ky;
+    ctx.clearRect(0, 0, px, ph);
+    ctx.fillStyle = "#07080a";
+    ctx.fillRect(0, 0, px, ph);
+    if (this.mapImg.complete) ctx.drawImage(this.mapImg, 0, 0, px, ph);
+    this.zoneDraw(ctx, px, zone, [0, 0, px, ph]);
     this.flightLine(ctx, px);
     for (const m of markers) {
       const [x, y] = this.w2m(m.x, m.z, px);
@@ -363,12 +442,12 @@ export class Hud {
     const W = 290, H = 232;
     const px = (W * this.size) / viewM;
     ctx.save();
-    ctx.fillStyle = "#0d7fc4";
+    ctx.fillStyle = "#07080a";
     ctx.fillRect(0, 0, W, H);
     const [mx, my] = this.w2m(me.x, me.z, px);
     const ox = W / 2 - mx, oy = H / 2 - my;
     ctx.translate(ox, oy);
-    if (this.mapImg.complete) ctx.drawImage(this.mapImg, 0, 0, px, px);
+    if (this.mapImg.complete) ctx.drawImage(this.mapImg, 0, 0, px, px * this.ky);
     this.zoneDraw(ctx, px, zone, [mx - W, my - H, W * 2, H * 2]);
     this.flightLine(ctx, px);
     for (const m of markers) {
@@ -405,7 +484,7 @@ export class Hud {
         .map((it, i) => {
           if (!it) return `<div class="rr-slot ${i === s.slot ? "on" : ""}"><span class="empty h">${i + 1}</span></div>`;
           const col = RARITY[it.rarity].color;
-          return `<div class="rr-slot ${i === s.slot ? "on" : ""}" style="${i === s.slot ? "" : `background:linear-gradient(180deg,${col}55,#163233 70%)`}"><div class="rar" style="background:${col}"></div>${icon(def(it.def).cls, i === s.slot ? "#13221f" : "#fff")}<span class="num">${i + 1}</span><b class="cnt h sh">${it.ammoIn}</b></div>`;
+          return `<div class="rr-slot ${i === s.slot ? "on" : ""}" style="${i === s.slot ? "" : `background:linear-gradient(180deg,${col}44,rgba(9,9,10,.86) 70%)`}"><div class="rar" style="background:${col}"></div>${icon(def(it.def).cls, i === s.slot ? "#faff00" : "#fff")}<span class="num">${i + 1}</span><b class="cnt h sh">${it.ammoIn}</b></div>`;
         })
         .join("");
     }

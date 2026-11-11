@@ -80,6 +80,7 @@ function makeMaterials(aniso: number) {
   return mats;
 }
 
+const _kc = new THREE.Vector3();
 type Chunk = { center: THREE.Vector3; radius: number; meshes: THREE.Mesh[] };
 
 export class CityMeshes {
@@ -296,7 +297,13 @@ export class CityMeshes {
         meshes.push(im);
       }
     }
-    this.chunks.push({ center, radius: 900, meshes });
+    // the instances can be spread over the whole planet (gas stations): the group must stay visible near any of them
+    let radius = 900;
+    for (const i of ids) {
+      const d = P.data.parts[i].d;
+      radius = Math.max(radius, center.distanceTo(_kc.set(d[0], d[1], d[2]).multiplyScalar(P.R)) + 400);
+    }
+    this.chunks.push({ center, radius, meshes });
   }
 
   /** city tangent plane -> sphere (exponential map), normals rotated with the surface */

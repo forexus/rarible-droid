@@ -116,6 +116,7 @@ export class PlanetRoyale extends Game {
     const mapPois = P.data.pois.filter((p) => p.id !== "carrier").map((p) => ({ id: p.id, name: p.name, x: p.lon, z: -p.lat * 2, r: p.r, tier: p.tier, desc: p.desc }));
     this.hud = new Hud(container, 360, mapPois);
     (this.hud as unknown as { mapImg: HTMLImageElement }).mapImg.src = asset("planet/planet_map.jpg");
+    this.hud.setMapAspect(0.5);
     this.hud.onDropPick = (x, z) => {
       this.pickDir = dirLL(x, -z / 2);
       this.dropPoint = { x, z };

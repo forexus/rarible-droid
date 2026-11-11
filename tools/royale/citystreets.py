@@ -64,6 +64,20 @@ class Streets:
                 self.lines.append((L, dict(w=w, oneway=False, cls="country")))
         self.new_streets = []
         if not rural:
+            # a street that runs out past the ring road must lead to a country road; otherwise it stops at the ring
+            inner = Point(0, 0).buffer(radius - 9, quad_segs=48)
+            cl = unary_union([L for L, rd in self.lines if rd.get("cls") == "country"]) if country else None
+            kept = []
+            for L, rd in self.lines:
+                if rd.get("cls") != "country":
+                    out = L.difference(inner)
+                    if not out.is_empty and (cl is None or out.distance(cl) > 14):
+                        Lc = L.intersection(inner)
+                        parts = [q for q in getattr(Lc, "geoms", [Lc]) if q.geom_type == "LineString" and q.length > 1]
+                        kept += [(q, rd) for q in parts]
+                        continue
+                kept.append((L, rd))
+            self.lines = kept
             for g in gates:
                 if g.get("used"):
                     x, z = g["p"]
