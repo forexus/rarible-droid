@@ -816,6 +816,8 @@ SIZE = dict(tower=lambda: (rng.uniform(22, 32), rng.uniform(20, 28)), office=lam
 # CityBuilder 3D kits (blender_citybuilder.py): solid landmark buildings that replace some generated ones
 _mp = os.path.join(PUB, "cb_manifest.json")
 KITS = json.load(open(_mp)) if os.path.exists(_mp) else []
+KITS = [m for m in KITS if m["w"] < 120 and m["d"] < 120 and m.get("tris", 0) <= 60000]
+print(f"  kits: {len(KITS)} usable ({', '.join(sorted({m['pack'] for m in KITS}))})")
 
 
 def kit_pick(cty, kind, fl, xz):
@@ -833,11 +835,18 @@ def kit_pick(cty, kind, fl, xz):
             names = [m for m in KITS if m["pack"] == "metro" and 25 <= m["h"] < 46]
         elif kind == "shop" and r < 0.5 and u < 0.35:
             names = [m for m in KITS if m["pack"] == "metro" and m["h"] < 21]
-        k = rng.uniform(1.0, 1.3)
+        elif kind in ("shop", "apartment", "office", "townhouse") and r < 0.75 and u < 0.62:
+            # Hong Kong blocks: small ones as shops, the tall ones as apartments
+            names = [m for m in KITS if m["pack"].startswith("hk") and (m["h"] < 22 if kind in ("shop", "townhouse") else m["h"] >= 16)]
+        k = rng.uniform(1.0, 1.3) if not (names and names[0]["pack"].startswith("hk")) else rng.uniform(1.0, 1.12)
     else:
+        k = rng.uniform(0.75, 0.95)
         if cty["poi"] == "gasworks" and kind == "warehouse" and u < 0.9:
             names = [m for m in KITS if m["pack"] == "industrial" and m["w"] < 50 and m["d"] < 50 and "Cooling" not in m["name"]]
-        k = rng.uniform(0.75, 0.95)
+        elif cty["poi"] == "gasworks" and kind in ("apartment", "office", "shop", "townhouse") and u < 0.5:
+            # Angren is a Soviet mining town
+            names = [m for m in KITS if m["pack"].startswith("soviet") and (m["h"] < 14 if kind in ("shop", "townhouse") else m["h"] >= 9)]
+            k = rng.uniform(0.95, 1.08)
     if not names:
         return None
     m = rng.choice(names)
@@ -1112,6 +1121,7 @@ TOWN_KINDS = dict(port=["townhouse", "house", "shop", "apartment", "warehouse"],
 SUBURB_KINDS = ["house", "house", "cottage", "townhouse", "shop", "house", "apartment"]
 COUNTRY_KINDS = ["house", "cottage", "farmhouse", "shack", "barn"]
 ROADW = {}
+WARZONE = [m for m in KITS if m["pack"] == "warzone"]
 
 
 def kinds_at(p):
@@ -1167,6 +1177,12 @@ for rd in LINES:
                 kd_ = rng.choice(kinds_)
                 sp_ = G["SPECS"][kd_]
                 w_, dp = sp_["w"](), sp_["d"]()
+                wz = None
+                if WARZONE and rng.random() < (0.75 if poi_ in ("ashfall", "radar", "falls") else 0.22 if poi_ == "roadside" else 0.06):
+                    # a battle-damaged building from the Warzone pack
+                    wz = rng.choice([m for m in WARZONE if m["h"] < (80 if poi_ == "ashfall" else 14)])
+                    wrot = rng.random() < 0.5
+                    w_, dp = (wz["d"], wz["w"]) if wrot else (wz["w"], wz["d"])
                 t = b_ - a_
                 t -= (t @ p) * p
                 t /= np.linalg.norm(t)
@@ -1180,7 +1196,15 @@ for rd in LINES:
                 yaw = math.atan2(-nx, nz)          # yaw 0 has the front on -z
                 ex = math.cos(yaw) * ec + math.sin(yaw) * sc_
                 ez = -math.sin(yaw) * ec + math.cos(yaw) * sc_
-                if front_ok(c, w_, dp, ex, ez, setback):
+                if wz and front_ok(c, w_, dp, ex, ez, setback):
+                    base = round(height(c) + 0.1, 2)
+                    PARTS.append(dict(kind="kit", poi=poi_, d=[round(float(v), 6) for v in c], base=base, top=round(base + wz["h"], 2), w=round(w_, 2), dd=round(dp, 2),
+                                      floors=max(1, int(wz["h"] / 3.6)), yaw=round(yaw, 4), kit=[wz["name"], int(wrot), 1.0], model=wz["file"],
+                                      boxes=[[0.0, round(base + wz["h"] / 2, 2), 0.0, round(w_, 2), round(wz["h"], 2), round(dp, 2), C["concrete"]]], ramps=[]))
+                    placed.append((c, math.hypot(w_, dp) / 2))
+                    nfront += 1
+                    s_ += w_ + rng.uniform(4.0, 14.0)
+                elif not wz and front_ok(c, w_, dp, ex, ez, setback):
                     add_building(kd_, c, poi_, w=w_, d=dp, rot=0)
                     PARTS[-1]["yaw"] = round(yaw, 4)
                     placed[-1] = (c, math.hypot(w_, dp) / 2)
@@ -1312,11 +1336,20 @@ for p in PARTS:
     kk = np.clip(1 - (dist - rr2) / 14, 0, 1)
     kk = kk * kk * (3 - 2 * kk)
     wq = kk ** 4 + 1e-9
-    _num[idx] += wq * (p["base"] - 0.12)
+    _num[idx] += wq * (p["base"] - 0.3)
     _den[idx] += wq
     _wmx[idx] = np.maximum(_wmx[idx], kk)
 _tg = np.where(_den > 0, _num / np.maximum(_den, 1e-12), hc)
 hc[:] = hc * (1 - _wmx) + _tg * _wmx
+# never above a floor: inside every footprint (plus the reach of one terrain cell) the ground stays under the floor
+for p in PARTS:
+    if "base" not in p or p["kind"] in ("bridge", "quay", "gas"):
+        continue
+    d = np.array(p["d"])
+    idx = ftree.query_ball_point(d * R, math.hypot(p.get("w", 30), p.get("dd", 30)) / 2 + 7.5)
+    if idx:
+        idx = np.array(idx)
+        hc[idx] = np.minimum(hc[idx], p["base"] - 0.3)
 # the road bed wins over anything a building or forecourt did next to it
 _dd, _wid, _yv = ROAD_CORE
 _m = _dd < _wid / 2 + SW + 1.6
@@ -1419,6 +1452,23 @@ for r in ROADS3:
 # junctions and adds sidewalks, markings and lamps. blender_city.py meshes the result on the terrain.
 # ----------------------------------------------------------------------------------------------
 print("country road surfaces...")
+import shapely
+HCF = HC.reshape(-1)
+
+
+def logmap_many(c, Pn):
+    up, e, s = frame(c)
+    ca = np.clip(Pn @ up, -1, 1)
+    t = Pn - ca[:, None] * up
+    L = np.maximum(np.linalg.norm(t, axis=1), 1e-12)
+    a = np.arccos(ca) * R / L
+    return np.stack([(t @ e) * a, (t @ s) * a], 1)
+
+
+# cities: the whole pad (streets, sidewalks, lawns) lies above the ground
+for cty in CITIES:
+    ti = np.array(ftree.query_ball_point(cty["d"] * R, cty["R"] + 58))
+    HCF[ti] = np.minimum(HCF[ti], cty["pad"] - 0.3)
 from shapely.geometry import Polygon as _Pg, LineString as _LS
 from shapely.ops import unary_union as _uu2
 from shapely.prepared import prep as _prep2
@@ -1540,12 +1590,25 @@ for ci, c in enumerate(cent):
                 seg.append([*[round(v, 2) for v in logmap(c, pa)], round(ya, 2), round(ga, 2), *[round(v, 2) for v in logmap(c, pb)], round(yb, 2), round(gb, 2)])
         if seg:
             brs.append(dict(w=run["w"], segs=seg))
+    # the ground may never rise above a road: every terrain point under (or within a cell of) this chart's surfaces is held below them
+    paved = _uu2([S.asphalt, S.sidewalks, S.medians]).intersection(cellb.buffer(3)).buffer(8.0)
+    ti = np.array(ftree.query_ball_point(c * R, rad + 80))
+    if len(ti) and not paved.is_empty:
+        TX = logmap_many(c, fl[ti])
+        ins = shapely.contains_xy(paved, TX[:, 0], TX[:, 1])
+        if ins.any():
+            dk, ik = htree.query(TX[ins], k=min(24, len(H3)))
+            wk = np.exp(-((dk - dk[:, :1]) / 3.5) ** 2)
+            yr = (wk * H3[ik, 2]).sum(1) / wk.sum(1)
+            sel = ti[ins]
+            HCF[sel] = np.minimum(HCF[sel], yr - 0.3)
     out = dict(chart=ci, d=[float(v) for v in c], pad=0.0, R=rad,
                asphalt=to_json(S.asphalt.intersection(cellb)), blocks=[], medians=to_json(S.medians.intersection(cellb)), sidewalks=to_json(S.sidewalks.intersection(cellb)),
                white=to_json(white.intersection(cellb), 3), yellow=to_json(yellow.intersection(cellb), 3), zebra=to_json(zebra.intersection(cellb), 3),
                hs=[[round(float(v), 2) for v in h_] for h_ in hsamp], bridges=brs)
     json.dump(out, open(os.path.join(ROOT, "out", f"rural_{ci}.json"), "w"))
     ROADMESH.append(dict(chart=ci, d=[round(float(v), 6) for v in c], R=round(rad, 1), file=f"roads_{ci % NFILES}.glb", lamps=lamps, lights=lights))
+HC = HCF.reshape(6, M, M)
 print(f"  {len(ROADMESH)} road charts, {sum(len(r_['lamps']) for r_ in ROADMESH)} lamps")
 
 # ----------------------------------------------------------------------------------------------

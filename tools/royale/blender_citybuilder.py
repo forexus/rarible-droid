@@ -17,21 +17,30 @@ import bpy, bmesh, mathutils
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 PUB = os.path.normpath(os.path.join(ROOT, "..", "..", "public", "royale", "planet"))
-pack, src = sys.argv[1], sys.argv[2]
+pack, src, more = sys.argv[1], sys.argv[2], sys.argv[3:]
 UNIT = 4.0  # CityBuilder units -> metres (a storey is ~0.87 units)
 KEEP = {
     "metro": lambda o: "Bldg" in o.name,
     "industrial": lambda o: o.name in ("Factory1", "Factory2", "Factory3", "Factorylarge", "Factorylong", "Factoryoffice", "Filtrationstation",
                                          "Nuclearreactorbuilding", "Warehouse1", "Waterpowerbuilding", "Coolingtower"),
-}[pack]
+}.get(pack, lambda o: True)   # the newer packs: every top-level building in the file
 MAX_TRIS = 16000
-TEXPX = 1024
+TEXPX = 1024 if pack in ("metro", "industrial") else 256
 
 bpy.ops.wm.open_mainfile(filepath=src)
-keep = [o for o in bpy.data.objects if o.type == "MESH" and o.parent is None and KEEP(o)]
+for extra in more:   # a pack split over several files (small / medium / large)
+    with bpy.data.libraries.load(extra) as (df, dt):
+        dt.objects = list(df.objects)
+    for o in dt.objects:
+        if o is not None and o.name not in bpy.context.scene.collection.objects:
+            bpy.context.scene.collection.objects.link(o)
+ONLY = os.environ.get("CB_ONLY", "")   # e.g. "HKLarge": convert part of a big pack per run to stay within memory
+keep = [o for o in bpy.data.objects if o.type == "MESH" and o.parent is None and KEEP(o) and ONLY in o.name and len(o.data.polygons) > 2000]
 for o in list(bpy.data.objects):
     if o not in keep:
         bpy.data.objects.remove(o, do_unlink=True)
+for _ in range(3):
+    bpy.data.orphans_purge(do_local_ids=True, do_linked_ids=True, do_recursive=True)
 
 GLASS = bpy.data.materials.new("cb_glass")
 GLASS.use_nodes = True
@@ -96,9 +105,12 @@ for o in keep:
     bm.to_mesh(me)
     bm.free()
     tris = len(me.polygons)
-    if tris > MAX_TRIS:
+    for _pass in range(4):   # some meshes are many loose shells: decimate until the budget holds
+        n_now = len(me.polygons)
+        if n_now <= MAX_TRIS * 1.15:
+            break
         mod = o.modifiers.new("dec", "DECIMATE")
-        mod.ratio = MAX_TRIS / tris
+        mod.ratio = max(0.02, MAX_TRIS / n_now)
         mod.use_collapse_triangulate = True
         bpy.context.view_layer.objects.active = o
         dg = bpy.context.evaluated_depsgraph_get()
@@ -124,7 +136,7 @@ for o in keep:
 out = os.path.join(PUB, f"cb_{pack}.glb")
 for o in bpy.context.scene.objects:
     o.select_set(o in keep)
-bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", use_selection=True, export_image_format="JPEG", export_image_quality=82,
+bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", use_selection=True, export_image_format="JPEG", export_image_quality=82 if pack in ("metro", "industrial") else 72,
                           export_materials="EXPORT", export_yup=True, export_apply=True)
 sys.path.insert(0, ROOT)
 from blender_city import compress  # noqa: E402  (weld + Draco with gltf-transform)

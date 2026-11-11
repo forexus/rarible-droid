@@ -32,16 +32,57 @@ export class PlanetTerrain {
   private chunks: TChunk[] = [];
   private mat: THREE.MeshStandardMaterial;
   constructor(private P: Planet) {
-    this.mat = stylized({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide });
+    // The ground is shaded per pixel from height, slope and layered noise (not per vertex): meadows that vary in
+    // tone, dirt then rock strata as the slope steepens, snow caps, and beaches that run from wet sand at the
+    // waterline to dry sand with ripples. Transitions follow the noise, so no edge follows the mesh grid.
+    this.mat = stylized({ vertexColors: false, roughness: 0.93, side: THREE.DoubleSide });
+    const jd0 = (() => {
+      const lo = (-72 * Math.PI) / 180, la = (12 * Math.PI) / 180;
+      return new THREE.Vector3(Math.cos(la) * Math.sin(lo), Math.sin(la), Math.cos(la) * Math.cos(lo));
+    })();
     this.mat.onBeforeCompile = (s) => {
-      s.vertexShader = s.vertexShader.replace("#include <common>", "#include <common>\nvarying vec3 vWP;").replace("#include <begin_vertex>", "#include <begin_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+      s.uniforms.uR = { value: P.R };
+      s.uniforms.uJ = { value: jd0 };
+      s.vertexShader = s.vertexShader
+        .replace("#include <common>", "#include <common>\nvarying vec3 vWP;\nvarying vec3 vWN;")
+        .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWN = normalize(mat3(modelMatrix) * normal);");
       s.fragmentShader = s.fragmentShader
-        .replace("#include <common>", "#include <common>\nvarying vec3 vWP;\n" + NOISE_GLSL)
+        .replace("#include <common>", "#include <common>\nvarying vec3 vWP;\nvarying vec3 vWN;\nuniform float uR;\nuniform vec3 uJ;\n" + NOISE_GLSL)
         .replace("#include <color_fragment>", `#include <color_fragment>
-          float n1 = rrFbm(vWP.xz * 0.35 + vWP.y * 0.21);
-          float n2 = rrNoise(vWP.zy * 2.1 + vWP.x * 0.7);
-          diffuseColor.rgb *= 0.82 + 0.26 * n1 + 0.08 * n2;`);
+          vec3 tUp = normalize(vWP);
+          float tH = length(vWP) - uR;
+          float tSl = clamp(1.0 - dot(normalize(vWN), tUp), 0.0, 1.0);
+          vec3 tw = abs(tUp); tw /= (tw.x + tw.y + tw.z);
+          #define TNO(sc) (rrNoise(vWP.xz * sc) * tw.y + rrNoise(vWP.xy * sc) * tw.z + rrNoise(vWP.yz * sc) * tw.x)
+          #define TFB(sc) (rrFbm(vWP.xz * sc) * tw.y + rrFbm(vWP.xy * sc) * tw.z + rrFbm(vWP.yz * sc) * tw.x)
+          float nL = TNO(0.011) * 0.65 + TNO(0.031) * 0.35;
+          float nM = TFB(0.075);
+          float nS = TNO(0.55);
+          float nF = TNO(2.6);
+          float jungle = clamp(1.0 - acos(clamp(dot(tUp, uJ), -1.0, 1.0)) * uR / 650.0, 0.0, 1.0);
+          vec3 grass = mix(vec3(0.25, 0.49, 0.16), vec3(0.43, 0.63, 0.23), smoothstep(0.28, 0.72, nL));
+          grass = mix(grass, vec3(0.62, 0.60, 0.30), smoothstep(0.56, 0.82, nM) * 0.42);
+          grass = mix(grass, vec3(0.12, 0.38, 0.13), jungle * 0.7);
+          grass *= 0.84 + 0.30 * nS;
+          vec3 rock = mix(vec3(0.37, 0.35, 0.33), vec3(0.62, 0.58, 0.52), nM);
+          rock *= 0.88 + 0.16 * sin(tH * 0.85 + nL * 9.0);
+          rock *= 0.78 + 0.42 * nF;
+          vec3 dirt = vec3(0.47, 0.37, 0.25) * (0.80 + 0.40 * nS);
+          float sl = tSl + (nM - 0.5) * 0.10;
+          vec3 tc = mix(grass, dirt, smoothstep(0.09, 0.19, sl) * 0.65);
+          tc = mix(tc, rock, smoothstep(0.15, 0.29, sl));
+          tc = mix(tc, rock, smoothstep(150.0, 205.0, tH + nL * 40.0));
+          float lat = abs(asin(clamp(tUp.y, -1.0, 1.0))) * 57.2958;
+          float snowK = max(smoothstep(250.0, 300.0, tH + nM * 30.0), smoothstep(100.0, 130.0, tH + nM * 20.0) * smoothstep(58.0, 66.0, lat));
+          tc = mix(tc, vec3(0.93, 0.95, 0.98) * (0.94 + 0.08 * nS), snowK * (1.0 - smoothstep(0.34, 0.55, sl)));
+          float bh = tH + (nM - 0.5) * 1.3;
+          vec3 sand = mix(vec3(0.60, 0.52, 0.39), vec3(0.91, 0.83, 0.63), smoothstep(0.15, 1.5, bh));
+          sand *= (0.92 + 0.16 * nF) * (0.965 + 0.035 * sin((vWP.x + vWP.z + vWP.y) * 1.5 + nS * 6.0));
+          tc = mix(tc, sand, (1.0 - smoothstep(2.3, 4.4, bh)) * (1.0 - smoothstep(0.30, 0.52, sl) * 0.75));
+          tc = mix(tc, vec3(0.23, 0.36, 0.36), (1.0 - smoothstep(-7.0, -0.4, tH)) * 0.85);
+          diffuseColor.rgb = tc;`);
     };
+    this.mat.customProgramCacheKey = () => "planetTerrain2";
     const n = P.N / CH;
     const c = new THREE.Vector3();
     for (let f = 0; f < 6; f++)
