@@ -11,6 +11,8 @@ export type Part = {
   yaw?: number;
   /** Blender model file holding mesh "b<index>" (blender_city.py) */
   model?: string;
+  /** collision only: the visible mesh is part of a road chart */
+  hidden?: number;
   /** CityBuilder kit instance: model name, rotated 90 degrees (0/1), uniform scale */
   kit?: [string, number, number];
   /** a gas station (gets a paved forecourt) */
@@ -36,6 +38,7 @@ export type PlanetData = {
   /** painted city road surfaces draped over each city pad */
   decals?: { poi: string; d: number[]; half: number; y: number; file: string; tiles?: number; tilem?: number; files?: string[] }[];
   /** Blender-built cities: street mesh file, lamps [x, z, yaw] and traffic lights [x, z, yaw, arm] in the city plane */
+  roadmesh?: { chart: number; d: number[]; R: number; file: string; lamps: number[][]; lights: number[][] }[];
   citymesh?: { poi: string; d: number[]; pad: number; R: number; streets: string; lamps: number[][]; lights: number[][] }[];
   /** battle royale: boss lairs and parked vehicles (yaw in the spawn's own frame; "part" = inside a part, p in its frame) */
   bosses?: { id: string; name: string; poi: string; hp: number; style: "magma" | "pirate" | "mech"; d: number[]; y: number }[];

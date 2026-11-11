@@ -1,4 +1,5 @@
 // Rarible Royale - main game orchestrator.
+import { ViewModel } from "./viewmodel";
 import * as THREE from "three";
 import { asset } from "../assets";
 import { EffectComposer } from "three/examples/jsm/postprocessing/EffectComposer.js";
@@ -70,6 +71,9 @@ export async function mountRoyale(opts: RoyaleOptions): Promise<RoyaleHandle> {
 
 const LIVE = new Set<Game>();
 
+const _fd = new THREE.Vector3(), _fo = new THREE.Vector3();
+const inpSprint = (k: Set<string>) => k.has("ShiftLeft");
+
 export class Game {
   opts: RoyaleOptions;
   renderer!: THREE.WebGLRenderer;
@@ -131,6 +135,14 @@ export class Game {
   ads = false;
   crouchOn = false;
   mouseNdc = new THREE.Vector2();
+  /** first-person view (V): mouse look with the pointer locked; third-person chase in vehicles and in the air */
+  fp = false;
+  fpYaw = 0;
+  fpPitch = 0;
+  private fpKick = 0;
+  private fpFov = 78;
+  private fpLook = { x: 0, y: 0 };
+  private viewModel: ViewModel | null = null;
   aimPoint = new THREE.Vector3();
   aimActor: Actor | null = null;
   ray = new THREE.Raycaster();
@@ -1174,6 +1186,7 @@ export class Game {
         case "KeyQ": this.useHeal(); break;
         case "KeyG": this.throwGrenade(); break;
         case "KeyC": if (!this.me.vehicle) this.crouchOn = !this.crouchOn; break;
+        case "KeyV": this.toggleView(); break;
         case "Digit1": case "Digit2": case "Digit3": case "Digit4": case "Digit5": this.switchSlot(+e.code.slice(5) - 1); break;
         case "Space":
           if (this.me.sky && !this.me.glide) this.tryDeploy();
@@ -1182,6 +1195,15 @@ export class Game {
     };
     const ku = (e: KeyboardEvent) => this.keys.delete(e.code);
     const mpos = (e: MouseEvent) => {
+      if (this.fp && document.pointerLockElement === cv) {
+        const w = this.slots[this.slot];
+        const k = this.sens * (this.ads && w ? Math.max(0.25, def(w.def).zoom) : 1);
+        this.fpYaw -= e.movementX * k;
+        this.fpPitch = Math.max(-1.45, Math.min(1.45, this.fpPitch - e.movementY * k));
+        this.fpLook.x += e.movementX * k;
+        this.fpLook.y += e.movementY * k;
+        return;
+      }
       const b = cv.getBoundingClientRect();
       this.hud.mouse.x = e.clientX - b.left;
       this.hud.mouse.y = e.clientY - b.top;
@@ -1189,6 +1211,11 @@ export class Game {
     };
     const md = (e: MouseEvent) => {
       this.audio.unlock();
+      if (this.fp && document.pointerLockElement !== cv) {
+        // the pointer got released (Esc): the first click takes it back, it does not shoot
+        this.lockPointer();
+        return;
+      }
       mpos(e);
       if (e.button === 0) this.mouse.l = true;
       if (e.button === 2) this.mouse.r = true;
@@ -1244,9 +1271,53 @@ export class Game {
     this.audio.reload();
   }
 
+  /** the camera the scene is rendered with */
+  viewCamera(): THREE.PerspectiveCamera {
+    if (!this.camera.parent) this.scene.add(this.camera);
+    return this.camera;
+  }
+
+  lockPointer() {
+    try {
+      const p = this.renderer.domElement.requestPointerLock() as unknown as Promise<void> | undefined;
+      p?.catch?.(() => {});
+    } catch {
+      /* not allowed right now: the next click asks again */
+    }
+  }
+
+  /** V: switch between the top-down view and first person */
+  toggleView() {
+    this.fp = !this.fp;
+    if (this.fp) {
+      this.fpYaw = this.me.yaw;
+      this.fpPitch = 0;
+      this.lockPointer();
+      this.hud.toast("First person - move the mouse to look, V switches back", 3);
+    } else {
+      if (document.pointerLockElement) document.exitPointerLock();
+      this.me.rig.root.visible = true;
+      this.hud.toast("Top-down view", 2);
+    }
+  }
+
+  /** first person through the droid's eyes: on foot only (vehicles and the drop use a chase camera) */
+  fpEye() {
+    const me = this.me;
+    return this.fp && this.phase === "live" && me.alive && !me.vehicle && !me.sky && !me.inPlane;
+  }
+
+  fpForward(out = new THREE.Vector3(), pitch = this.fpPitch + this.fpKick) {
+    const cp = Math.cos(pitch);
+    return out.set(-Math.sin(this.fpYaw) * cp, Math.sin(pitch), -Math.cos(this.fpYaw) * cp);
+  }
+
   scoped() {
     const w = this.slots[this.slot];
-    return this.ads && !!w && def(w.def).cls === "sniper";
+    if (!this.ads || !w) return false;
+    const d = def(w.def);
+    // first person looks through any scope; the top-down view only zooms out for snipers
+    return d.cls === "sniper" || (this.fpEye() && (d.cls === "dmr" || d.id === "burst" || d.id === "crossbow"));
   }
 
   aimDir(from?: THREE.Vector3) {
@@ -1257,6 +1328,37 @@ export class Game {
   /** cursor -> world: hovered enemy, otherwise the ground plane at chest height */
   updateAim() {
     const me = this.me;
+    if (this.fp) {
+      const d = this.fpForward(_fd);
+      if (this.fpEye()) {
+        // straight through the crosshair: the first wall, the ground or an enemy
+        const o = _fo.copy(this.camera.position);
+        let best = Math.min(450, this.col.raycast(o.x, o.y, o.z, d.x, d.y, d.z, 450).dist);
+        this.aimActor = null;
+        for (const a of this.actors.values()) {
+          if (a === me || !a.alive || a.inPlane) continue;
+          if (a.pos.distanceToSquared(me.pos) > 450 * 450) continue;
+          const h = a.rayHit(o, d, best);
+          if (h && h.t < best) {
+            best = h.t;
+            this.aimActor = a;
+          }
+        }
+        this.aimPoint.copy(o).addScaledVector(d, best);
+      } else {
+        // chase camera: steer and aim toward where you look
+        const v = me.vehicle ? this.vehicles.get(me.vehicle) : null;
+        const base = v ? v.pos : me.pos;
+        const fl = Math.hypot(d.x, d.z) || 1;
+        this.aimActor = null;
+        this.aimPoint.set(base.x + (d.x / fl) * 90, base.y + 1.2 + Math.max(-0.4, Math.min(0.4, d.y)) * 90, base.z + (d.z / fl) * 90);
+      }
+      const b = this.renderer.domElement.getBoundingClientRect();
+      this.hud.mouse.x = b.width / 2;
+      this.hud.mouse.y = b.height / 2;
+      this.mouseNdc.set(0, 0);
+      return;
+    }
     this.ray.setFromCamera(this.mouseNdc, this.camera);
     const o = this.ray.ray.origin, d = this.ray.ray.direction;
     const planeY = me.pos.y + 1.2;
@@ -1468,8 +1570,14 @@ export class Game {
       return;
     }
     // ---- movement: W walks toward the cursor (S backs off, A/D strafe around it) ----
-    const fx = this.aimPoint.x - me.pos.x, fz = this.aimPoint.z - me.pos.z;
-    const fl = Math.hypot(fx, fz);
+    let fx = this.aimPoint.x - me.pos.x, fz = this.aimPoint.z - me.pos.z;
+    let fl = Math.hypot(fx, fz);
+    if (this.fp) {
+      // first person: W walks where you look
+      fx = -Math.sin(this.fpYaw) * 50;
+      fz = -Math.cos(this.fpYaw) * 50;
+      fl = 50;
+    }
     let mx = 0, mz = 0;
     if (fl > 0.9 || me.sky) {
       const ux = fl > 0.01 ? fx / fl : 0, uz = fl > 0.01 ? fz / fl : 0;
@@ -1496,8 +1604,13 @@ export class Game {
     if (me.sky) return;
     // face the cursor
     const ax = this.aimPoint.x - me.pos.x, az = this.aimPoint.z - me.pos.z;
-    if (Math.hypot(ax, az) > 0.5) me.yaw = approach(me.yaw, Math.atan2(-ax, -az), dt * 20);
-    me.pitch = Math.max(-0.6, Math.min(0.6, Math.atan2(this.aimPoint.y - (me.pos.y + 1.3), Math.hypot(ax, az))));
+    if (this.fp) {
+      me.yaw = this.fpYaw;
+      me.pitch = Math.max(-0.6, Math.min(0.6, this.fpPitch));
+    } else {
+      if (Math.hypot(ax, az) > 0.5) me.yaw = approach(me.yaw, Math.atan2(-ax, -az), dt * 20);
+      me.pitch = Math.max(-0.6, Math.min(0.6, Math.atan2(this.aimPoint.y - (me.pos.y + 1.3), Math.hypot(ax, az))));
+    }
     const rx = Math.cos(me.yaw), rz = -Math.sin(me.yaw);
     // heal
     if (this.heal) {
@@ -1529,14 +1642,31 @@ export class Game {
         const d = def(w.def);
         const origin = new THREE.Vector3(me.pos.x, me.pos.y + (me.crouch ? 1.0 : 1.3), me.pos.z).addScaledVector(new THREE.Vector3(rx, 0, rz), 0.25);
         const tgt = this.aimPoint.clone();
-        if (!this.aimActor && Math.hypot(tgt.x - origin.x, tgt.z - origin.z) < 2.5) tgt.addScaledVector(new THREE.Vector3(-Math.sin(me.yaw), 0, -Math.cos(me.yaw)), 3);
-        const sdir = tgt.sub(origin).normalize();
+        let sdir: THREE.Vector3;
+        if (this.fpEye()) {
+          // from the weapon in view, toward what the crosshair is on
+          const look = this.fpForward(new THREE.Vector3());
+          origin.copy(this.camera.position).addScaledVector(new THREE.Vector3(rx, 0, rz), this.ads ? 0.02 : 0.16).addScaledVector(look, -0.35);
+          origin.y -= this.ads ? 0.06 : 0.14;
+          sdir = tgt.distanceTo(origin) > 4 ? tgt.sub(origin).normalize() : look;
+        } else {
+          if (!this.aimActor && Math.hypot(tgt.x - origin.x, tgt.z - origin.z) < 2.5) tgt.addScaledVector(new THREE.Vector3(-Math.sin(me.yaw), 0, -Math.cos(me.yaw)), 3);
+          sdir = tgt.sub(origin).normalize();
+        }
         const move = Math.hypot(me.vel.x, me.vel.z);
         const pen = (me.onGround ? 0 : 3) + (move > 3 ? 0.8 : 0) + this.recoil * 0.6 - (me.crouch ? 0.4 : 0);
         this.shoot(me, w, origin, sdir, Math.max(0, pen));
         w.ammoIn--;
         me.firing = true;
         this.recoil = Math.min(4, this.recoil + d.recoil * 0.4);
+        if (this.fp) {
+          // the muzzle climbs: a kick that settles back plus a little that stays
+          const kk = (this.ads ? 0.6 : 1) * (me.crouch ? 0.75 : 1);
+          this.fpKick = Math.min(0.14, this.fpKick + d.recoil * 0.011 * kk);
+          this.fpPitch = Math.min(1.45, this.fpPitch + d.recoil * 0.0022 * kk);
+          this.fpYaw += (Math.random() - 0.5) * d.recoil * 0.004 * kk;
+          this.viewModel?.fire(d.recoil);
+        }
         const rate = 60 / w.rpm;
         if (d.burst) {
           if (this.burstLeft <= 0) this.burstLeft = d.burst;
@@ -1688,6 +1818,11 @@ export class Game {
   updateCamera(dt: number) {
     const me = this.me;
     const cam = this.camera;
+    if (this.fp && this.phase !== "select") {
+      this.updateFpCamera(dt);
+      return;
+    }
+    if (this.viewModel) this.viewModel.group.visible = false;
     cam.fov = 40;
     if (this.phase === "select") {
       const t = this.t * 0.04;
@@ -1729,6 +1864,62 @@ export class Game {
       cam.position.z += (Math.random() - 0.5) * sh * 0.9;
     }
     cam.near = Math.max(0.5, this.camDist * 0.2);
+    cam.updateProjectionMatrix();
+  }
+
+  /** first person on foot; a chase camera behind the look direction in vehicles, in the air and when down */
+  updateFpCamera(dt: number) {
+    const me = this.me;
+    const cam = this.camera;
+    const w = this.slots[this.slot];
+    this.fpKick += (0 - this.fpKick) * Math.min(1, dt * 9);
+    const eye = this.fpEye();
+    const vm = (this.viewModel ??= new ViewModel(this.viewCamera(), me.color));
+    if (eye) {
+      const d = w ? def(w.def) : null;
+      const want = 78 * (this.ads && d ? Math.max(0.2, d.zoom) : 1) * (inpSprint(this.keys) && !this.ads ? 1.06 : 1);
+      this.fpFov += (want - this.fpFov) * Math.min(1, dt * 12);
+      cam.fov = this.fpFov;
+      const speed = Math.hypot(me.vel.x, me.vel.z);
+      const bob = me.onGround ? Math.sin(this.t * (speed > 6 ? 13 : 9)) * Math.min(1, speed / 6) * 0.035 : 0;
+      cam.position.set(me.pos.x, me.pos.y + (me.crouch ? 1.12 : 1.62) + bob, me.pos.z);
+      cam.rotation.set(this.fpPitch + this.fpKick, this.fpYaw, 0, "YXZ");
+      cam.near = 0.15;
+      me.rig.root.visible = false;
+      vm.set(w ? w.def : "", w ? w.rarity : 0);
+      vm.update(dt, {
+        show: true, ads: this.ads, speed, sprint: inpSprint(this.keys) && speed > 5, onGround: me.onGround,
+        reload: this.reloadT > 0 && w ? 1 - this.reloadT / w.reload : 0, dYaw: -this.fpLook.x, dPitch: -this.fpLook.y, scoped: this.scoped(),
+      });
+    } else {
+      vm.group.visible = false;
+      me.rig.root.visible = true;
+      const v = me.vehicle ? this.vehicles.get(me.vehicle) : null;
+      const base = v ? v.pos : me.pos;
+      const agl = me.pos.y - this.col.terrain(me.pos.x, me.pos.z);
+      let dist = 9;
+      if (me.sky && !me.glide) dist = 22 + Math.min(agl, 30000) * 0.006;
+      else if (me.sky) dist = 22;
+      else if (v) dist = v.cfg.kind === "air" ? 34 : v.type === "tank" || v.type === "truck" ? 20 : 13;
+      this.camDist += (dist - this.camDist) * Math.min(1, dt * 4);
+      const p = Math.max(-1.25, Math.min(0.35, this.fpPitch - 0.22));
+      const d = this.fpForward(_fd, p);
+      const ty = base.y + (v ? 2.2 : 1.7);
+      cam.position.set(base.x - d.x * this.camDist, ty - d.y * this.camDist, base.z - d.z * this.camDist);
+      const floor = this.col.terrain(cam.position.x, cam.position.z) + 0.8;
+      if (cam.position.y < floor) cam.position.y = floor;
+      cam.lookAt(base.x, ty, base.z);
+      this.fpFov += (62 - this.fpFov) * Math.min(1, dt * 8);
+      cam.fov = this.fpFov;
+      cam.near = 0.4;
+    }
+    this.fpLook.x = this.fpLook.y = 0;
+    const sh = this.effects.shake;
+    if (sh > 0.001) {
+      cam.position.x += (Math.random() - 0.5) * sh * 0.25;
+      cam.position.y += (Math.random() - 0.5) * sh * 0.2;
+      cam.position.z += (Math.random() - 0.5) * sh * 0.25;
+    }
     cam.updateProjectionMatrix();
   }
 
@@ -1797,6 +1988,11 @@ export class Game {
     const inside = !me.sky && !me.inPlane && !v && this.col.ceiling(p.x, p.z, p.y + 1.9, 0.2) < p.y + 60;
     cut.uIndoor.value = inside ? 1 : 0;
     if (me.inPlane || me.sky) cut.uPlayer.value.y = -9999;
+    if (this.fp) {
+      // no cutaway through walls and roofs in first person
+      cut.uPlayer.value.set(1e7, 1e7, 1e7);
+      cut.uIndoor.value = 0;
+    }
   }
 
   updateHud(dt: number) {

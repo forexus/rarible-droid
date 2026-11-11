@@ -95,6 +95,11 @@ export class CityMeshes {
     return !this.failed.some((f) => f.endsWith("_streets.glb"));
   }
 
+  /** every country road chart loaded */
+  get roadsOk() {
+    return !!this.P.data.roadmesh?.length && !this.failed.some((f) => f.startsWith("roads_"));
+  }
+
   constructor(private P: Planet, aniso = 8) {
     this.mats = makeMaterials(aniso);
   }
@@ -117,9 +122,22 @@ export class CityMeshes {
       l.push(i);
     });
     const jobs: [string, () => Promise<void>][] = [];
-    for (const [file, ids] of files)
+    for (const [file, ids] of files) {
+      if (file.startsWith("ub_")) {
+        // hand-made buildings: one chunk per building, so each hides and culls on its own
+        jobs.push([file, () => loadModel(loader, url(file)).then((g) => ids.forEach((i) => this.addKits(g.scene, [i])))]);
+        continue;
+      }
       jobs.push([file, () => loadModel(loader, url(file)).then((g) => (file.startsWith("cb_") || file.startsWith("kit_") ? this.addKits(g.scene, ids) : this.addBuildings(g.scene, ids)))]);
+    }
     for (const cm of P.data.citymesh ?? []) jobs.push([cm.streets, () => loadModel(loader, url(cm.streets)).then((g) => this.addStreets(g.scene, cm))]);
+    const roadFiles = new Map<string, NonNullable<Planet["data"]["roadmesh"]>>();
+    for (const rm of P.data.roadmesh ?? []) {
+      let l = roadFiles.get(rm.file);
+      if (!l) roadFiles.set(rm.file, (l = []));
+      l.push(rm);
+    }
+    for (const [file, rms] of roadFiles) jobs.push([file, () => loadModel(loader, url(file)).then((g) => this.addRoadCharts(g.scene, rms))]);
     jobs.push(["props.glb", () => loadModel(loader, url("props.glb")).then((g) => this.addProps(g.scene))]);
     let done = 0;
     // a few at a time: decoding everything at once can run a browser tab out of memory
@@ -138,6 +156,8 @@ export class CityMeshes {
     };
     await Promise.all([worker(), worker(), worker()]);
     draco.dispose();
+    // bridges are part of the road meshes: their collision-only parts need no boxes drawn
+    if (this.roadsOk) P.data.parts.forEach((p, i) => p.hidden && this.modelled.add(i));
   }
 
   private matFor(m: THREE.Material | THREE.Material[]) {
@@ -146,7 +166,7 @@ export class CityMeshes {
   }
 
   private collect(root: THREE.Object3D, name: string) {
-    const node = root.getObjectByName(name);
+    const node = name === "*" ? root : root.getObjectByName(name);
     const out: THREE.Mesh[] = [];
     node?.traverse((o) => {
       if ((o as THREE.Mesh).isMesh) out.push(o as THREE.Mesh);
@@ -175,35 +195,39 @@ export class CityMeshes {
     const P = this.P;
     const f = new Frame();
     const m4 = new THREE.Matrix4();
-    const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
-    const center = new THREE.Vector3();
-    let n = 0;
+    // ~280 m cells, so far-away buildings can be hidden and culled
+    const cells = new Map<string, { byMat: Map<THREE.Material, THREE.BufferGeometry[]>; center: THREE.Vector3; n: number; ids: number[] }>();
     for (const i of ids) {
       const p = P.data.parts[i];
       const meshes = this.collect(root, `b${i}`);
       if (!meshes.length) continue;
       f.set(new THREE.Vector3(p.d[0], p.d[1], p.d[2]), P.R, p.yaw ?? 0);
       f.matrix(m4);
-      center.add(f.o);
-      n++;
+      const key = `${Math.round(p.d[0] * 6)},${Math.round(p.d[1] * 6)},${Math.round(p.d[2] * 6)}`;
+      let c = cells.get(key);
+      if (!c) cells.set(key, (c = { byMat: new Map(), center: new THREE.Vector3(), n: 0, ids: [] }));
+      c.center.add(f.o);
+      c.n++;
+      c.ids.push(i);
       for (const me of meshes) {
         const g = me.geometry.clone();
         g.applyMatrix4(m4);
         const mat = this.matFor(me.material);
-        let l = byMat.get(mat);
-        if (!l) byMat.set(mat, (l = []));
+        let l = c.byMat.get(mat);
+        if (!l) c.byMat.set(mat, (l = []));
         l.push(g);
       }
       this.modelled.add(i);
     }
-    if (!n) return;
-    center.divideScalar(n);
-    let radius = 0;
-    for (const i of ids) {
-      const d = P.data.parts[i].d;
-      radius = Math.max(radius, center.distanceTo(new THREE.Vector3(d[0], d[1], d[2]).multiplyScalar(P.R)) + 80);
+    for (const c of cells.values()) {
+      c.center.divideScalar(c.n);
+      let radius = 0;
+      for (const i of c.ids) {
+        const d = P.data.parts[i].d;
+        radius = Math.max(radius, c.center.distanceTo(new THREE.Vector3(d[0], d[1], d[2]).multiplyScalar(P.R)) + 80);
+      }
+      this.emit(c.byMat, c.center, radius);
     }
-    this.emit(byMat, center, radius);
   }
 
   /** CityBuilder kit buildings: one InstancedMesh per model primitive, placed and scaled per part */
@@ -240,7 +264,8 @@ export class CityMeshes {
       for (let k = 0; k < uv.count; k++) uv.setXY(k, (uv.getX(k) * (p.w ?? 34)) / 12, (uv.getY(k) * (p.dd ?? 24)) / 12);
       pl.translate(0, (p.base ?? 0) + 0.04, 0).applyMatrix4(m);
       pl.setAttribute("color", new THREE.Float32BufferAttribute(new Array(pl.getAttribute("position").count * 3).fill(1), 3));
-      apron.push(pl);
+      if (!P.data.roadmesh?.length) apron.push(pl);
+      else pl.dispose();
       for (const sz of [-1, 1])
         for (let k = -4; k <= 4; k++) {
           const ln = new THREE.PlaneGeometry(0.14, 4.6).rotateX(-Math.PI / 2).translate(k * 3.2, (p.base ?? 0) + 0.07, sz * 8.6).applyMatrix4(m);
@@ -336,15 +361,50 @@ export class CityMeshes {
     }
   }
 
+  /** country roads: each chart is a tangent plane (like a small city) bent onto the sphere; y is the height above the planet radius */
+  private addRoadCharts(root: THREE.Object3D, rms: NonNullable<Planet["data"]["roadmesh"]>) {
+    const byChart = new Map<number, THREE.Mesh[]>();
+    root.traverse((o) => {
+      const me = o as THREE.Mesh;
+      if (!me.isMesh) return;
+      let n: THREE.Object3D | null = me;
+      while (n && !/^c\d+_/.test(n.name)) n = n.parent;
+      if (!n) return;
+      const ci = parseInt(n.name.slice(1));
+      let l = byChart.get(ci);
+      if (!l) byChart.set(ci, (l = []));
+      l.push(me);
+    });
+    for (const rm of rms) {
+      const meshes = byChart.get(rm.chart);
+      if (!meshes) continue;
+      const B = this.bender(rm);
+      const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+      for (const me of meshes) {
+        const g = me.geometry.clone();
+        me.updateWorldMatrix(true, false);
+        g.applyMatrix4(me.matrixWorld);
+        B.bend(g);
+        const mat = this.matFor(me.material);
+        let l = byMat.get(mat);
+        if (!l) byMat.set(mat, (l = []));
+        l.push(g);
+      }
+      this.emit(byMat, B.up.clone().multiplyScalar(this.P.R), rm.R + 60, false);
+    }
+  }
+
   private addProps(root: THREE.Object3D) {
     const P = this.P;
     const proto = (name: string) => this.collect(root, name).map((m) => ({ geo: m.geometry, mat: this.matFor(m.material) }));
     const lamp = proto("lamp"), pole = proto("tl_pole"), arm = proto("tl_arm"), head = proto("tl_head");
     const m4 = new THREE.Matrix4(), s = new THREE.Matrix4(), e = new THREE.Vector3(), up = new THREE.Vector3(), so = new THREE.Vector3(), d = new THREE.Vector3(), pos = new THREE.Vector3();
-    for (const cm of P.data.citymesh ?? []) {
+    const sets: { d: number[]; R: number; pad?: number; lamps: number[][]; lights: number[][] }[] = [...(P.data.citymesh ?? []), ...(P.data.roadmesh ?? [])];
+    for (const cm of sets) {
       const B = this.bender(cm);
-      const y = cm.pad + 0.17;
-      const place = (x: number, z: number, yaw: number) => {
+      const city = cm.pad !== undefined;
+      const place = (x: number, z: number, yaw: number, yy = 0) => {
+        const y = (city ? cm.pad! : yy) + 0.17;
         B.dir(x, z, d);
         up.copy(d);
         // yaw is measured in the city's tangent plane; carry that direction over to this point
@@ -367,10 +427,10 @@ export class CityMeshes {
         }
         this.chunks.push({ center: B.up.clone().multiplyScalar(P.R), radius: cm.R + 80, meshes });
       };
-      inst(lamp, cm.lamps.map(([x, z, yaw]) => place(x, z, yaw).clone()));
-      inst(pole, cm.lights.map(([x, z, yaw]) => place(x, z, yaw).clone()));
-      inst(arm, cm.lights.map(([x, z, yaw, l]) => place(x, z, yaw).clone().multiply(s.makeScale(l, 1, 1))));
-      inst(head, cm.lights.map(([x, z, yaw, l]) => place(x, z, yaw).clone().multiply(s.makeTranslation(l, 0, 0))));
+      inst(lamp, cm.lamps.map(([x, z, yaw, y]) => place(x, z, yaw, y).clone()));
+      inst(pole, cm.lights.map(([x, z, yaw, , y]) => place(x, z, yaw, y).clone()));
+      inst(arm, cm.lights.map(([x, z, yaw, l, y]) => place(x, z, yaw, y).clone().multiply(s.makeScale(l, 1, 1))));
+      inst(head, cm.lights.map(([x, z, yaw, l, y]) => place(x, z, yaw, y).clone().multiply(s.makeTranslation(l, 0, 0))));
     }
   }
 

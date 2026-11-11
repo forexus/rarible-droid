@@ -190,7 +190,7 @@ export class Hud {
       <div class="rr-card glass" data-k="card"></div>
       <div class="rr-heal" data-k="heal"></div>
       <div class="rr-veh glass" data-k="veh"></div>
-      <div class="rr-help glass" data-k="help"><b class="h" style="font-size:22px">Controls</b><br>W walk toward the cursor · S back · A/D strafe · Shift sprint · Space jump / parachute · C crouch<br>Mouse aims · Left click shoots · Right click aims down sights<br>E pick up / open · F enter or leave vehicles · R reload · 1-5 or wheel switch<br>Q heal · G grenade · M map · H close</div>
+      <div class="rr-help glass" data-k="help"><b class="h" style="font-size:22px">Controls</b><br>W walk toward the cursor · S back · A/D strafe · Shift sprint · Space jump / parachute · C crouch<br>Mouse aims · Left click shoots · Right click aims down sights<br>E pick up / open · F enter or leave vehicles · R reload · 1-5 or wheel switch<br>Q heal · G grenade · M map · V first person · H close</div>
       <div class="rr-toast h sh" data-k="toast"></div>
       <div class="rr-reticle" data-k="ret"><div class="ring" data-k="ring"></div><div class="dot"></div></div>
       <div class="rr-hit" data-k="hit"></div>

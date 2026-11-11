@@ -241,7 +241,7 @@ export function atmosphere(P: Planet) {
 
 // ------------------------------------------------------------------------------------------------
 /** road ribbons and bridge decks on the sphere */
-export function roadsMesh(P: Planet, cityStreets = true) {
+export function roadsMesh(P: Planet, cityStreets = true, countryRoads = false) {
   const grp = new THREE.Group();
   const tex = roadTexture();
   const mats = [0, 1, 2, 3].map((k) => stylized({ map: tex, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2 - k, polygonOffsetUnits: -4 - k * 2 }));
@@ -295,6 +295,7 @@ export function roadsMesh(P: Planet, cityStreets = true) {
   const lines: RL[] = [];
   for (const r of P.data.roads) {
     if (r.kind === "street" && (P.data.decals?.length || (r.mesh && cityStreets))) continue; // city streets come as decals or Blender meshes
+    if (r.kind !== "street" && r.mesh && countryRoads) continue; // country roads come as Blender road charts
     const raw = r.pts.map((p) => new THREE.Vector3(p[0], p[1], p[2]).multiplyScalar(P.R + p[3] + 0.18));
     if (raw.length < 2) continue;
     // 2 m samples so dashes and curves come out clean
@@ -535,7 +536,7 @@ export class PlanetParts {
     const mat = planetArchMaterial();
     const buckets = new Map<string, number[]>();
     P.data.parts.forEach((p, i) => {
-      if (p.kit && this.modelled.has(i)) return; // drawn by CityMeshes
+      if ((p.kit || p.hidden) && this.modelled.has(i)) return; // drawn by CityMeshes
       // bucket by coarse direction so distant groups can be hidden
       const k = `${Math.round(p.d[0] * 12)},${Math.round(p.d[1] * 12)},${Math.round(p.d[2] * 12)}`;
       let b = buckets.get(k);

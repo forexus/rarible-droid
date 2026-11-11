@@ -44,29 +44,35 @@ def rect(cx, cz, w, d, yaw):
 
 
 class Streets:
-    def __init__(self, roads, gates, radius, rng, avoid=(), cut_area=9000.0):
+    def __init__(self, roads, gates, radius, rng, avoid=(), cut_area=9000.0, rural=False, extra=(), urban=None, country=()):
+        """rural=True: an open chart of country roads (no city circle, ring road or block subdivision).
+        extra: polygons added to the carriageway (driveways, turning circles). urban(p): is this point in a town?
+        country: (points, width) country roads that reach into a city's chart"""
         self.rng = rng
         self.R = radius
+        self.rural = rural
+        self.extra = list(extra)
+        self.urban = urban or (lambda p: True)
         self.lines = []
         for rd in roads:
             L = LineString(rd.get("full") or rd["pts"])
             if L.length >= 0.5:
                 self.lines.append((L, rd))
-        for g in gates:
-            if g.get("used"):
-                x, z = g["p"]
-                Lr = math.hypot(x, z) or 1
-                if g.get("path") and len(g["path"]) >= 2:
-                    # follow the country road out of town, so the two meet without a kink
-                    L = LineString([(x * 0.9, z * 0.9), (x, z)] + [tuple(q) for q in g["path"][1:]])
-                else:
-                    L = LineString([(x * 0.9, z * 0.9), (x / Lr * (radius + 70), z / Lr * (radius + 70))])
-                self.lines.append((L, dict(w=11.0, oneway=False, cls="gate")))
-        # a ring boulevard just inside the city edge: every new street can end on it
-        self.ring_r = radius - 14
-        ring = Point(0, 0).buffer(self.ring_r, quad_segs=48).exterior
-        self.lines.append((LineString(ring.coords), dict(w=10.0, oneway=False, cls="ring")))
-        self._subdivide(list(avoid), cut_area)
+        for pts, w in country:
+            L = LineString(pts)
+            if L.length >= 0.5:
+                self.lines.append((L, dict(w=w, oneway=False, cls="country")))
+        self.new_streets = []
+        if not rural:
+            for g in gates:
+                if g.get("used"):
+                    x, z = g["p"]
+                    self.lines.append((LineString([(x * 0.9, z * 0.9), (x, z)]), dict(w=11.0, oneway=False, cls="gate")))
+            # a ring boulevard just inside the city edge: every new street can end on it
+            self.ring_r = radius - 14
+            ring = Point(0, 0).buffer(self.ring_r, quad_segs=48).exterior
+            self.lines.append((LineString(ring.coords), dict(w=10.0, oneway=False, cls="ring")))
+            self._subdivide(list(avoid), cut_area)
         self._surfaces(radius)
         self._junctions()
 
@@ -128,17 +134,26 @@ class Streets:
 
     def _surfaces(self, radius):
         raw = self._pave_of(self.lines)
-        disc = Point(0, 0).buffer(radius + 80, quad_segs=64)
-        self.asphalt = raw.buffer(2.2, join_style="round", quad_segs=6).buffer(-2.2, join_style="round", quad_segs=6).intersection(disc)
+        if self.extra:
+            raw = unary_union([raw] + self.extra)
+        # the city ends 50 m outside its circle; the country charts carry the roads on from there
+        disc = None if self.rural else Point(0, 0).buffer(radius + 50.15, quad_segs=64)
+        self.asphalt = raw.buffer(2.2, join_style="round", quad_segs=6).buffer(-2.2, join_style="round", quad_segs=6)
+        if disc is not None:
+            self.asphalt = self.asphalt.intersection(disc)
         closed = raw.buffer(3.4, quad_segs=6).buffer(-3.4, quad_segs=6)
         med = []
         for p in polys(closed.difference(self.asphalt.buffer(0.02))):
             if p.area > 50 and p.area / max(p.length / 2, 1) < 6.5:
                 med.append(p)
         self.medians = unary_union(med).buffer(-0.05) if med else Polygon()
+        if disc is not None:
+            self.medians = self.medians.intersection(disc)
         self.pave = unary_union([self.asphalt, self.medians])
-        self.sidewalks = self.pave.buffer(SIDEWALK, quad_segs=6).difference(self.pave).intersection(Point(0, 0).buffer(radius + 72, quad_segs=64))
-        self.blocks = Point(0, 0).buffer(self.ring_r, quad_segs=64).difference(self.pave.buffer(SIDEWALK + 0.1, quad_segs=4))
+        self.sidewalks = self.pave.buffer(SIDEWALK, quad_segs=6).difference(self.pave)
+        if disc is not None:
+            self.sidewalks = self.sidewalks.intersection(disc)
+        self.blocks = Polygon() if self.rural else Point(0, 0).buffer(self.ring_r, quad_segs=64).difference(self.pave.buffer(SIDEWALK + 0.1, quad_segs=4))
         self.blocks_p = prep(self.blocks)
         self.pave_p = prep(self.pave.buffer(SIDEWALK + 0.6))
         self.side_p = prep(self.sidewalks.buffer(-0.3))
@@ -247,6 +262,14 @@ class Streets:
                     nrm = np.array([-t[1], t[0]])
                     half = w / 2 - 0.4
                     k = -half + 0.3
+                    town = self.urban(a)
+                    if not town:
+                        # out in the country: a stop line at the junction, no crossing
+                        if rd.get("cls") == "side" or w < j["wmax"]:
+                            s = a - t * 1.2
+                            right = np.array([t[1], -t[0]])
+                            white.append(LineString([s, s + right * half]).buffer(0.22, cap_style="flat"))
+                        continue
                     while k < half - 0.2:
                         q = a + nrm * (k + 0.25)
                         zebra.append(Polygon([q - nrm * 0.25 - t * 1.5, q + nrm * 0.25 - t * 1.5, q + nrm * 0.25 + t * 1.5, q - nrm * 0.25 + t * 1.5]))
@@ -302,13 +325,13 @@ class Streets:
                     pn = np.array(off.interpolate(min(off.length, s + 1)).coords[0])
                     pc = np.array(Ls.interpolate(Ls.project(Point(*p))).coords[0])
                     to_road = pc - p
-                    ok = self.side_p.contains(Point(*p)) and not zones.contains(Point(*p)) and not (blds and blds.contains(Point(*p)))
+                    ok = self.side_p.contains(Point(*p)) and not zones.contains(Point(*p)) and not (blds and blds.contains(Point(*p))) and self.urban(p)
                     if ok and free(p, 9.0):
                         lamps.append([round(float(p[0]), 2), round(float(p[1]), 2), round(math.atan2(to_road[1], to_road[0]), 3)])
                         taken.append((p, 9.0))
                     # a street tree halfway to the next lamp, a little further from the curb
                     tp = p + (pn - p) / (np.linalg.norm(pn - p) or 1) * 12.5 - to_road / (np.linalg.norm(to_road) or 1) * 1.2
-                    if self.side_p.contains(Point(*tp)) and not zones.contains(Point(*tp)) and not (blds and blds.contains(Point(*tp))) and free(tp, 3.5):
+                    if self.urban(tp) and self.side_p.contains(Point(*tp)) and not zones.contains(Point(*tp)) and not (blds and blds.contains(Point(*tp))) and free(tp, 3.5):
                         trees.append([round(float(tp[0]), 2), round(float(tp[1]), 2)])
                         taken.append((tp, 3.5))
                     s += 25.0

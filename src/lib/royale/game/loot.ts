@@ -254,7 +254,7 @@ export class Loot {
     root.userData.spin = spin;
     const color = itemColor(it);
     if (it.t === "w") {
-      const w = weaponModel(def(it.w.def).cls, color);
+      const w = weaponModel(def(it.w.def).cls, color, it.w.def);
       w.scale.setScalar(1.5);
       w.rotation.y = Math.PI / 2;
       spin.add(w);

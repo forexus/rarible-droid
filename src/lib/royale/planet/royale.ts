@@ -94,7 +94,7 @@ export class PlanetRoyale extends Game {
       this.scene.add(this.cityMesh.group);
     }
     // anything whose model did not load is drawn the simple way, so nothing is ever an invisible wall
-    this.scene.add(roadsMesh(P, !!this.cityMesh?.streetsOk));
+    this.scene.add(roadsMesh(P, !!this.cityMesh?.streetsOk, !!this.cityMesh?.roadsOk));
     this.parts = new PlanetParts(P, this.cityMesh?.modelled);
     this.scene.add(this.parts.group);
     prog(0.78, "Planting trees");
@@ -606,6 +606,15 @@ export class PlanetRoyale extends Game {
     cut.uIndoor.value = inside ? 1 : 0;
     cut.uIndoorR.value = 4.5;
     cut.uCutK.value = 0.5;
+    if (this.fp) {
+      cut.uPlayer.value.set(1e7, 1e7, 1e7);
+      cut.uIndoor.value = 0;
+    }
+  }
+
+  viewCamera() {
+    if (!this.renderCam.parent) this.scene.add(this.renderCam);
+    return this.renderCam;
   }
 
   openDoor(box: number) {

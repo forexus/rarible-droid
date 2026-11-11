@@ -652,10 +652,24 @@ def streets_mesh(js):
     import shapely
     from shapely.geometry import Polygon, box as sbox
     pad = js["pad"]
-    y_asph, y_paint, y_walk = pad + 0.03, pad + 0.042, pad + 0.17
+    y_asph, y_paint, y_walk = 0.03, 0.042, 0.17
     tiles = {}
     TILE = 120.0
     GRID = 12.0
+    curb_deep = 0.08
+    if js.get("hs"):
+        # a country chart: every vertex takes the height of the nearest point on a road centre line
+        from scipy.spatial import cKDTree
+        H3 = np.array(js["hs"])
+        htree = cKDTree(H3[:, :2])
+        GRID = 6.0
+        curb_deep = 0.6
+
+        def hof(V):
+            return H3[htree.query(np.asarray(V)[:, :2])[1], 2]
+    else:
+        def hof(V):
+            return np.full(len(V), pad)
 
     def mb_for(x, z):
         k = (int(math.floor(x / TILE)), int(math.floor(z / TILE)))
@@ -687,9 +701,10 @@ def streets_mesh(js):
                     idx = earcut.triangulate_float64(V, ends)
                     cx, cz = q.centroid.x, q.centroid.y
                     mb = mb_for(cx, cz)
+                    Hy = hof(V) + y
                     for t in range(0, len(idx), 3):
-                        tri = [V[idx[t]], V[idx[t + 1]], V[idx[t + 2]]]
-                        mb.face([(p[0], y, p[1]) for p in tri], [(p[0] / uvs, -p[1] / uvs) for p in tri], mat, col, nrm=(0, 1, 0))
+                        ids = [idx[t], idx[t + 1], idx[t + 2]]
+                        mb.face([(V[i][0], Hy[i], V[i][1]) for i in ids], [(V[i][0] / uvs, -V[i][1] / uvs) for i in ids], mat, col, nrm=(0, 1, 0))
 
     def curbs(geom, y0, y1, mat):
         gs = [geom] if geom.geom_type == "Polygon" else list(getattr(geom, "geoms", []))
@@ -699,7 +714,8 @@ def streets_mesh(js):
             for ring in [g.exterior] + list(g.interiors):
                 r = shapely.segmentize(ring, 4.0)
                 pts = np.array(r.coords)
-                for a, b in zip(pts[:-1], pts[1:]):
+                hh = hof(pts)
+                for (a, b), ha, hb in zip(zip(pts[:-1], pts[1:]), hh[:-1], hh[1:]):
                     t = b - a
                     Ls = float(np.hypot(*t))
                     if Ls < 1e-3:
@@ -709,7 +725,7 @@ def streets_mesh(js):
                     if g.contains(shapely.Point(*(mid + nrm * 0.05))):
                         nrm = -nrm
                     mb = mb_for(*mid)
-                    mb.face([(a[0], y0, a[1]), (b[0], y0, b[1]), (b[0], y1, b[1]), (a[0], y1, a[1])], [(0, 0), (Ls / 2, 0), (Ls / 2, (y1 - y0) / 2), (0, (y1 - y0) / 2)],
+                    mb.face([(a[0], ha + y0, a[1]), (b[0], hb + y0, b[1]), (b[0], hb + y1, b[1]), (a[0], ha + y1, a[1])], [(0, 0), (Ls / 2, 0), (Ls / 2, (y1 - y0) / 2), (0, (y1 - y0) / 2)],
                             mat, WHITE, nrm=(nrm[0], 0, nrm[1]))
 
     asphalt = shapely.union_all(polys_of(js["asphalt"]))
@@ -718,12 +734,12 @@ def streets_mesh(js):
     t0 = time.time()
     tri_fill(asphalt, y_asph, "asphalt", WHITE, 12.0)
     if js.get("blocks"):  # lawns inside the blocks (buildings stand on them)
-        tri_fill(shapely.union_all(polys_of(js["blocks"])), pad + 0.015, "grass", WHITE, 6.0)
+        tri_fill(shapely.union_all(polys_of(js["blocks"])), 0.015, "grass", WHITE, 6.0)
     # a granite curb stone along every sidewalk edge that meets the road
     curbstone = walks.intersection(asphalt.buffer(0.22))
     tri_fill(walks.difference(asphalt.buffer(0.22)), y_walk, "paver", WHITE, 4.0)
     tri_fill(curbstone, y_walk, "curb", WHITE, 2.0)
-    curbs(walks, pad - 0.08, y_walk, "curb")
+    curbs(walks, -curb_deep, y_walk, "curb")
     if not medians.is_empty:
         tri_fill(medians.buffer(-0.22), y_walk, "grass", WHITE, 6.0)
         tri_fill(medians.difference(medians.buffer(-0.22)), y_walk, "curb", WHITE, 2.0)
@@ -732,6 +748,27 @@ def streets_mesh(js):
     for key, col in (("white", white), ("yellow", yellow), ("zebra", white)):
         if js[key]:
             tri_fill(shapely.union_all(polys_of(js[key])), y_paint, "paint", col, 1.0)
+    # bridges: a deck slab, a parapet on each side and piers down to the ground
+    GREY, DARK = (0.66, 0.66, 0.63, 1.0), (0.5, 0.5, 0.48, 1.0)
+    for br in js.get("bridges", []):
+        W = br["w"] + 2 * 3.0 + 1.0
+        for k, (ax, az, ya, ga, bx, bz, yb, gb) in enumerate(br["segs"]):
+            dx, dy, dz = bx - ax, yb - ya, bz - az
+            L = math.sqrt(dx * dx + dy * dy + dz * dz) or 1.0
+            Lh = math.hypot(dx, dz) or 1.0
+            ax_ = (dx / L, dy / L, dz / L)
+            lat = (-dz / Lh, 0.0, dx / Lh)
+            mx, my, mz = (ax + bx) / 2, (ya + yb) / 2, (az + bz) / 2
+            mb = mb_for(mx, mz)
+            mb.box((mx, my - 0.5, mz), ax_, (0, 1, 0), lat, L + 0.3, 0.9, W, "trim", DARK, tile=3.0, skip=("+y", "+x", "-x"))
+            for sgn in (-1, 1):
+                o = sgn * (W / 2 - 0.2)
+                mb.box((mx + lat[0] * o, my + 0.5, mz + lat[2] * o), ax_, (0, 1, 0), lat, L + 0.3, 1.25, 0.4, "trim", GREY, tile=3.0)
+                mb.box((mx + lat[0] * o, my + 1.16, mz + lat[2] * o), ax_, (0, 1, 0), lat, L + 0.3, 0.12, 0.56, "trim", DARK, tile=3.0)
+            if k % 2 == 0 and ga < ya - 3.5:
+                base = max(ga, -9.0) - 2.0
+                top = ya - 0.9
+                mb.box((ax, (base + top) / 2, az), (dx / Lh, 0, dz / Lh), (0, 1, 0), lat, 2.2, top - base, W - 3.0, "trim", GREY, tile=3.0)
     print(f"    streets meshed in {time.time() - t0:.1f}s, {len(tiles)} tiles, {sum(len(m.f) for m in tiles.values())} faces")
     return tiles
 
@@ -807,6 +844,8 @@ if __name__ == "__main__":
             so = -np.cross(cd, e)
             dv = np.array(p["d"]) - cd
             g += "_" + ("n" if dv @ so < 0 else "s") + ("e" if dv @ e > 0 else "w")
+        else:
+            g = f"rural{int((math.atan2(p['d'][0], p['d'][2]) + math.pi) / (2 * math.pi) * 6) % 6}"
         groups.setdefault(g, []).append(i)
     tris = 0
     for g, ids in groups.items():
@@ -833,6 +872,21 @@ if __name__ == "__main__":
         path = os.path.join(PUB, cm["streets"])
         export(path, coll, quant=16)
         print(f"  {cm['poi']} streets -> {os.path.getsize(path) / 1e6:.2f} MB")
+    # country road charts, a few per file
+    byfile = {}
+    for rm in P.get("roadmesh", []):
+        byfile.setdefault(rm["file"], []).append(rm)
+    for fname, rms in byfile.items():
+        if only and "roads" not in only and "all" not in only:
+            continue
+        for rm in rms:
+            js = json.load(open(os.path.join(ROOT, "out", f"rural_{rm['chart']}.json")))
+            for (tx, tz), mb in streets_mesh(js).items():
+                if mb.f:
+                    to_blender(mb, f"c{rm['chart']}_{tx}_{tz}", coll)
+        path = os.path.join(PUB, fname)
+        export(path, coll, quant=16)
+        print(f"  {fname}: {len(rms)} charts -> {os.path.getsize(path) / 1e6:.2f} MB")
     for name, mb in props_meshes().items():
         to_blender(mb, name, coll)
     export(os.path.join(PUB, "props.glb"), coll)

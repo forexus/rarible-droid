@@ -103,7 +103,7 @@ export class PlanetGame {
       await this.city.load((p) => prog(0.7 + p * 0.12, "Raising buildings"));
       this.scene.add(this.city.group);
     }
-    this.scene.add(roadsMesh(P, !!this.city?.streetsOk));
+    this.scene.add(roadsMesh(P, !!this.city?.streetsOk, !!this.city?.roadsOk));
     this.parts = new PlanetParts(P, this.city?.modelled);
     this.scene.add(this.parts.group);
     prog(0.82, "Planting trees");

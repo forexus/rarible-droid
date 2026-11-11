@@ -244,21 +244,48 @@ for cty in CITIES:
 # streets first so roads snap to them
 routes = [r for r in routes if r[2] == "street"] + [r for r in routes if r[2] == "road"]
 
-for pts, w, kind in routes:
-    if kind == "road":
+SW = 3.0          # sidewalk width, the same band the cities have
+TH = 16.0         # a new road closer than this to an earlier one merges into it
+LINES = []        # every emitted road piece: dict(w, cls, sp, ys, hs, br)
+BR_RUNS = []      # bridge spans for the mesher: dict(w, pts=[(dir, y, ground)])
+
+
+def logmap(c, p):
+    """inverse of offset(): metres east / south of c at which p lies (exponential map chart)"""
+    up, e, s = frame(c)
+    ca = float(np.clip(p @ up, -1, 1))
+    t = p - ca * up
+    L = np.linalg.norm(t)
+    if L < 1e-12:
+        return 0.0, 0.0
+    a = math.acos(ca) * R / L
+    return float(t @ e) * a, float(t @ s) * a
+
+
+def lay(pts, w, kind, smooth=True):
+    """lay one route: smooth it, give it a height profile, cut away the parts that run along an earlier
+    road and join the remaining pieces onto that road's centre line"""
+    if smooth:
         pts = chaikin3(rdp3(pts, 30.0), 5)
     sp = slerp_path(pts, 8.0)
     if len(sp) < (2 if kind == "street" else 3):
-        continue
+        return []
     hs = np.array([height(p) for p in sp])
     tgt = np.where(hs < 1.0, 7.5, hs)
     if kind == "street":
         cpad = min(CITIES, key=lambda c: math.acos(np.clip(sp[0] @ c["d"], -1, 1)))["pad"]
         ys = np.full(len(sp), cpad)  # each city sits on one flat pad
     else:
-        cl = ndimage.grey_closing(tgt, size=31, mode="nearest")
-        ys = np.convolve(np.pad(cl, 5, mode="edge"), np.ones(11) / 11, mode="same")[5:-5]
+        k_ = min(31, max(3, (len(sp) // 2) * 2 - 1))
+        cl = ndimage.grey_closing(tgt, size=k_, mode="nearest")
+        n_ = min(11, max(1, (len(sp) // 2) * 2 - 1))
+        ys = np.convolve(np.pad(cl, n_ // 2, mode="edge"), np.ones(n_) / n_, mode="valid")
         ys = np.maximum(ys, np.where(hs < 1.0, 7.0, 0.8))
+        # arriving at a city: level with its pad before the city's own streets take over
+        for cty in CITIES:
+            dc = np.array([math.acos(np.clip(p @ cty["d"], -1, 1)) * R for p in sp]) - cty["R"]
+            kc = np.clip(1 - (dc - 58) / 60, 0, 1)
+            ys = ys * (1 - kc) + cty["pad"] * kc
     if laid:
         Lr = np.array(laid)
         tree = cKDTree(Lr[:, :3] * R)
@@ -274,98 +301,234 @@ for pts, w, kind in routes:
             for j in np.nonzero(kmix > 0)[0]:
                 target[j] = Lr[ii[near[np.argmin(np.abs(near - j))]], 3]
             ys = ys * (1 - kmix) + target * kmix
-    if kind == "road":
-        # a road that starts/ends at a city gate: the city mesh draws it up to R+60 along this very path,
-        # the country ribbon takes over from R+45 (15 m overlap, no gap, no stub)
-        i0, i1 = 0, len(sp) - 1
-        for end in (0, -1):
-            for cty in CITIES:
-                if math.acos(np.clip(sp[end] @ cty["d"], -1, 1)) * R > cty["R"] + 5:
-                    continue
-                order = range(len(sp)) if end == 0 else range(len(sp) - 1, -1, -1)
-                cut_ = next((k for k in order if math.acos(np.clip(sp[k] @ cty["d"], -1, 1)) * R > cty["R"] + 45), None)
-                if cut_ is None:
-                    continue
-                stop = next((k for k in order if math.acos(np.clip(sp[k] @ cty["d"], -1, 1)) * R > cty["R"] + 62), cut_)
-                ks = list(range(0, stop + 1)) if end == 0 else list(range(len(sp) - 1, stop - 1, -1))
-                g_ = min(cty["gates"], key=lambda q: float(np.linalg.norm(q["d"] - sp[end])))
-                g_["path"] = [[round(local_of(cty["d"], sp[k])[0], 2), round(local_of(cty["d"], sp[k])[2], 2)] for k in ks]
-                if end == 0:
-                    i0 = cut_
-                else:
-                    i1 = cut_
-        if i1 - i0 >= 2 and (i0 > 0 or i1 < len(sp) - 1):
-            sp, ys, hs = sp[i0:i1 + 1], ys[i0:i1 + 1], hs[i0:i1 + 1]
     gap = ys - hs
     br = (gap > 6.0) & ((hs < 0.8) | (gap > 14.0))
     br = ndimage.binary_closing(br, iterations=2)
     br = ndimage.binary_dilation(br, iterations=1) & (gap > 2.5)
+    if kind == "street":
+        br[:] = False
     # split where this road runs on top of an earlier one
     pieces = [list(range(len(sp)))]
-    joins = {}
-    if laid and kind == "road":
+    if laid and kind != "street":
         LA = np.array(laid)
         dd2, ii2 = cKDTree(LA[:, :3] * R).query(np.array(sp) * R)
-        over = dd2 < 20.0
+        over = dd2 < TH
         pieces, cur = [], []
         for i in range(len(sp)):
             if not over[i]:
-                if not cur and i > 0:
-                    cur.append(i - 1)
                 cur.append(i)
             elif cur:
-                cur.append(i)
                 pieces.append(cur)
                 cur = []
         if cur:
             pieces.append(cur)
+    out = []
     for pc in pieces:
-        if len(pc) >= 2:
-            P_ = [[*map(lambda v: round(float(v), 6), sp[i]), round(float(ys[i]), 2)] for i in pc]
-            B_ = [int(br[i]) for i in pc]
-            if laid and kind == "road":
-                # where this piece meets an earlier road, run it onto that road's centre line
-                for end, i_ in ((0, pc[0]), (-1, pc[-1])):
-                    if dd2[i_] < 20.0:
-                        q = LA[ii2[i_]]
-                        jp = [*map(lambda v: round(float(v), 6), q[:3]), round(float(q[3]), 2)]
-                        if end == 0:
-                            P_.insert(0, jp); B_.insert(0, 0)
-                        else:
-                            P_.append(jp); B_.append(0)
-            ROADS3.append(dict(w=w, kind=kind, pts=P_, bridge=B_))
-    laid.extend((*sp[i], float(ys[i])) for i in range(len(sp)))
-    # bridge runs -> deck parts (one part per 8 m segment: its own frame, a ramp + railing posts + piers)
+        if len(pc) < (2 if kind == "street" else 3):
+            continue
+        P_ = [[*map(lambda v: round(float(v), 6), sp[i]), round(float(ys[i]), 2)] for i in pc]
+        B_ = [int(br[i]) for i in pc]
+        H_ = [float(hs[i]) for i in pc]
+        if laid and kind != "street":
+            # where this piece stops short of an earlier road, run it onto that road's centre line
+            for end, i_ in ((0, pc[0]), (-1, pc[-1])):
+                nb_ = i_ - 1 if end == 0 else i_ + 1
+                if 0 <= nb_ < len(sp) and dd2[nb_] < TH:
+                    q = LA[ii2[nb_]]
+                    jp = [*map(lambda v: round(float(v), 6), q[:3]), round(float(q[3]), 2)]
+                    if end == 0:
+                        P_.insert(0, jp); B_.insert(0, 0); H_.insert(0, float(q[3]))
+                    else:
+                        P_.append(jp); B_.append(0); H_.append(float(q[3]))
+        rd = dict(w=w, kind="street" if kind == "street" else "road", cls=kind, pts=P_, bridge=B_)
+        ROADS3.append(rd)
+        out.append(rd)
+        laid.extend((*p[:3], p[3]) for p in P_)
+        if kind != "street":
+            LINES.append(rd)
+            bridge_parts(P_, B_, H_, w)
+    return out
+
+
+def bridge_parts(P_, B_, H_, w):
+    """bridge runs -> collision (a deck ramp + parapets per 8 m segment, in a frame turned along the road)
+    and a span for the mesher, which builds the real deck, parapets and piers"""
+    W = w + 2 * SW + 1.0
     i = 0
-    while i < len(sp) - 1:
-        if not (br[i] or br[i + 1]):
+    n = len(P_)
+    while i < n - 1:
+        if not (B_[i] or B_[i + 1]):
             i += 1
             continue
         j = i
-        while j < len(sp) - 1 and (br[j] or br[j + 1]):
+        while j < n - 1 and (B_[j] or B_[j + 1]):
             j += 1
-        seg = list(range(max(0, i - 1), min(len(sp), j + 2)))
+        seg = list(range(max(0, i - 1), min(n, j + 2)))
         deck = []
         for a_, b_ in zip(seg[:-1], seg[1:]):
-            mid = sp[a_] + sp[b_]
+            pa, pb = np.array(P_[a_][:3]), np.array(P_[b_][:3])
+            ya, yb = P_[a_][3], P_[b_][3]
+            mid = pa + pb
             mid /= np.linalg.norm(mid)
-            ax, _, az = local_of(mid, sp[a_])
-            bx, _, bz = local_of(mid, sp[b_])
+            up_, e_, s_ = frame(mid)
+            t = pb - pa
+            yaw = math.atan2(float(t @ s_), float(t @ e_))
+            L = float(np.linalg.norm(t)) * R
             boxes = []
-            for k_, (x_, z_, gy) in enumerate([(ax, az, hs[a_])]):
-                if gy < ys[a_] - 3 and a_ % 4 == 0:
-                    base = max(gy, -8) - 2
-                    boxes.append([round(x_, 2), round((base + ys[a_] - 0.6) / 2, 2), round(z_, 2), 2.4, round(ys[a_] - 0.6 - base, 2), 2.4, C["bridgestone"]])
-            tx, tz = bx - ax, bz - az
-            L = math.hypot(tx, tz) or 1
             for sgn in (-1, 1):
-                boxes.append([round(ax - tz / L * (w / 2 + 1.3) * sgn, 2), round(ys[a_] + 0.5, 2), round(az + tx / L * (w / 2 + 1.3) * sgn, 2), 0.3, 1.1, 0.3, C["steel"]])
-            PARTS.append(dict(kind="bridge", d=[round(float(v), 6) for v in mid], boxes=boxes,
-                              ramps=[[round(ax, 2), round(float(ys[a_]) - 0.05, 2), round(az, 2), round(bx, 2), round(float(ys[b_]) - 0.05, 2), round(bz, 2), w + 1.5, C["bridge"]]]))
-            deck.append([*map(lambda v: round(float(v), 6), sp[a_]), round(float(ys[a_]), 2)])
-        deck.append([*map(lambda v: round(float(v), 6), sp[seg[-1]]), round(float(ys[seg[-1]]), 2)])
-        BRIDGES.append(dict(w=w + 1.5, pts=deck))
+                boxes.append([0.0, round((ya + yb) / 2 + 0.6, 2), round(sgn * (W / 2 - 0.2), 2), round(L + 0.4, 2), round(1.2 + abs(yb - ya), 2), 0.4, C["concrete"]])
+            PARTS.append(dict(kind="bridge", hidden=1, d=[round(float(v), 6) for v in mid], yaw=round(yaw, 4), boxes=boxes,
+                              ramps=[[round(-L / 2, 2), round(ya - 0.05, 2), 0.0, round(L / 2, 2), round(yb - 0.05, 2), 0.0, round(W, 2), C["bridge"]]]))
+            deck.append([*P_[a_][:3], P_[a_][3]])
+        deck.append([*P_[seg[-1]][:3], P_[seg[-1]][3]])
+        BRIDGES.append(dict(w=W, pts=deck))
+        BR_RUNS.append(dict(w=w, pts=[(np.array(P_[k][:3]), P_[k][3], H_[k]) for k in seg]))
         i = j + 1
+
+
+for pts, w, kind in routes:
+    lay(pts, w, kind, smooth=(kind == "road"))
+NMAIN = len(LINES)
+
+# ----------------------------------------------------------------------------------------------
+# side streets: every town and suburb gets streets off the main road, joined by back lanes into blocks;
+# the open country gets the odd lane. Buildings line all of them further down.
+# ----------------------------------------------------------------------------------------------
+TOWN_R = dict(port=280, farms=300, ridge=240, temple=220, ashfall=260, resort=260, cove=220, lighthouse=170, mintbay=230,
+              bridge=170, smuggler=110, radar=120, falls=120)
+TOWN_D = {k: d3(PD[k][2], PD[k][3]) for k in TOWN_R}
+KEEP = [(offset(TOWN_D["lighthouse"], -60, -40), 22), (d3(PD["observatory"][2], PD["observatory"][3]), 26),
+        (offset(TOWN_D["resort"], 20, 10), 32), (offset(TOWN_D["ridge"], 30, -20), 26), (offset(d3(PD["falls"][2], PD["falls"][3]), 0, 0), 20)]
+
+
+def zone_of(p):
+    """'town' inside a town or suburb, else 'country'"""
+    for k, d in TOWN_D.items():
+        if math.acos(np.clip(p @ d, -1, 1)) * R < TOWN_R[k]:
+            return "town"
+    for c in CITIES:
+        dc = math.acos(np.clip(p @ c["d"], -1, 1)) * R - c["R"]
+        if 66 < dc < 330:
+            return "town"
+    return "country"
+
+
+def road_tree():
+    LA = np.array(laid)
+    return cKDTree(LA[:, :3] * R)
+
+
+def street_ok(sp, tree, free_from=3, free_to=0, clear=26.0):
+    """a candidate street: dry, not too steep, clear of other roads (except near its ends), cities and landmarks"""
+    hs = [height(p) for p in sp]
+    if min(hs) < 2.6:
+        return False
+    for a, b in zip(hs[:-1], hs[1:]):
+        if abs(b - a) > 8.0 * 0.17:
+            return False
+    for i, p in enumerate(sp):
+        for c in CITIES:
+            if math.acos(np.clip(p @ c["d"], -1, 1)) * R < c["R"] + 64:
+                return False
+        for kd, kr in KEEP:
+            if np.linalg.norm(p - kd) * R < kr + 10:
+                return False
+        if free_from <= i < len(sp) - free_to:
+            if tree.query(p * R)[0] < clear:
+                return False
+    return True
+
+
+def grow(p0, heading, length, curve, tree):
+    """walk from p0 along heading (unit tangent), 8 m steps, turning a little; stops at water, steep ground or a road
+    (which it then joins). Returns the sample list or None."""
+    sp = [p0]
+    hd = heading / np.linalg.norm(heading)
+    turn = srng.uniform(-curve, curve)
+    n = int(length / 8)
+    for i in range(n):
+        p = sp[-1]
+        hd = hd - (hd @ p) * p
+        hd /= np.linalg.norm(hd)
+        side = np.cross(p, hd)
+        hd = hd * math.cos(turn) + side * math.sin(turn)
+        q = p + hd * (8.0 / R)
+        q /= np.linalg.norm(q)
+        if i >= 3:
+            dq, iq = tree.query(q * R)
+            if dq < 26:
+                # run into another road: join it if we have gone far enough
+                if len(sp) >= 6:
+                    LA = np.array(laid)
+                    sp.append(LA[iq, :3] / np.linalg.norm(LA[iq, :3]))
+                    return sp if street_ok(sp, tree, 4, 4) else None
+                break
+        if height(q) < 2.6 or abs(height(q) - height(p)) > 8.0 * 0.17:
+            break
+        sp.append(q)
+    if len(sp) < 6:
+        return None
+    return sp if street_ok(sp, tree, 4, 0) else None
+
+
+srng = random.Random(909)
+SIDE = []   # (line dict, zone)
+for rd in list(LINES[:NMAIN]):
+    P_ = rd["pts"]
+    if len(P_) < 12:
+        continue
+    k = srng.randrange(5, 10)
+    sgn = 1
+    prev_end = {1: None, -1: None}
+    while k < len(P_) - 5:
+        p = np.array(P_[k][:3])
+        z = zone_of(p)
+        if any(rd["bridge"][k - 2:k + 3]) or (z == "country" and srng.random() < 0.5):
+            k += 9 if z == "town" else 30
+            prev_end = {1: None, -1: None}
+            continue
+        t = np.array(P_[k + 1][:3]) - np.array(P_[k - 1][:3])
+        nrm = np.cross(p, t) * sgn
+        tree = road_tree()
+        length = srng.uniform(88, 150) if z == "town" else srng.uniform(56, 96)
+        sp = grow(p, nrm, length, 0.035 if z == "town" else 0.06, tree)
+        if sp:
+            got = lay(sp, 8.0, "side", smooth=False)
+            if got:
+                SIDE.append((got[0], z))
+                end = sp[-1]
+                # a back lane to the previous street on this side: closes a block
+                pe = prev_end[sgn]
+                if z == "town" and pe is not None and 40 < np.linalg.norm(pe - end) * R < 130:
+                    lane = slerp_path([pe, end], 8.0)
+                    if street_ok(lane, road_tree(), 3, 3, clear=20.0):
+                        g2 = lay(lane, 8.0, "side", smooth=False)
+                        if g2:
+                            SIDE.append((g2[0], z))
+                prev_end[sgn] = end
+            else:
+                prev_end[sgn] = None
+        else:
+            prev_end[sgn] = None
+        sgn = -sgn
+        k += srng.randrange(4, 6) if z == "town" else srng.randrange(34, 56)
+# second generation: cross streets off the far end of town streets (they join whatever road they reach -> blocks)
+for rd, z in list(SIDE):
+    if z != "town" or len(rd["pts"]) < 9:
+        continue
+    P_ = rd["pts"]
+    for k in (len(P_) - 1, len(P_) // 2):
+        p = np.array(P_[k][:3])
+        t = np.array(P_[k][:3]) - np.array(P_[k - 1][:3])
+        for sgn in (1, -1):
+            if srng.random() < 0.25:
+                continue
+            sp = grow(p, np.cross(p, t) * sgn, srng.uniform(60, 120), 0.03, road_tree())
+            if sp:
+                got = lay(sp, 8.0, "side", smooth=False)
+                if got:
+                    SIDE.append((got[0], z))
+print(f"  {len(SIDE)} side streets and lanes")
 JUNCTIONS = []
 for cty in CITIES:
     endpts = np.array([p for rd in cty["roads"] for p in (rd["pts"][0], rd["pts"][-1])])
@@ -397,14 +560,15 @@ hc = HC.reshape(-1)
 ok = np.isfinite(dd)
 wid = np.where(ok, dense[np.minimum(ii, len(dense) - 1), 4], 10)
 yv = np.where(ok, dense[np.minimum(ii, len(dense) - 1), 3], 0)
-core = ok & (dd < wid / 2 + 4.5)
-blend = ok & ~core & (dd < wid / 2 + 18)
-k = np.clip(1 - (dd - wid / 2 - 4.5) / 13.5, 0, 1)
+core = ok & (dd < wid / 2 + SW + 9.0)
+blend = ok & ~core & (dd < wid / 2 + SW + 30)
+k = np.clip(1 - (dd - wid / 2 - SW - 9.0) / 21.0, 0, 1)
 k = k * k * (3 - 2 * k)
 hc = np.where(core, yv - 0.1, hc)
 hc = np.where(blend, hc * (1 - k) + (yv - 0.1) * k, hc)
-road_near = ok & (dd < wid / 2 + 6)
+road_near = ok & (dd < wid / 2 + SW + 5)
 HC = hc.reshape(6, M, M).astype(np.float32)
+ROAD_CORE = (np.where(ok, dd, 1e9), wid, yv)
 ROADMASK = road_near.reshape(6, M, M)
 
 # ----------------------------------------------------------------------------------------------
@@ -432,7 +596,7 @@ def free_spot(d, r, road_clear=3.0, min_h=1.6, slope=0.4):
         if np.linalg.norm(q - d) * R < r + rq + 2.5:
             return False
     dd_, _ = roadtree.query(d * R)
-    if dd_ < r + road_clear + 6:
+    if dd_ < r + road_clear + SW + 5:
         return False
     hs = [height(offset(d, ox, oz)) for ox in (-r, 0, r) for oz in (-r, 0, r)]
     return min(hs) >= min_h and max(hs) - min(hs) <= slope * 2 * r + 1.0
@@ -509,6 +673,30 @@ STYLE_OF = dict(house="house", cottage="house", townhouse="house", farmhouse="ho
                 office="modern", warehouse="warehouse", barn="rustic", hut="rustic", shack="rustic", temple="rustic", barracks="military",
                 hangar="warehouse", watch="military", station="station", tower="glass", hotel="glass", church="villa", lighthouse="villa",
                 observatory="station")
+
+
+SIDEWALK_W = 3.0
+# hand-made buildings with interiors: the model is used as it is, collision comes from its collision file
+UBS = []
+for _f in ("grand_plaza", "lumen_tower", "cinder_house"):
+    _c = json.load(open(os.path.join(ROOT, "userbuildings", _f + ".collision.json")))
+    _bx = []
+    _gy = 0.0
+    for fl_ in _c["floors"]:
+        if fl_["x1"] - fl_["x0"] > 3 * _c["meta"]["width"]:
+            _gy = fl_["y"]   # the ground plane around the building: its height is street level
+            continue
+        _bx.append([round((fl_["x0"] + fl_["x1"]) / 2, 2), round(fl_["y"] - 0.14, 2), round((fl_["z0"] + fl_["z1"]) / 2, 2),
+                    round(fl_["x1"] - fl_["x0"], 2), 0.28, round(fl_["z1"] - fl_["z0"], 2)])
+    for w_ in _c["walls"]:
+        _bx.append([round((w_["x0"] + w_["x1"]) / 2, 2), round((w_["y0"] + w_["y1"]) / 2, 2), round((w_["z0"] + w_["z1"]) / 2, 2),
+                    round(w_["x1"] - w_["x0"], 2), round(w_["y1"] - w_["y0"], 2), round(w_["z1"] - w_["z0"], 2)])
+    _x0, _x1 = min(b_[0] - b_[3] / 2 for b_ in _bx), max(b_[0] + b_[3] / 2 for b_ in _bx)
+    _z0, _z1 = min(b_[2] - b_[5] / 2 for b_ in _bx), max(b_[2] + b_[5] / 2 for b_ in _bx)
+    _lo = [[sp_["x"], sp_["y"], sp_["z"], 3 if sp_["id"] == "roof" else 2] for sp_ in _c["spawns"] if sp_["id"] != "street"]
+    UBS.append(dict(name=_c["meta"]["name"], file=f"ub_{_f}.glb", w=round(_x1 - _x0 + 0.8, 2), d=round(_z1 - _z0 + 0.8, 2), ox=(_x0 + _x1) / 2, oz=(_z0 + _z1) / 2,
+                    H=_c["meta"]["height"], gy=_gy, floors=_c["meta"]["floors"], boxes=_bx, loot=_lo))
+    print(f"  {_c['meta']['name']}: {len(_bx)} collision boxes, footprint {UBS[-1]['w']} x {UBS[-1]['d']} m, street level {_gy}")
 
 
 def yaw_to_part(cd, d, a):
@@ -596,7 +784,21 @@ def build_city(cty):
     CITY = cty["d"]
     poi = cty["poi"]
     avoid = [rect(b["c"][0], b["c"][1], b["w"], b["d"], b["ang"]) for b in cty["osm"]["buildings"]]
-    S = Streets(cty["roads"], cty["gates"], cty["R"], rng, avoid=avoid, cut_area={"city": 9000, "gasworks": 7000}.get(poi, 6000))
+    # country roads that reach this city, in its chart
+    country = []
+    for rd in LINES:
+        run = []
+        for p in rd["pts"]:
+            pv = np.array(p[:3])
+            if math.acos(np.clip(pv @ CITY, -1, 1)) * R < cty["R"] + 110:
+                run.append(logmap(CITY, pv))
+            else:
+                if len(run) >= 2:
+                    country.append((run, rd["w"]))
+                run = []
+        if len(run) >= 2:
+            country.append((run, rd["w"]))
+    S = Streets(cty["roads"], cty["gates"], cty["R"], rng, avoid=avoid, cut_area={"city": 9000, "gasworks": 7000}.get(poi, 6000), country=country)
     cty["streets"] = S
     rects, grid = [], {}
 
@@ -641,6 +843,39 @@ def build_city(cty):
         for c in cells(poly):
             grid.setdefault(c, []).append(poly)
 
+    # 0) the hand-made buildings (tools/royale/userbuildings): full interiors, placed first on the best plots
+    for ub in UBS:
+        for _ in range(6000):
+            a_, r_ = rng.uniform(0, math.tau), cty["R"] * rng.uniform(0.08, 0.62)
+            x0, z0 = math.cos(a_) * r_, math.sin(a_) * r_
+            p_, q_ = nearest_points(Point(x0, z0), S.asphalt)
+            v = np.array([x0 - q_.x, z0 - q_.y])
+            L_ = float(np.linalg.norm(v))
+            if L_ < 1.0:
+                continue
+            n = v / L_                                  # from the street into the block
+            cx, cz = q_.x + n[0] * (SIDEWALK_W + 1.6 + ub["d"] / 2), q_.y + n[1] * (SIDEWALK_W + 1.6 + ub["d"] / 2)
+            yaw = math.atan2(-n[0], n[1])
+            poly = rect(cx, cz, ub["w"], ub["d"], yaw)
+            if not fits(poly, 2.5):
+                continue
+            # the model's origin is not the middle of its footprint
+            yu = yaw + math.pi
+            ox_ = cx - (math.cos(yu) * ub["ox"] - math.sin(yu) * ub["oz"])
+            oz_ = cz - (math.sin(yu) * ub["ox"] + math.cos(yu) * ub["oz"])
+            dd = offset(CITY, ox_, oz_)
+            base = round(cty["pad"] + 0.03 - ub["gy"], 2)
+            PARTS.append(dict(kind="ubld", name=ub["name"], poi=poi, d=[round(float(v_), 6) for v_ in dd], base=base, top=round(base + ub["H"], 2), w=ub["w"], dd=ub["d"],
+                              floors=ub["floors"], yaw=round(yaw_to_part(CITY, dd, yaw + math.pi), 4), kit=["*", 0, 1.0], model=ub["file"],
+                              boxes=[[b_[0], round(base + b_[1], 2), b_[2], b_[3], b_[4], b_[5], C["concrete"]] for b_ in ub["boxes"]], ramps=[]))
+            for sx_, sy_, sz_, tier_ in ub["loot"]:
+                LOOT.append(dict(part=len(PARTS) - 1, p=[sx_, round(base + sy_ + 0.05, 2), sz_], tier=tier_, kind=1 if tier_ >= 3 else 0))
+            placed.append((dd, math.hypot(ub["w"], ub["d"]) / 2))
+            rects.append(poly)
+            for c_ in cells(poly):
+                grid.setdefault(c_, []).append(poly)
+            print(f"  {poi}: {ub['name']} placed")
+            break
     # 1) real OpenStreetMap footprints: nudged off the (wider) game streets or shrunk to fit,
     #    and turned so the front door faces the nearest street
     nb = 0
@@ -779,21 +1014,21 @@ PARTS.append(dict(kind="bunker", poi="falls", d=[round(float(v), 6) for v in bd]
 placed.append((bd, 26))
 LOOT += [dict(part=len(PARTS) - 1, p=[-12, bg + 0.05, 10], tier=4, kind=1), dict(part=len(PARTS) - 1, p=[12, bg + 0.05, 10], tier=4, kind=1)]
 scatter("port", 10, ["warehouse"], 220)
-scatter("port", 26, ["townhouse", "house", "shop", "apartment"], 260)
+scatter("port", 6, ["townhouse", "house", "shop", "apartment"], 260)
 scatter("farms", 6, ["barn"], 300)
-scatter("farms", 10, ["farmhouse", "cottage"], 320)
-scatter("ridge", 16, ["house", "cottage", "townhouse", "shop"], 220)
+scatter("farms", 4, ["farmhouse", "cottage"], 320)
+scatter("ridge", 4, ["house", "cottage", "townhouse", "shop"], 220)
 scatter("temple", 7, ["temple"], 240)
 scatter("temple", 6, ["hut", "watch"], 300)
 scatter("ashfall", 8, ["barracks"], 260)
 scatter("ashfall", 5, ["hangar"], 280)
 scatter("ashfall", 5, ["watch"], 300)
 scatter("volcano", 3, ["station"], 120, center=offset(d3(58, 52), -160, 60))
-scatter("resort", 12, ["villa"], 260)
-scatter("cove", 10, ["shack", "hut"], 220)
+scatter("resort", 4, ["villa"], 260)
+scatter("cove", 4, ["shack", "hut"], 220)
 scatter("lighthouse", 5, ["cottage", "house"], 180)
 scatter("smuggler", 4, ["shack"], 120)
-scatter("mintbay", 14, ["house", "cottage", "shack", "townhouse"], 210)
+scatter("mintbay", 4, ["house", "cottage", "shack", "townhouse"], 210)
 scatter("falls", 3, ["station", "hut"], 160)
 scatter("radar", 3, ["station", "watch"], 150)
 scatter("frost", 4, ["station"], 170)
@@ -801,22 +1036,97 @@ scatter("observatory", 1, ["station"], 90)
 scatter("bridge", 3, ["shop", "house"], 150)
 for poi in ["city", "port", "farms", "ridge", "gasworks", "mintbay"]:
     pass
-# houses along roads between towns
-for r in ROADS3:
-    if r["kind"] != "road":
-        continue
-    for p in r["pts"][10::24]:
-        if rng.random() < 0.3:
-            d = offset(np.array(p[:3]), rng.uniform(-26, 26), rng.uniform(-26, 26))
-            k = rng.choice(["house", "cottage", "farmhouse", "shack", "barn"])
-            s = G["SPECS"][k]
-            w, dp = s["w"](), s["d"]()
-            if free_spot(d, math.hypot(w, dp) / 2):
-                add_building(k, d, "roadside", w=w, d=dp)
+# buildings line the streets: fronts to the sidewalk along every side street and lane, and along the main
+# road where it runs through a town or suburb
+TOWN_KINDS = dict(port=["townhouse", "house", "shop", "apartment", "warehouse"], farms=["farmhouse", "cottage", "barn", "house"],
+                  ridge=["house", "cottage", "townhouse", "shop"], temple=["hut", "hut", "watch"], ashfall=["barracks", "barracks", "watch"],
+                  resort=["villa", "villa", "shop"], cove=["shack", "hut"], lighthouse=["cottage", "house"], mintbay=["house", "cottage", "shack", "townhouse", "shop"],
+                  bridge=["shop", "house"], smuggler=["shack"], radar=["station", "watch"], falls=["hut", "station"])
+SUBURB_KINDS = ["house", "house", "cottage", "townhouse", "shop", "house", "apartment"]
+COUNTRY_KINDS = ["house", "cottage", "farmhouse", "shack", "barn"]
+ROADW = {}
+
+
+def kinds_at(p):
+    for k_, d_ in TOWN_D.items():
+        if math.acos(np.clip(p @ d_, -1, 1)) * R < TOWN_R[k_] + 40:
+            return k_, TOWN_KINDS[k_]
+    for c_ in CITIES:
+        if math.acos(np.clip(p @ c_["d"], -1, 1)) * R - c_["R"] < 340:
+            return "suburb", SUBURB_KINDS
+    return "roadside", COUNTRY_KINDS
+
+
+def front_ok(c, w_, dp, ex, ez, setback):
+    """the footprint (centre c, width along ex, depth along ez) is clear of roads, water, slopes and other buildings"""
+    rr = math.hypot(w_, dp) / 2
+    for q, rq in placed:
+        if np.linalg.norm(q - c) * R < rr * 0.82 + rq * 0.82 + 1.2:
+            return False
+    for kd, kr in KEEP:
+        if np.linalg.norm(c - kd) * R < kr + rr:
+            return False
+    hs = []
+    for sx_ in (-1, 0, 1):
+        for sz_ in (-1, 0, 1):
+            q = c + (ex * sx_ * w_ / 2 + ez * sz_ * dp / 2) / R
+            q /= np.linalg.norm(q)
+            hs.append(height(q))
+            dq, iq = roadtree.query(q * R)
+            if dq < dense[iq, 4] / 2 + SW + 0.6:
+                return False
+    return min(hs) >= 1.8 and max(hs) - min(hs) <= 0.22 * (w_ + dp) + 0.8
+
+
+nfront = 0
+for rd in LINES:
+    P_ = rd["pts"]
+    main = rd["cls"] == "road"
+    for sgn in (-1, 1):
+        s_ = rng.uniform(8, 16)
+        acc = 0.0
+        for k in range(1, len(P_) - 1):
+            a_, b_ = np.array(P_[k][:3]), np.array(P_[k + 1][:3])
+            seg = float(np.linalg.norm(b_ - a_)) * R
+            while s_ < acc + seg:
+                tpar = (s_ - acc) / max(seg, 1e-6)
+                p = a_ * (1 - tpar) + b_ * tpar
+                p /= np.linalg.norm(p)
+                poi_, kinds_ = kinds_at(p)
+                z = "town" if poi_ != "roadside" else "country"
+                if rd["bridge"][k] or (main and z == "country") or (z == "country" and rng.random() < 0.45) or (main and poi_ == "suburb" and rng.random() < 0.5):
+                    s_ += rng.uniform(18, 40)
+                    continue
+                kd_ = rng.choice(kinds_)
+                sp_ = G["SPECS"][kd_]
+                w_, dp = sp_["w"](), sp_["d"]()
+                t = b_ - a_
+                t -= (t @ p) * p
+                t /= np.linalg.norm(t)
+                n = np.cross(p, t) * sgn          # away from the road
+                setback = rng.uniform(0.9, 2.6) if z == "town" else rng.uniform(2.5, 7.0)
+                c = p + n * (rd["w"] / 2 + SW + setback + dp / 2) / R
+                c /= np.linalg.norm(c)
+                uc, ec, sc_ = frame(c)
+                nn = n - (n @ uc) * uc
+                nx, nz = float(nn @ ec), float(nn @ sc_)
+                yaw = math.atan2(-nx, nz)          # yaw 0 has the front on -z
+                ex = math.cos(yaw) * ec + math.sin(yaw) * sc_
+                ez = -math.sin(yaw) * ec + math.cos(yaw) * sc_
+                if front_ok(c, w_, dp, ex, ez, setback):
+                    add_building(kd_, c, poi_, w=w_, d=dp, rot=0)
+                    PARTS[-1]["yaw"] = round(yaw, 4)
+                    placed[-1] = (c, math.hypot(w_, dp) / 2)
+                    nfront += 1
+                    s_ += w_ + (rng.uniform(3.0, 9.0) if poi_ != "suburb" and z == "town" else rng.uniform(7.0, 18.0) if z == "town" else rng.uniform(10, 34))
+                else:
+                    s_ += 5.0
+            acc += seg
+print(f"  {nfront} buildings along the streets")
 # suburbs: houses, cottages and small shops in a ring around every city, facing the nearest road
 nsub = 0
 for cty in CITIES:
-    want = {"city": 140, "gasworks": 90, "cuenca": 110}.get(cty["poi"], 80)
+    want = {"city": 40, "gasworks": 26, "cuenca": 30}.get(cty["poi"], 20)
     got = 0
     for _ in range(want * 12):
         if got >= want:
@@ -837,13 +1147,24 @@ GAS = []
 gas_side = 1
 city_dirs = [(c["d"], c["R"]) for c in CITIES]
 poi_dirs = [d3(p[2], p[3]) for p in G["POIS"]]
-for r in ROADS3:
-    if r["kind"] != "road" or len(r["pts"]) < 40:
+APRONS = []   # driveways across the sidewalk: 4 corner directions each
+FORECOURTS = []
+for r in LINES:
+    if r["cls"] != "road" or len(r["pts"]) < 40:
         continue
     P_ = r["pts"]
-    for k in range(25, len(P_) - 25, 70):
+    for k in range(25, len(P_) - 25, 4):
         a, b = np.array(P_[k - 2][:3]), np.array(P_[k + 2][:3])
         p0 = np.array(P_[k][:3])
+        # a straight, level stretch of road
+        chord = np.array(P_[k + 3][:3]) - np.array(P_[k - 3][:3])
+        chord /= np.linalg.norm(chord)
+        if max(np.linalg.norm(np.cross(np.array(P_[q][:3]) - p0, chord)) * R for q in range(k - 3, k + 4)) > 1.6:
+            continue
+        if max(P_[q][3] for q in range(k - 3, k + 4)) - min(P_[q][3] for q in range(k - 3, k + 4)) > 0.9:
+            continue
+        if zone_of(p0) == "town":
+            continue
         if any(r["bridge"][k - 3:k + 4]):
             continue
         if any(math.acos(np.clip(p0 @ cd, -1, 1)) * R < cr + 140 for cd, cr in city_dirs):
@@ -858,7 +1179,10 @@ for r in ROADS3:
         L = math.hypot(tx, tz) or 1
         tx, tz = tx / L, tz / L
         nx, nz = -tz * gas_side, tx * gas_side
-        off = r["w"] / 2 + 2.2 + 12.0
+        off = r["w"] / 2 + SW + 12.4
+        if roadtree.query(offset(p0, nx * off, nz * off) * R)[0] < off - 1.0 or any(
+                roadtree.query(offset(p0, nx * off + tx * ox_, nz * off + tz * ox_) * R)[0] < 12.5 for ox_ in (-16, 16)):
+            continue  # a side street is in the way
         c = offset(p0, nx * off, nz * off)
         y = float(P_[k][3])
         hs_ = [height(offset(c, ox, oz)) for ox in (-16, 0, 16) for oz in (-12, 0, 12)]
@@ -881,13 +1205,17 @@ for r in ROADS3:
                           yaw=round(yaw, 4), model="kit_gas.glb", kit=["gas_station", 0, 1.0], gas=1, boxes=[[round(v, 3) if isinstance(v, float) else v for v in bx] for bx in boxes], ramps=[]))
         placed.append((c, 22.0))
         GAS.append(dict(d=[round(float(v), 6) for v in c], y=base))
+        FORECOURTS.append([offset(c, tx * sa_ + nx * so_, tz * sa_ + nz * so_) for sa_, so_ in ((-17, -12), (17, -12), (17, 12), (-17, 12))])
+        for along in (-10.0, 10.0):
+            APRONS.append([offset(p0, tx * (along + sa_) + nx * so_, tz * (along + sa_) + nz * so_)
+                           for sa_, so_ in ((-4.5, r["w"] / 2 - 1.0), (4.5, r["w"] / 2 - 1.0), (4.5, r["w"] / 2 + SW + 1.2), (-4.5, r["w"] / 2 + SW + 1.2))])
         gas_side = -gas_side
 print(f"  {len(GAS)} gas stations")
 print(f"  {sum(1 for p in PARTS if p['kind'] not in ('bridge', 'quay'))} buildings, {len(PARTS)} parts")
 
 # every building gets a Blender style (the city ones already have theirs)
 for p_ in PARTS:
-    if "base" in p_ and p_["kind"] not in ("bridge", "quay", "bunker", "kit", "gas") and "style" not in p_:
+    if "base" in p_ and p_["kind"] not in ("bridge", "quay", "bunker", "kit", "gas", "ubld") and "style" not in p_:
         style_part(p_, STYLE_OF.get(p_["kind"], "plaster"))
 
 # flatten terrain under every building
@@ -910,6 +1238,10 @@ for p in PARTS:
         continue
     tgt = p["base"] - 0.3
     hc[idx] = np.minimum(hc[idx], hc[idx] * (1 - kk) + tgt * kk)
+# the road bed wins over anything a building or forecourt did next to it
+_dd, _wid, _yv = ROAD_CORE
+_m = _dd < _wid / 2 + SW + 1.6
+hc[_m] = (_yv - 0.1)[_m]
 HC = hc.reshape(6, M, M)
 
 # ----------------------------------------------------------------------------------------------
@@ -1000,8 +1332,139 @@ for cty in CITIES:
                          streets=f"{cty['poi']}_streets.glb", lamps=lamps, lights=lights))
     print(f"  {cty['poi']}: {len(lamps)} lamps, {len(lights)} traffic lights, {len(strees)} street + {len(ctrees)} courtyard trees")
 for r in ROADS3:
-    if r["kind"] == "street":
-        r["mesh"] = 1
+    r["mesh"] = 1
+
+# ----------------------------------------------------------------------------------------------
+# country roads as geometry: the planet's road network is cut into charts (flat tangent planes ~300 m
+# across); in each one the same street builder the cities use unions the carriageways, fillets the
+# junctions and adds sidewalks, markings and lamps. blender_city.py meshes the result on the terrain.
+# ----------------------------------------------------------------------------------------------
+print("country road surfaces...")
+from shapely.geometry import Polygon as _Pg, LineString as _LS
+from shapely.ops import unary_union as _uu2
+from shapely.prepared import prep as _prep2
+RS = np.array([p[:3] for r in LINES for p in r["pts"]])
+cent = [RS[0]]
+dmin = np.linalg.norm(RS - cent[0], axis=1) * R
+while dmin.max() > 290:
+    i_ = int(np.argmax(dmin))
+    cent.append(RS[i_])
+    dmin = np.minimum(dmin, np.linalg.norm(RS - RS[i_], axis=1) * R)
+cent = np.array(cent)
+ctree = cKDTree(cent * R)
+print(f"  {len(cent)} charts")
+ROADMESH = []
+NFILES = 6
+crng = random.Random(31)
+
+
+def circle_poly(c, d, rad, n=96):
+    """a circle of radius rad around direction d, as a polygon in the chart at c"""
+    return _Pg([logmap(c, offset(d, math.cos(a) * rad, math.sin(a) * rad)) for a in np.linspace(0, 2 * math.pi, n, endpoint=False)])
+
+
+for ci, c in enumerate(cent):
+    roads_, hsamp = [], []
+    for rd in LINES:
+        P_ = np.array([p[:3] for p in rd["pts"]])
+        near = np.linalg.norm(P_ - c, axis=1) * R < 520
+        if not near.any():
+            continue
+        k = 0
+        while k < len(P_):
+            if not near[k]:
+                k += 1
+                continue
+            j = k
+            while j + 1 < len(P_) and near[j + 1]:
+                j += 1
+            a_, b_ = max(0, k - 1), min(len(P_) - 1, j + 1)
+            if b_ > a_:
+                xz = [logmap(c, P_[q]) for q in range(a_, b_ + 1)]
+                ys_ = [rd["pts"][q][3] for q in range(a_, b_ + 1)]
+                roads_.append(dict(pts=xz, w=rd["w"], oneway=False, cls=rd["cls"]))
+                for (x0, z0), (x1, z1), y0, y1 in zip(xz[:-1], xz[1:], ys_[:-1], ys_[1:]):
+                    n_ = max(1, int(math.hypot(x1 - x0, z1 - z0)))
+                    for t_ in np.linspace(0, 1, n_, endpoint=False):
+                        hsamp.append((x0 + (x1 - x0) * t_, z0 + (z1 - z0) * t_, y0 + (y1 - y0) * t_))
+                hsamp.append((*xz[-1], ys_[-1]))
+            k = j + 1
+    if not roads_:
+        continue
+    # this chart's cell: nearer to c than to any other chart centre (bisector great circles, mapped exactly)
+    mine = np.linalg.norm(RS - c, axis=1) * R
+    own = ctree.query(RS * R)[1] == ci
+    rad = float(mine[own].max()) + 40 if own.any() else 0
+    if rad == 0:
+        continue
+    cell = _Pg([(math.cos(a) * rad, math.sin(a) * rad) for a in np.linspace(0, 2 * math.pi, 96, endpoint=False)])
+    for cj_, o in enumerate(cent):
+        dco = np.linalg.norm(o - c) * R
+        if cj_ == ci or dco > 2 * rad + 20:
+            continue
+        m = c + o
+        m /= np.linalg.norm(m)
+        bdir = np.cross(c - o, m)
+        bdir /= np.linalg.norm(bdir)
+        line = [logmap(c, math.cos(t_) * m + math.sin(t_) * bdir) for t_ in np.linspace(-0.6, 0.6, 61)]
+        ox, oz = logmap(c, o)
+        L_ = math.hypot(ox, oz)
+        back = [(x - ox / L_ * 3000, z - oz / L_ * 3000) for x, z in line[::-1]]
+        cell = cell.intersection(_Pg(line + back).buffer(0))
+    for cty in CITIES:
+        if np.linalg.norm(cty["d"] - c) * R < rad + cty["R"] + 60:
+            cell = cell.difference(circle_poly(c, cty["d"], cty["R"] + 50.0))
+    if cell.is_empty:
+        continue
+    cellb = cell.buffer(0.12)
+    cellp = _prep2(cellb)
+    extra = []
+    for fc in FORECOURTS:
+        if np.linalg.norm(fc[0] - c) * R < rad + 40:
+            extra.append(_Pg([logmap(c, q) for q in fc]).buffer(0))
+    for ap in APRONS:
+        if np.linalg.norm(ap[0] - c) * R < rad + 30:
+            extra.append(_Pg([logmap(c, q) for q in ap]).buffer(0))
+    # a turning circle at the end of every dead-end street
+    for rd in roads_:
+        if rd["cls"] != "side":
+            continue
+        for end, nb in ((rd["pts"][0], rd["pts"][1]), (rd["pts"][-1], rd["pts"][-2])):
+            if math.hypot(*end) > rad + 30:
+                continue
+            pe = Point(*end)
+            if sum(1 for o_ in roads_ if o_ is not rd and _LS(o_["pts"]).distance(pe) < o_["w"] / 2 + 2) == 0:
+                extra.append(pe.buffer(7.0, quad_segs=10))
+    S = Streets(roads_, [], None, crng, rural=True, extra=extra, urban=lambda p, c=c: zone_of(offset(c, float(p[0]), float(p[1]))) == "town")
+    white, yellow, zebra = S.markings()
+    lamps, lights, strees = S.props([])
+    H3 = np.array(hsamp)
+    htree = cKDTree(H3[:, :2])
+    yat = lambda x, z: float(H3[htree.query((x, z))[1], 2])
+    lamps = [[x, z, yaw, round(yat(x, z), 2)] for x, z, yaw in lamps if cellp.contains(Point(x, z))]
+    lights = [[x, z, yaw, l_, round(yat(x, z), 2)] for x, z, yaw, l_ in lights if cellp.contains(Point(x, z))]
+    for x, z in strees:
+        if cellp.contains(Point(x, z)):
+            TREES.append([*[round(float(v), 6) for v in offset(c, x, z)], 4, round(rng.uniform(0.8, 1.15), 2)])
+    # bridge spans whose middle lies in this cell
+    brs = []
+    for run in BR_RUNS:
+        seg = []
+        for k in range(len(run["pts"]) - 1):
+            (pa, ya, ga), (pb, yb, gb) = run["pts"][k], run["pts"][k + 1]
+            mid = pa + pb
+            mid /= np.linalg.norm(mid)
+            if ctree.query(mid * R)[1] == ci:
+                seg.append([*[round(v, 2) for v in logmap(c, pa)], round(ya, 2), round(ga, 2), *[round(v, 2) for v in logmap(c, pb)], round(yb, 2), round(gb, 2)])
+        if seg:
+            brs.append(dict(w=run["w"], segs=seg))
+    out = dict(chart=ci, d=[float(v) for v in c], pad=0.0, R=rad,
+               asphalt=to_json(S.asphalt.intersection(cellb)), blocks=[], medians=to_json(S.medians.intersection(cellb)), sidewalks=to_json(S.sidewalks.intersection(cellb)),
+               white=to_json(white.intersection(cellb), 3), yellow=to_json(yellow.intersection(cellb), 3), zebra=to_json(zebra.intersection(cellb), 3),
+               hs=[[round(float(v), 2) for v in h_] for h_ in hsamp], bridges=brs)
+    json.dump(out, open(os.path.join(ROOT, "out", f"rural_{ci}.json"), "w"))
+    ROADMESH.append(dict(chart=ci, d=[round(float(v), 6) for v in c], R=round(rad, 1), file=f"roads_{ci % NFILES}.glb", lamps=lamps, lights=lights))
+print(f"  {len(ROADMESH)} road charts, {sum(len(r_['lamps']) for r_ in ROADMESH)} lamps")
 
 # ----------------------------------------------------------------------------------------------
 # battle royale spawns: bosses, vehicles, the bunker tank, and the map image for the HUD
@@ -1141,7 +1604,7 @@ img[..., 1] = q & 255
 Image.fromarray(img).save(os.path.join(PUB, "heights.png"), optimize=True)
 pois = [dict(id=p[0], name=p[1], d=[round(float(v), 6) for v in d3(p[2], p[3])], lon=p[2], lat=p[3], r=p[4], tier=p[5], desc=p[6]) for p in POIS]
 world = dict(version=3, build=int(__import__('time').time()), R=R, N=N, hmin=HMIN, hmax=HMAX, faces=FACES, palette=[dict(c=c, k=k) for c, k in PALETTE], pois=pois,
-             roads=ROADS3, bridges=BRIDGES, junctions=JUNCTIONS, citymesh=CITYMESH, parts=PARTS, loot=LOOT, trees=TREES, bosses=BOSSES, vehicles=VEHICLES, gas=GAS,
+             roads=ROADS3, bridges=BRIDGES, junctions=JUNCTIONS, citymesh=CITYMESH, roadmesh=ROADMESH, parts=PARTS, loot=LOOT, trees=TREES, bosses=BOSSES, vehicles=VEHICLES, gas=GAS,
              lava=dict(d=[round(float(v), 6) for v in d3(58, 52)], y=round(G['RIM'] - 44, 2), r=70))
 with open(os.path.join(PUB, "planet.json"), "w") as f:
     json.dump(world, f, separators=(",", ":"))
