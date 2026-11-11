@@ -816,7 +816,9 @@ SIZE = dict(tower=lambda: (rng.uniform(22, 32), rng.uniform(20, 28)), office=lam
 # CityBuilder 3D kits (blender_citybuilder.py): solid landmark buildings that replace some generated ones
 _mp = os.path.join(PUB, "cb_manifest.json")
 KITS = json.load(open(_mp)) if os.path.exists(_mp) else []
-KITS = [m for m in KITS if m["w"] < 120 and m["d"] < 120 and m.get("tris", 0) <= 60000]
+# only the packs that convert cleanly: the Warzone, Soviet and Hong Kong models are several hundred thousand
+# triangles each, and automatic simplification leaves them torn and spiky
+KITS = [m for m in KITS if m["pack"] in ("metro", "industrial") and m["w"] < 120 and m["d"] < 120 and m.get("tris", 0) <= 60000]
 print(f"  kits: {len(KITS)} usable ({', '.join(sorted({m['pack'] for m in KITS}))})")
 
 

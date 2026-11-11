@@ -137,6 +137,8 @@ export class Game {
   mouseNdc = new THREE.Vector2();
   /** first-person view (V): mouse look with the pointer locked; third-person chase in vehicles and in the air */
   fp = false;
+  /** with fp on: false = through the droid's eyes, true = third person, camera behind the shoulder */
+  third = false;
   fpYaw = 0;
   fpPitch = 0;
   private fpKick = 0;
@@ -1288,12 +1290,20 @@ export class Game {
 
   /** V: switch between the top-down view and first person */
   toggleView() {
+    // V cycles: top-down -> first person -> third person -> top-down
+    if (this.fp && !this.third) {
+      this.third = true;
+      this.me.rig.root.visible = true;
+      this.hud.toast("Third person - V for top-down", 3);
+      return;
+    }
     this.fp = !this.fp;
+    this.third = false;
     if (this.fp) {
       this.fpYaw = this.me.yaw;
       this.fpPitch = 0;
       this.lockPointer();
-      this.hud.toast("First person - move the mouse to look, V switches back", 3);
+      this.hud.toast("First person - move the mouse to look, V for third person", 3);
     } else {
       if (document.pointerLockElement) document.exitPointerLock();
       this.me.rig.root.visible = true;
@@ -1304,7 +1314,7 @@ export class Game {
   /** first person through the droid's eyes: on foot only (vehicles and the drop use a chase camera) */
   fpEye() {
     const me = this.me;
-    return this.fp && this.phase === "live" && me.alive && !me.vehicle && !me.sky && !me.inPlane;
+    return this.fp && !this.third && this.phase === "live" && me.alive && !me.vehicle && !me.sky && !me.inPlane;
   }
 
   fpForward(out = new THREE.Vector3(), pitch = this.fpPitch + this.fpKick) {
@@ -1330,7 +1340,8 @@ export class Game {
     const me = this.me;
     if (this.fp) {
       const d = this.fpForward(_fd);
-      if (this.fpEye()) {
+      const onFoot = this.phase === "live" && me.alive && !me.vehicle && !me.sky && !me.inPlane;
+      if (this.fpEye() || (this.third && onFoot)) {
         // straight through the crosshair: the first wall, the ground or an enemy
         const o = _fo.copy(this.camera.position);
         let best = Math.min(450, this.col.raycast(o.x, o.y, o.z, d.x, d.y, d.z, 450).dist);
@@ -1897,7 +1908,7 @@ export class Game {
       const v = me.vehicle ? this.vehicles.get(me.vehicle) : null;
       const base = v ? v.pos : me.pos;
       const agl = me.pos.y - this.col.terrain(me.pos.x, me.pos.z);
-      let dist = 9;
+      let dist = this.third && !v && !me.sky && me.alive ? 5.2 : 9;
       if (me.sky && !me.glide) dist = 22 + Math.min(agl, 30000) * 0.006;
       else if (me.sky) dist = 22;
       else if (v) dist = v.cfg.kind === "air" ? 34 : v.type === "tank" || v.type === "truck" ? 20 : 13;
