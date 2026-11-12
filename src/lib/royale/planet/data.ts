@@ -25,7 +25,7 @@ export type Part = {
   ramps: number[][];
 };
 export type PlanetPoi = { id: string; name: string; d: [number, number, number]; lon: number; lat: number; r: number; tier: number; desc: string };
-export type PlanetRoad = { w: number; kind: string; pts: [number, number, number, number][]; bridge: number[]; mesh?: number };
+export type PlanetRoad = { w: number; kind: string; cls?: string; pts: [number, number, number, number][]; bridge: number[]; mesh?: number };
 export type PlanetData = {
   R: number; N: number; hmin: number; hmax: number;
   faces: [number[], number[], number[]][];
@@ -80,8 +80,18 @@ export class Planet {
     const i = Math.max(0, Math.min(N - 1, Math.floor(fi))), j = Math.max(0, Math.min(N - 1, Math.floor(fj)));
     const ti = Math.max(0, Math.min(1, fi - i)), tj = Math.max(0, Math.min(1, fj - j));
     const h = this.data.heights, o = f * M * M;
-    const a = h[o + i * M + j], b = h[o + i * M + j + 1], c = h[o + (i + 1) * M + j], e = h[o + (i + 1) * M + j + 1];
-    return (a * (1 - tj) + b * tj) * (1 - ti) + (c * (1 - tj) + e * tj) * ti;
+    // Catmull-Rom over the 4 x 4 samples around the point: the ground curves between samples instead of
+    // folding along the grid, so ridges, cliffs and the shoreline are rounded. Kept inside the range of the
+    // four nearest samples (plus a little), so a flat road bed or building plot stays flat.
+    const i0 = i > 0 ? i - 1 : 0, i2 = i + 1, i3 = i + 2 < M ? i + 2 : M - 1;
+    const j0 = j > 0 ? j - 1 : 0, j2 = j + 1, j3 = j + 2 < M ? j + 2 : M - 1;
+    const wj0 = ((-tj + 2) * tj - 1) * tj * 0.5, wj1 = ((3 * tj - 5) * tj * tj + 2) * 0.5, wj2 = ((-3 * tj + 4) * tj + 1) * tj * 0.5, wj3 = (tj - 1) * tj * tj * 0.5;
+    const wi0 = ((-ti + 2) * ti - 1) * ti * 0.5, wi1 = ((3 * ti - 5) * ti * ti + 2) * 0.5, wi2 = ((-3 * ti + 4) * ti + 1) * ti * 0.5, wi3 = (ti - 1) * ti * ti * 0.5;
+    const row = (r: number) => h[r + j0] * wj0 + h[r + j] * wj1 + h[r + j2] * wj2 + h[r + j3] * wj3;
+    const hv = row(o + i0 * M) * wi0 + row(o + i * M) * wi1 + row(o + i2 * M) * wi2 + row(o + i3 * M) * wi3;
+    const a = h[o + i * M + j], b = h[o + i * M + j2], c = h[o + i2 * M + j], e = h[o + i2 * M + j2];
+    const lo = Math.min(a, b, c, e), hi = Math.max(a, b, c, e), m = (hi - lo) * 0.12;
+    return hv < lo - m ? lo - m : hv > hi + m ? hi + m : hv;
   }
 
   /** surface point (world) along a direction */

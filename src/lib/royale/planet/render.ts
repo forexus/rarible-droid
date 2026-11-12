@@ -14,19 +14,6 @@ const CH = 32; // cells per chunk side (each face: N / CH chunks per side)
 
 type TChunk = { f: number; ci: number; cj: number; center: THREE.Vector3; mesh: THREE.Mesh; lod: number; geos: (THREE.BufferGeometry | null)[]; radius: number };
 
-function biome(h: number, slope: number, lat: number, jungle: number, c: THREE.Color) {
-  if (h < 2.4) return c.setRGB(0.86, 0.78, 0.58);
-  if (h > 330 || (h > 120 && Math.abs(lat) > 62)) return c.setRGB(0.92, 0.94, 0.96);
-  if (slope > 0.75 || h > 190) return c.setRGB(0.47, 0.44, 0.41);
-  const g = 0.78 + 0.1 * Math.sin(h * 0.1);
-  c.setRGB(0.42 * g + 0.04, 0.7 * g, 0.28 * g);
-  if (jungle > 0) c.lerp(_jc, Math.min(0.75, jungle));
-  if (slope > 0.45) c.lerp(_rc, (slope - 0.45) * 2.4);
-  return c;
-}
-const _jc = new THREE.Color(0.2, 0.48, 0.2);
-const _rc = new THREE.Color(0.47, 0.44, 0.41);
-
 export class PlanetTerrain {
   readonly group = new THREE.Group();
   private chunks: TChunk[] = [];
@@ -40,49 +27,110 @@ export class PlanetTerrain {
       const lo = (-72 * Math.PI) / 180, la = (12 * Math.PI) / 180;
       return new THREE.Vector3(Math.cos(la) * Math.sin(lo), Math.sin(la), Math.cos(la) * Math.cos(lo));
     })();
+    const loader = new THREE.TextureLoader();
+    const gtex = (name: string, srgb: boolean) => {
+      const t = loader.load(asset(`planet/tex/ground_${name}.webp`));
+      t.colorSpace = srgb ? THREE.SRGBColorSpace : THREE.NoColorSpace;
+      t.wrapS = t.wrapT = THREE.RepeatWrapping;
+      t.anisotropy = 8;
+      return t;
+    };
+    const names = ["grass", "soil", "rock", "sand"];
+    const gd = names.map((n) => gtex(n + "_d", false)), gn = names.map((n) => gtex(n + "_n", false));
     this.mat.onBeforeCompile = (s) => {
       s.uniforms.uR = { value: P.R };
       s.uniforms.uJ = { value: jd0 };
+      s.uniforms.tGD = { value: gd };
+      s.uniforms.tGN = { value: gn };
       s.vertexShader = s.vertexShader
         .replace("#include <common>", "#include <common>\nvarying vec3 vWP;\nvarying vec3 vWN;")
         .replace("#include <begin_vertex>", "#include <begin_vertex>\nvWP = (modelMatrix * vec4(transformed, 1.0)).xyz;\nvWN = normalize(mat3(modelMatrix) * normal);");
       s.fragmentShader = s.fragmentShader
-        .replace("#include <common>", "#include <common>\nvarying vec3 vWP;\nvarying vec3 vWN;\nuniform float uR;\nuniform vec3 uJ;\n" + NOISE_GLSL)
+        .replace("#include <common>", `#include <common>
+          varying vec3 vWP; varying vec3 vWN; uniform float uR; uniform vec3 uJ;
+          uniform sampler2D tGD[4]; uniform sampler2D tGN[4];
+          ${NOISE_GLSL}
+          vec3 gBW; vec3 gDx; vec3 gDy;
+          // one painted surface projected along the three world axes (the planet has no single "up")
+          vec4 triD(sampler2D t, float sc) {
+            return textureGrad(t, vWP.zy * sc, gDx.zy * sc, gDy.zy * sc) * gBW.x + textureGrad(t, vWP.xz * sc, gDx.xz * sc, gDy.xz * sc) * gBW.y + textureGrad(t, vWP.xy * sc, gDx.xy * sc, gDy.xy * sc) * gBW.z;
+          }
+          vec3 triN(sampler2D t, float sc) {
+            vec2 a = textureGrad(t, vWP.zy * sc, gDx.zy * sc, gDy.zy * sc).xy * 2.0 - 1.0;
+            vec2 b = textureGrad(t, vWP.xz * sc, gDx.xz * sc, gDy.xz * sc).xy * 2.0 - 1.0;
+            vec2 c = textureGrad(t, vWP.xy * sc, gDx.xy * sc, gDy.xy * sc).xy * 2.0 - 1.0;
+            return vec3(0.0, a.y, a.x) * gBW.x + vec3(b.x, 0.0, b.y) * gBW.y + vec3(c.x, c.y, 0.0) * gBW.z;
+          }`)
         .replace("#include <color_fragment>", `#include <color_fragment>
           vec3 tUp = normalize(vWP);
+          vec3 tGN0 = normalize(vWN);
           float tH = length(vWP) - uR;
-          float tSl = clamp(1.0 - dot(normalize(vWN), tUp), 0.0, 1.0);
+          float tSl = clamp(1.0 - dot(tGN0, tUp), 0.0, 1.0);
           vec3 tw = abs(tUp); tw /= (tw.x + tw.y + tw.z);
           #define TNO(sc) (rrNoise(vWP.xz * sc) * tw.y + rrNoise(vWP.xy * sc) * tw.z + rrNoise(vWP.yz * sc) * tw.x)
           #define TFB(sc) (rrFbm(vWP.xz * sc) * tw.y + rrFbm(vWP.xy * sc) * tw.z + rrFbm(vWP.yz * sc) * tw.x)
           float nL = TNO(0.011) * 0.65 + TNO(0.031) * 0.35;
           float nM = TFB(0.075);
           float nS = TNO(0.55);
-          float nF = TNO(2.6);
           float jungle = clamp(1.0 - acos(clamp(dot(tUp, uJ), -1.0, 1.0)) * uR / 650.0, 0.0, 1.0);
-          vec3 grass = mix(vec3(0.25, 0.49, 0.16), vec3(0.43, 0.63, 0.23), smoothstep(0.28, 0.72, nL));
-          grass = mix(grass, vec3(0.62, 0.60, 0.30), smoothstep(0.56, 0.82, nM) * 0.42);
-          grass = mix(grass, vec3(0.12, 0.38, 0.13), jungle * 0.7);
-          grass *= 0.84 + 0.30 * nS;
-          vec3 rock = mix(vec3(0.37, 0.35, 0.33), vec3(0.62, 0.58, 0.52), nM);
-          rock *= 0.88 + 0.16 * sin(tH * 0.85 + nL * 9.0);
-          rock *= 0.78 + 0.42 * nF;
-          vec3 dirt = vec3(0.47, 0.37, 0.25) * (0.80 + 0.40 * nS);
+          vec3 grass = mix(vec3(0.21, 0.40, 0.13), vec3(0.40, 0.55, 0.20), smoothstep(0.28, 0.72, nL));
+          grass = mix(grass, vec3(0.58, 0.55, 0.27), smoothstep(0.56, 0.82, nM) * 0.45);
+          grass = mix(grass, vec3(0.11, 0.33, 0.12), jungle * 0.7);
+          grass *= 0.88 + 0.24 * nS;
+          vec3 rock = mix(vec3(0.27, 0.27, 0.28), vec3(0.47, 0.45, 0.43), nM);
+          rock *= 0.90 + 0.14 * sin(tH * 0.85 + nL * 9.0);
+          vec3 dirt = vec3(0.44, 0.34, 0.23) * (0.84 + 0.32 * nS);
           float sl = tSl + (nM - 0.5) * 0.10;
-          vec3 tc = mix(grass, dirt, smoothstep(0.09, 0.19, sl) * 0.65);
-          tc = mix(tc, rock, smoothstep(0.15, 0.29, sl));
-          tc = mix(tc, rock, smoothstep(150.0, 205.0, tH + nL * 40.0));
+          float bh = tH + (nM - 0.5) * 1.3;
+          vec3 sand = mix(vec3(0.56, 0.48, 0.36), vec3(0.90, 0.82, 0.63), smoothstep(0.1, 1.4, bh));
+          // how much of each surface: x grass, y soil, z rock, w sand
+          vec4 gw = vec4(1.0, 0.0, 0.0, 0.0);
+          gw = mix(gw, vec4(0.0, 1.0, 0.0, 0.0), max(smoothstep(0.09, 0.19, sl) * 0.65, smoothstep(0.62, 0.9, nM) * 0.5 * (1.0 - jungle)));
+          gw = mix(gw, vec4(0.0, 0.0, 1.0, 0.0), smoothstep(0.15, 0.29, sl));
+          gw = mix(gw, vec4(0.0, 0.0, 1.0, 0.0), smoothstep(150.0, 205.0, tH + nL * 40.0));
+          gw = mix(gw, vec4(0.0, 0.0, 0.0, 1.0), max((1.0 - smoothstep(2.3, 4.4, bh)) * (1.0 - smoothstep(0.30, 0.52, sl) * 0.75), 1.0 - smoothstep(-2.0, -0.2, tH)));
+          // painted detail near the camera, a wider repeat of the same paint further out
+          float tDist = length(cameraPosition - vWP);
+          float tNear = 1.0 - smoothstep(70.0, 240.0, tDist);
+          float tFar = 1.0 - smoothstep(500.0, 1800.0, tDist);
+          gBW = pow(abs(tGN0), vec3(4.0)); gBW /= (gBW.x + gBW.y + gBW.z);
+          gDx = dFdx(vWP); gDy = dFdy(vWP);
+          vec4 gd0 = vec4(0.5), gd1 = vec4(0.5), gd2 = vec4(0.5), gd3 = vec4(0.5);
+          vec3 gf0 = vec3(0.5), gf1 = vec3(0.5), gf2 = vec3(0.5), gf3 = vec3(0.5);
+          vec3 gNrm = vec3(0.0);
+          if (gw.x > 0.004) { gf0 = triD(tGD[0], 0.043).rgb; if (tNear > 0.0) gd0 = triD(tGD[0], 0.333); }
+          if (gw.y > 0.004) { gf1 = triD(tGD[1], 0.051).rgb; if (tNear > 0.0) gd1 = triD(tGD[1], 0.333); }
+          if (gw.z > 0.004) { gf2 = triD(tGD[2], 0.021).rgb; if (tNear > 0.0) gd2 = triD(tGD[2], 0.167); }
+          if (gw.w > 0.004) { gf3 = triD(tGD[3], 0.037).rgb; if (tNear > 0.0) gd3 = triD(tGD[3], 0.4); }
+          // the taller surface wins where two meet: rock breaks through turf, sand fills the hollows
+          vec4 gh = gw * (vec4(gd0.a, gd1.a, gd2.a, gd3.a) * 1.6 * tNear + 0.35);
+          float ghm = max(max(gh.x, gh.y), max(gh.z, gh.w));
+          gh = max(gh - ghm + mix(0.6, 0.16, tNear), 0.0);
+          gw = gh / (gh.x + gh.y + gh.z + gh.w);
+          if (tNear > 0.0) {
+            if (gw.x > 0.004) gNrm += triN(tGN[0], 0.333) * gw.x * 0.9;
+            if (gw.y > 0.004) gNrm += triN(tGN[1], 0.333) * gw.y * 1.1;
+            if (gw.z > 0.004) gNrm += triN(tGN[2], 0.167) * gw.z * 2.2;
+            if (gw.w > 0.004) gNrm += triN(tGN[3], 0.4) * gw.w * 0.8;
+          }
+          #define GDET(n, f) (mix(vec3(0.5), n, tNear) * 2.0 * mix(vec3(0.5), f, tFar * 0.75) * 2.0)
+          vec3 tc = grass * GDET(gd0.rgb, gf0) * gw.x + dirt * GDET(gd1.rgb, gf1) * gw.y + rock * GDET(gd2.rgb, gf2) * gw.z + sand * GDET(gd3.rgb, gf3) * gw.w;
           float lat = abs(asin(clamp(tUp.y, -1.0, 1.0))) * 57.2958;
           float snowK = max(smoothstep(250.0, 300.0, tH + nM * 30.0), smoothstep(100.0, 130.0, tH + nM * 20.0) * smoothstep(58.0, 66.0, lat));
-          tc = mix(tc, vec3(0.93, 0.95, 0.98) * (0.94 + 0.08 * nS), snowK * (1.0 - smoothstep(0.34, 0.55, sl)));
-          float bh = tH + (nM - 0.5) * 1.3;
-          vec3 sand = mix(vec3(0.60, 0.52, 0.39), vec3(0.91, 0.83, 0.63), smoothstep(0.15, 1.5, bh));
-          sand *= (0.92 + 0.16 * nF) * (0.965 + 0.035 * sin((vWP.x + vWP.z + vWP.y) * 1.5 + nS * 6.0));
-          tc = mix(tc, sand, (1.0 - smoothstep(2.3, 4.4, bh)) * (1.0 - smoothstep(0.30, 0.52, sl) * 0.75));
-          tc = mix(tc, vec3(0.23, 0.36, 0.36), (1.0 - smoothstep(-7.0, -0.4, tH)) * 0.85);
-          diffuseColor.rgb = tc;`);
+          snowK *= 1.0 - smoothstep(0.34, 0.55, sl);
+          tc = mix(tc, vec3(0.93, 0.95, 0.98) * (0.94 + 0.08 * nS), snowK);
+          gNrm *= 1.0 - snowK * 0.8;
+          // wet sand at the waterline, darker and glossy; the sea bed fades to deep green
+          float tWet = (1.0 - smoothstep(0.05, 0.75, tH + (nS - 0.5) * 0.35)) * gw.w;
+          tc *= 1.0 - tWet * 0.38;
+          tc = mix(tc, vec3(0.20, 0.33, 0.33), (1.0 - smoothstep(-7.0, -0.6, tH)) * 0.85);
+          diffuseColor.rgb = tc;`)
+        .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+          roughnessFactor = mix(mix(0.95, 0.84, gw.z), 0.3, tWet * 0.8);`)
+        .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+          normal = normalize((viewMatrix * vec4(normalize(tGN0 + gNrm * tNear), 0.0)).xyz);`);
     };
-    this.mat.customProgramCacheKey = () => "planetTerrain2";
+    this.mat.customProgramCacheKey = () => "planetTerrain3";
     const n = P.N / CH;
     const c = new THREE.Vector3();
     for (let f = 0; f < 6; f++)
@@ -95,7 +143,7 @@ export class PlanetTerrain {
           mesh.castShadow = false;
           mesh.frustumCulled = true;
           this.group.add(mesh);
-          this.chunks.push({ f, ci, cj, center, mesh, lod: -1, geos: [null, null, null], radius: (CH * 2 * Math.PI * P.R) / 4 / P.N });
+          this.chunks.push({ f, ci, cj, center, mesh, lod: -1, geos: [null, null, null, null], radius: (CH * 2 * Math.PI * P.R) / 4 / P.N });
         }
   }
 
@@ -108,24 +156,15 @@ export class PlanetTerrain {
   private build(ch: TChunk, step: number) {
     const P = this.P;
     const n = CH / step + 1;
-    const pos: number[] = [], nor: number[] = [], col: number[] = [], idx: number[] = [];
+    const pos: number[] = [], nor: number[] = [], idx: number[] = [];
     const d = new THREE.Vector3(), p = new THREE.Vector3(), q = new THREE.Vector3(), r = new THREE.Vector3(), nn = new THREE.Vector3();
-    const color = new THREE.Color();
-    const jungleD = new THREE.Vector3().setFromSphericalCoords(1, 0, 0);
-    void jungleD;
-    const jd = (() => {
-      const lo = (-72 * Math.PI) / 180, la = (12 * Math.PI) / 180;
-      return new THREE.Vector3(Math.cos(la) * Math.sin(lo), Math.sin(la), Math.cos(la) * Math.cos(lo));
-    })();
-    const eps = 0.6;
-    const grid: THREE.Vector3[] = [];
+    const eps = Math.min(0.6, step * 0.5);
     for (let a = 0; a < n; a++)
       for (let b = 0; b < n; b++) {
         const i = ch.ci * CH + a * step, j = ch.cj * CH + b * step;
         this.dirAt(ch.f, i, j, d);
         const h = P.height(d);
         p.copy(d).multiplyScalar(P.R + h);
-        grid.push(p.clone());
         // normal from neighbouring samples (half a cell away)
         this.dirAt(ch.f, i + eps, j, q);
         q.multiplyScalar(P.R + P.height(q));
@@ -135,11 +174,6 @@ export class PlanetTerrain {
         if (nn.dot(d) < 0) nn.negate();
         pos.push(p.x, p.y, p.z);
         nor.push(nn.x, nn.y, nn.z);
-        const slope = Math.sqrt(Math.max(0, 1 - nn.dot(d) ** 2)) / Math.max(0.2, nn.dot(d));
-        const lat = (Math.asin(d.y) * 180) / Math.PI;
-        const jungle = Math.max(0, 1 - (Math.acos(Math.max(-1, Math.min(1, d.dot(jd)))) * P.R) / 650);
-        biome(h, slope, lat, jungle, color);
-        col.push(color.r, color.g, color.b);
       }
     for (let a = 0; a < n - 1; a++)
       for (let b = 0; b < n - 1; b++) {
@@ -154,10 +188,9 @@ export class PlanetTerrain {
         const base = pos.length / 3;
         for (const ii of [i0, i1]) {
           const v = new THREE.Vector3(pos[ii * 3], pos[ii * 3 + 1], pos[ii * 3 + 2]);
-          v.multiplyScalar(1 - 5 / v.length());
+          v.multiplyScalar(1 - Math.min(5, 1.5 + step * 2) / v.length());
           pos.push(v.x, v.y, v.z);
           nor.push(nor[ii * 3], nor[ii * 3 + 1], nor[ii * 3 + 2]);
-          col.push(col[ii * 3], col[ii * 3 + 1], col[ii * 3 + 2]);
         }
         idx.push(i0, base, i1, i1, base, base + 1, i0, i1, base, i1, base + 1, base);
       }
@@ -173,7 +206,6 @@ export class PlanetTerrain {
     const g = new THREE.BufferGeometry();
     g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
     g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute("color", new THREE.Float32BufferAttribute(col, 3));
     g.setIndex(idx);
     g.computeBoundingSphere();
     return g;
@@ -182,12 +214,17 @@ export class PlanetTerrain {
   update(cam: THREE.Vector3, player: THREE.Vector3) {
     for (const c of this.chunks) {
       const d = c.center.distanceTo(player) - c.radius;
-      const lod = d < 420 ? 0 : d < 1600 ? 1 : 2;
+      // a quarter-cell mesh right around the player (1.3 m), dropped again once they move on
+      const lod = d < (c.lod === 0 ? 110 : 70) ? 0 : d < 420 ? 1 : d < 1600 ? 2 : 3;
       if (lod !== c.lod) {
-        const step = [1, 4, 16][lod];
+        const step = [0.25, 1, 4, 16][lod];
         let g = c.geos[lod];
         if (!g) g = c.geos[lod] = this.build(c, step);
         c.mesh.geometry = g;
+        if (c.lod === 0 && c.geos[0]) {
+          c.geos[0].dispose();
+          c.geos[0] = null;
+        }
         c.lod = lod;
       }
     }
@@ -197,38 +234,64 @@ export class PlanetTerrain {
   /** build every chunk at low detail up front so the planet is complete from orbit */
   prebuild() {
     for (const c of this.chunks) {
-      c.geos[2] = this.build(c, 16);
-      c.mesh.geometry = c.geos[2];
-      c.lod = 2;
+      c.geos[3] = this.build(c, 16);
+      c.mesh.geometry = c.geos[3];
+      c.lod = 3;
     }
   }
 }
 
 // ------------------------------------------------------------------------------------------------
+/** the height map as one texture (six faces in a 3 x 2 sheet), so shaders can ask how deep the water is at any pixel */
+export function heightTexture(P: Planet) {
+  const M = P.M, W = M * 3, H = M * 2;
+  const data = new Uint16Array(W * H);
+  const src = P.data.heights;
+  for (let f = 0; f < 6; f++) {
+    const ox = (f % 3) * M, oy = Math.floor(f / 3) * M, o = f * M * M;
+    for (let i = 0; i < M; i++) for (let j = 0; j < M; j++) data[(oy + i) * W + ox + j] = THREE.DataUtils.toHalfFloat(src[o + i * M + j]);
+  }
+  const t = new THREE.DataTexture(data, W, H, THREE.RedFormat, THREE.HalfFloatType);
+  t.magFilter = t.minFilter = THREE.LinearFilter;
+  t.needsUpdate = true;
+  return t;
+}
+
 export function waterSphere(P: Planet) {
   const g = new THREE.SphereGeometry(P.R, 360, 180);
-  const pos = g.getAttribute("position");
-  const depth = new Float32Array(pos.count);
-  const d = new THREE.Vector3();
-  for (let i = 0; i < pos.count; i++) {
-    d.fromBufferAttribute(pos, i).normalize();
-    depth[i] = Math.max(0, -P.height(d));
-  }
-  g.setAttribute("aDepth", new THREE.BufferAttribute(depth, 1));
   const mat = new THREE.ShaderMaterial({
     transparent: true,
-    uniforms: { uTime: shared.time, uSun: { value: new THREE.Vector3().copy(SUN_DIR) } },
+    uniforms: {
+      uTime: shared.time, uSun: { value: new THREE.Vector3().copy(SUN_DIR) }, tH: { value: heightTexture(P) }, uN: { value: P.N },
+      uFn: { value: P.faces.map((f) => f.n) }, uFu: { value: P.faces.map((f) => f.u) }, uFv: { value: P.faces.map((f) => f.v) },
+    },
     vertexShader: /* glsl */ `
-      attribute float aDepth; varying float vDepth; varying vec3 vW; varying vec3 vN;
-      void main(){ vDepth = aDepth; vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normalize(w.xyz); gl_Position = projectionMatrix * viewMatrix * w; }`,
+      varying vec3 vW; varying vec3 vN;
+      void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normalize(w.xyz); gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */ `
-      uniform float uTime; uniform vec3 uSun; varying float vDepth; varying vec3 vW; varying vec3 vN;
+      uniform float uTime; uniform vec3 uSun; uniform sampler2D tH; uniform float uN; uniform vec3 uFn[6]; uniform vec3 uFu[6]; uniform vec3 uFv[6];
+      varying vec3 vW; varying vec3 vN;
       float h3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
       float n3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
         return mix(mix(mix(h3(i), h3(i+vec3(1,0,0)), f.x), mix(h3(i+vec3(0,1,0)), h3(i+vec3(1,1,0)), f.x), f.y),
                    mix(mix(h3(i+vec3(0,0,1)), h3(i+vec3(1,0,1)), f.x), mix(h3(i+vec3(0,1,1)), h3(i+vec3(1,1,1)), f.x), f.y), f.z); }
+      // terrain height under this pixel, read from the height map
+      float ground(vec3 d){
+        vec3 a = abs(d);
+        int f = (a.x >= a.y && a.x >= a.z) ? (d.x > 0.0 ? 0 : 1) : (a.y >= a.z ? (d.y > 0.0 ? 2 : 3) : (d.z > 0.0 ? 4 : 5));
+        float t = dot(d, uFn[f]);
+        vec2 q = (vec2(dot(d, uFu[f]), dot(d, uFv[f])) / t + 1.0) * 0.5 * uN + 0.5;
+        float M = uN + 1.0;
+        return texture2D(tH, (q + vec2(float(f - (f / 3) * 3), float(f / 3)) * M) / vec2(M * 3.0, M * 2.0)).r;
+      }
       void main(){
         vec3 up = normalize(vN);
+        float fn = n3(vW * 0.7 + uTime * 0.3);
+        float fn2 = n3(vW * 0.09 + vec3(0.0, uTime * 0.05, 0.0));
+        // the sea breathes: the waterline runs up the sand and drains back
+        float surge = 0.07 + 0.11 * sin(uTime * 0.9 + fn2 * 9.0) + 0.05 * (fn - 0.5);
+        float depth = surge - ground(up);
+        if (depth < 0.0) discard;
         vec3 p = vW * 0.12 + vec3(uTime * 0.25, uTime * 0.1, -uTime * 0.2);
         float e = 0.6;
         float a0 = n3(p), ax = n3(p + vec3(e,0,0)), ay = n3(p + vec3(0,e,0)), az = n3(p + vec3(0,0,e));
@@ -236,23 +299,28 @@ export function waterSphere(P: Planet) {
         vec3 p2 = vW * 0.5 - vec3(uTime * 0.6, 0.0, uTime * 0.45);
         float b0 = n3(p2);
         vec3 g2 = vec3(n3(p2 + vec3(e,0,0)) - b0, n3(p2 + vec3(0,e,0)) - b0, n3(p2 + vec3(0,0,e)) - b0);
-        vec3 n = normalize(up - (g - up * dot(g, up)) * 1.2 - (g2 - up * dot(g2, up)) * 0.5);
+        float calm = smoothstep(0.0, 2.5, depth);
+        vec3 n = normalize(up - ((g - up * dot(g, up)) * 1.2 + (g2 - up * dot(g2, up)) * 0.5) * mix(0.25, 1.0, calm));
         vec3 v = normalize(cameraPosition - vW);
-        vec3 shallow = vec3(0.13, 0.6, 0.6), mid = vec3(0.02, 0.27, 0.37), deep = vec3(0.008, 0.075, 0.13), sand = vec3(0.86, 0.8, 0.62);
-        vec3 body = mix(mix(sand, shallow, smoothstep(0.0, 1.6, vDepth)), mid, smoothstep(1.5, 9.0, vDepth));
-        body = mix(body, deep, smoothstep(8.0, 30.0, vDepth));
+        vec3 shallow = vec3(0.10, 0.56, 0.55), mid = vec3(0.02, 0.27, 0.37), deep = vec3(0.008, 0.075, 0.13);
+        vec3 body = mix(shallow, mid, smoothstep(1.2, 9.0, depth));
+        body = mix(body, deep, smoothstep(8.0, 30.0, depth));
         body *= 0.75 + 0.4 * max(dot(n, normalize(uSun + up * 1.2)), 0.0);
         float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
         vec3 sky = mix(vec3(0.9, 0.82, 0.72), vec3(0.3, 0.55, 0.7), max(dot(reflect(-v, n), up), 0.0));
         vec3 col = mix(body, sky, clamp(fres * 1.1, 0.0, 0.9));
         vec3 hv = normalize(uSun + v);
         col += vec3(1.0, 0.86, 0.62) * pow(max(dot(n, hv), 0.0), 400.0) * 5.0;
-        float fn = n3(vW * 0.7 + uTime * 0.3);
-        float band = sin(vDepth * 3.0 - uTime * 1.6 + fn * 2.0) * 0.5 + 0.5;
-        float foam = smoothstep(0.65, 0.95, band) * (1.0 - smoothstep(0.3, 2.8, vDepth)) * smoothstep(0.3, 0.5, fn);
-        foam = max(foam, 1.0 - smoothstep(0.0, 0.6, vDepth));
+        // surf: rollers that break as the water shoals, the wash they leave, and a lace edge at the waterline
+        float lace = n3(vW * 2.3 + vec3(uTime * 0.2, 0.0, -uTime * 0.15));
+        float band = sin(depth * 3.4 + uTime * 1.5 + fn * 2.4) * 0.5 + 0.5;
+        float foam = smoothstep(0.72, 0.97, band) * (1.0 - smoothstep(0.25, 2.6, depth)) * smoothstep(0.25, 0.55, fn);
+        foam = max(foam, (1.0 - smoothstep(0.0, 1.3, depth)) * smoothstep(0.42, 0.72, lace * (0.6 + 0.4 * fn)) * 0.8);
+        foam = max(foam, (1.0 - smoothstep(0.02, 0.16, depth)) * smoothstep(0.2, 0.5, lace));
         col = mix(col, vec3(0.95, 0.97, 0.96), foam);
-        float alpha = max(mix(0.55, 0.96, smoothstep(0.3, 7.0, vDepth)), max(foam * 0.95, fres * 0.9));
+        // clear over the sand at the edge, opaque where it is deep
+        float alpha = mix(0.0, 0.96, smoothstep(0.0, 5.5, depth) * 0.72 + smoothstep(0.0, 0.5, depth) * 0.28);
+        alpha = max(alpha, max(foam * 0.92, fres * 0.9 * smoothstep(0.0, 0.3, depth)));
         gl_FragColor = vec4(col, alpha);
       }`,
   });

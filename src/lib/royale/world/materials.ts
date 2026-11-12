@@ -63,6 +63,12 @@ export function stylized(p: THREE.MeshStandardMaterialParameters & { gradientMap
   return new THREE.MeshStandardMaterial({ roughness: 0.86, metalness: 0, ...rest });
 }
 
+// Aerial haze: linear fog reads as a wall; this thickens gently from the near distance and never fully hides the far hills.
+THREE.ShaderChunk.fog_fragment = THREE.ShaderChunk.fog_fragment.replace(
+  "float fogFactor = smoothstep( fogNear, fogFar, vFogDepth );",
+  "float fogT = clamp( ( vFogDepth - fogNear ) / ( fogFar - fogNear ), 0.0, 1.0 ); float fogFactor = ( 1.0 - exp( - fogT * 1.7 ) ) * 1.1;",
+);
+
 /** world-space value-noise helpers injected into shaders */
 export const NOISE_GLSL = `
 float rrHash(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p+45.32); return fract(p.x*p.y); }

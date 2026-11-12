@@ -5,7 +5,7 @@ import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { asset, loadModel, packed } from "../assets";
-import { cutMaterial } from "../world/materials";
+import { cutMaterial, NOISE_GLSL } from "../world/materials";
 import { Frame, type Planet } from "./data";
 
 const TEX = (n: string) => asset(`planet/tex/${n}.webp`);
@@ -25,6 +25,57 @@ function maskedTint(m: THREE.MeshStandardMaterial) {
   };
   m.customProgramCacheKey = () => "maskedTint";
   return m;
+}
+
+/**
+ * Years of traffic on top of the painted asphalt: sun-bleached and fresh sections, cut-out repair patches with
+ * tarred edges, long cracks and crazed areas, sealed cracks, oil spots, and puddles that mirror the sky.
+ * All of it is drawn from the surface position in metres, so no two stretches of road look the same.
+ */
+function wornAsphalt(m: THREE.MeshStandardMaterial) {
+  m.onBeforeCompile = (s) => {
+    s.fragmentShader = s.fragmentShader
+      .replace("#include <common>", `#include <common>\n${NOISE_GLSL}\nfloat aWet; float aFlat;`)
+      .replace("#include <color_fragment>", `#include <color_fragment>
+        vec2 rp = vMapUv * 12.0;
+        float aNear = 1.0 - smoothstep(70.0, 190.0, length(vViewPosition));
+        float aw = rrFbm(rp * 0.021 + 3.7);
+        float aAge = smoothstep(0.38, 0.66, aw);
+        vec3 ac = diffuseColor.rgb * mix(1.9, 3.3, aAge) * (0.93 + 0.14 * rrNoise(rp * 0.6));
+        ac = mix(ac, ac * vec3(1.05, 1.0, 0.93), aAge * 0.6);
+        // repair patches: newer, darker, with a tar line around the cut
+        vec2 pq = rp / vec2(6.3, 2.9) + vec2(rrNoise(rp * 0.013) * 3.0, 0.0);
+        vec2 pc = floor(pq), pf = fract(pq);
+        float ph = rrHash(pc + 17.0);
+        vec2 pin = vec2(0.08 + 0.22 * rrHash(pc + 3.0), 0.10 + 0.2 * rrHash(pc + 9.0));
+        vec2 pe = min(pf - pin, 1.0 - pin - pf);
+        float pd = min(pe.x * 6.3, pe.y * 2.9);
+        float patchK = step(0.84, ph) * smoothstep(0.0, 0.03, pd);
+        float tarK = step(0.84, ph) * (1.0 - smoothstep(0.03, 0.09, abs(pd)));
+        ac = mix(ac, diffuseColor.rgb * 1.35, patchK * 0.85);
+        // cracks: long wandering ones everywhere, crazing where the surface is old
+        float c1 = abs(rrFbm(rp * 0.16 + 5.1) - 0.5);
+        float c2 = abs(rrFbm(rp * 0.9 + 1.3) - 0.5);
+        float crack = (1.0 - smoothstep(0.0, 0.006, c1)) * 0.9 + (1.0 - smoothstep(0.0, 0.016, c2)) * smoothstep(0.55, 0.8, aw) * 0.75;
+        crack *= (1.0 - patchK) * aNear;
+        // older cracks were poured with bitumen: wider, black, a little glossy
+        float seal = (1.0 - smoothstep(0.004, 0.011, abs(rrFbm(rp * 0.07 + 11.0) - 0.47))) * step(0.5, rrNoise(rp * 0.012 + 2.0));
+        float oil = smoothstep(0.74, 0.86, rrFbm(rp * 0.33 + 8.0)) * 0.5;
+        ac *= 1.0 - 0.62 * min(1.0, crack);
+        ac = mix(ac, vec3(0.012), max(max(seal, tarK) * 0.88, oil * 0.5) * mix(0.5, 1.0, aNear));
+        // puddles lie in the low spots of the old sections
+        float pud = smoothstep(0.60, 0.66, rrFbm(rp * 0.075 + 4.7)) * smoothstep(0.52, 0.62, rrNoise(rp * 0.017 + 9.0));
+        aWet = pud;
+        aFlat = max(pud, max(seal, tarK) * 0.6);
+        ac = mix(ac, ac * 0.42, pud * 0.9);
+        diffuseColor.rgb = ac;`)
+      .replace("#include <roughnessmap_fragment>", `#include <roughnessmap_fragment>
+        roughnessFactor = mix(roughnessFactor, 0.34, aFlat * 0.8);
+        roughnessFactor = mix(roughnessFactor, 0.03, aWet);`)
+      .replace("#include <normal_fragment_maps>", `#include <normal_fragment_maps>
+        normal = normalize(mix(normal, nonPerturbedNormal, aWet));`);
+  };
+  m.customProgramCacheKey = () => "wornAsphalt1";
 }
 
 function makeMaterials(aniso: number) {
@@ -64,6 +115,7 @@ function makeMaterials(aniso: number) {
     glass: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.05, metalness: 0.8 }),
     wood: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }),
   };
+  wornAsphalt(mats.asphalt as THREE.MeshStandardMaterial);
   const glow = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: "#ffffff", emissiveIntensity: 1.6 });
   glow.onBeforeCompile = (s) => {
     s.fragmentShader = s.fragmentShader.replace("#include <emissivemap_fragment>", "totalEmissiveRadiance *= vColor.rgb;");

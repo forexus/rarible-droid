@@ -20,6 +20,8 @@ import type { VehicleType } from "../world/world";
 import { CityMeshes } from "./citymesh";
 import { Frame, loadPlanet, type Planet } from "./data";
 import { Patch } from "./patch";
+import { PlanetGrass } from "./grass";
+import { TyreMarks } from "./skids";
 import { atmosphere, PlanetParts, PlanetTerrain, PlanetTrees, roadsMesh, waterSphere } from "./render";
 import { PlanetZone, walk } from "./zone";
 
@@ -43,6 +45,8 @@ export class PlanetRoyale extends Game {
   trees!: PlanetTrees;
   cityMesh: CityMeshes | null = null;
   pwater!: ReturnType<typeof waterSphere>;
+  pgrass!: PlanetGrass;
+  skids!: TyreMarks;
   atmo!: THREE.Mesh;
   openDoors = new Set<number>();
   farBots = new Map<string, Far>();
@@ -73,7 +77,7 @@ export class PlanetRoyale extends Game {
     const r = (this.renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" }));
     r.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
     r.shadowMap.enabled = true;
-    r.shadowMap.type = THREE.PCFSoftShadowMap;
+    r.shadowMap.type = THREE.PCFShadowMap; // filtered with the light's radius: a soft penumbra instead of a hard edge
     r.toneMapping = THREE.ACESFilmicToneMapping;
     r.outputColorSpace = THREE.SRGBColorSpace;
     r.domElement.style.cssText = "position:absolute;inset:0;width:100%;height:100%;display:block";
@@ -101,9 +105,14 @@ export class PlanetRoyale extends Game {
     await tick();
     this.trees = new PlanetTrees(P);
     this.scene.add(this.trees.group);
+    this.pgrass = new PlanetGrass(P);
+    this.skids = new TyreMarks(P);
+    this.scene.add(this.pgrass.group, this.skids.group);
     this.sky = new Sky(this.scene, r, [], { clouds: false });
     this.scene.add(this.sky.group);
-    this.scene.fog = new THREE.Fog(SKY.fog, 400, 3000);
+    // distance haze, warmed toward the horizon colour so far hills sink into the sky
+    this.scene.fog = new THREE.Fog(SKY.fog.clone().lerp(SKY.horizon, 0.4), 90, 3000);
+    this.sky.sun.shadow.radius = 3.4;
     const start = P.data.pois.find((p) => p.id === "city") ?? P.data.pois[0];
     this.setBubble(new THREE.Vector3(start.d[0], start.d[1], start.d[2]).normalize());
     this.setupPost();
@@ -496,6 +505,7 @@ export class PlanetRoyale extends Game {
     this.up.copy(this.meW).normalize();
     const camW = this.renderCam.position;
     const alt = camW.length() - P.R;
+    this.pgrass.update(dt, this.meW, this.phase === "select" || this.me.sky ? 1e6 : camW.distanceTo(this.meW) > 400 ? 1e6 : 0);
     this.visT -= dt;
     if (this.visT <= 0) {
       this.visT = 0.25;
@@ -503,6 +513,7 @@ export class PlanetRoyale extends Game {
       this.parts.update(this.meW, Math.min(2200, 700 + alt * 2));
       this.cityMesh?.update(camW, Math.min(2600, 900 + alt * 2));
       this.trees.update(this.meW, Math.min(1600, 450 + alt * 2));
+      this.skids.update(this.meW);
       if (this.loot) this.loot.update(this.me.pos, this.t);
       this.streamVehicles();
       if (this.takenQueue.length && this.net.isHost()) {
@@ -564,7 +575,7 @@ export class PlanetRoyale extends Game {
     this.pwater.mat.uniforms.uSun.value.copy(sunW);
     (this.atmo.material as THREE.ShaderMaterial).uniforms.uFade.value = THREE.MathUtils.smoothstep(alt, 800, 4000);
     const fog = this.scene.fog as THREE.Fog;
-    fog.near = 400 + alt * 2;
+    fog.near = 90 + alt * 2.5;
     fog.far = 2600 + alt * 6;
   }
 
