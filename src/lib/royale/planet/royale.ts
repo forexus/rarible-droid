@@ -399,7 +399,9 @@ export class PlanetRoyale extends Game {
     for (const b of this.bosses.values()) {
       if (this.geo(this.worldDir(b.a.pos, d)) < FAR_OUT) b.update(api, dt);
     }
-    // bots out on the globe skirmish when they meet
+    // bots out on the globe skirmish when they meet; in a full 250 lobby each one meets far more rivals,
+    // so the exchanges are gentler and the field thins at the usual pace instead of collapsing in the first minute
+    const farK = 0.2 * Math.min(1, 60 / Math.max(1, this.opts.bots));
     const fars = [...this.farBots.entries()].map(([id, f]) => ({ a: this.actors.get(id)!, f })).filter((x) => x.a?.alive && x.a.weapon && this.t >= x.f.landAt);
     const wp = fars.map((x) => this.F.toWorld(x.a.pos.x, x.a.pos.y, x.a.pos.z, new THREE.Vector3()));
     for (let i = 0; i < fars.length; i++)
@@ -408,8 +410,8 @@ export class PlanetRoyale extends Game {
         const A = fars[i].a, B = fars[j].a;
         const dpsA = (A.weapon!.damage * def(A.weapon!.def).pellets * A.weapon!.rpm) / 60;
         const dpsB = (B.weapon!.damage * def(B.weapon!.def).pellets * B.weapon!.rpm) / 60;
-        if (Math.random() < 0.5) this.applyDamage(B, dpsA * dt * 0.2, false, A.id, A.weapon!.def);
-        else this.applyDamage(A, dpsB * dt * 0.2, false, B.id, B.weapon!.def);
+        if (Math.random() < 0.5) this.applyDamage(B, dpsA * dt * farK, false, A.id, A.weapon!.def);
+        else this.applyDamage(A, dpsB * dt * farK, false, B.id, B.weapon!.def);
       }
     this.totalPlayers = Math.max(this.totalPlayers, this.countAlive());
   }

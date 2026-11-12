@@ -60,7 +60,7 @@ function Logo() {
 function Page() {
   useFonts();
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [bots, setBots] = useState(49);
+  const [bots, setBots] = useState(249);
   const [mode, setMode] = useState<null | "solo" | "online">(null);
   const [name, setName] = useState("");
   const [panel, setPanel] = useState<null | "arsenal" | "controls">(null);
@@ -97,7 +97,7 @@ function Page() {
 
         <main className="relative flex min-h-[calc(100dvh-110px)] flex-col justify-end px-6 pb-10 sm:px-10">
           <div className="max-w-[640px]">
-            <p className={SP}>60 droids. One volcanic island.</p>
+            <p className={SP}>250 droids. One planet.</p>
             <h1 className="mt-3 text-[64px] leading-[0.86] sm:text-[96px]" style={{ ...H, textShadow: "0 4px 0 rgba(0,0,0,.35)" }}>
               One island.<br />One droid standing.
             </h1>
@@ -117,7 +117,7 @@ function Page() {
                 </label>
                 <label className="block w-36">
                   <span className={SP}>Bots · {bots}</span>
-                  <input type="range" min={5} max={59} value={bots} onChange={(e) => setBots(+e.target.value)} className="mt-3 w-full accent-[#fbf000]" />
+                  <input type="range" min={5} max={249} value={bots} onChange={(e) => setBots(+e.target.value)} className="mt-3 w-full accent-[#fbf000]" />
                 </label>
               </div>
               <button
@@ -283,7 +283,7 @@ function GameView({ online, bots, name, onClose }: { online: boolean; bots: numb
           <div className="absolute inset-0" style={{ background: "linear-gradient(0deg, rgba(12,25,25,.95) 0%, rgba(12,25,25,.2) 50%, rgba(12,25,25,0) 70%)" }} />
           <div className="absolute left-8 top-6 sm:left-12"><Logo /></div>
           <div className="absolute bottom-8 left-8 right-8 sm:left-12 sm:right-[480px]">
-            <div className="flex items-center gap-4"><span className="h-px w-12 bg-white/50" /><p className={SP}>Battle royale · 60 droids</p></div>
+            <div className="flex items-center gap-4"><span className="h-px w-12 bg-white/50" /><p className={SP}>Battle royale · 250 droids</p></div>
             <h2 className="mt-4 text-[64px] leading-none sm:text-[104px]" style={{ ...H, textShadow: "0 4px 0 rgba(0,0,0,.35)" }}>The drop awaits.</h2>
             <p className="mt-2 text-base font-extrabold uppercase tracking-[0.3em]">{loading.label}</p>
             <div className="mt-6 flex items-end justify-end"><span className="text-2xl" style={{ ...H, color: LIME }}>{Math.round(loading.p * 100)}%</span></div>
