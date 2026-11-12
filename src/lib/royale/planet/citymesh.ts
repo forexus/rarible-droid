@@ -74,6 +74,8 @@ function makeMaterials(aniso: number) {
   mats.sign = sign;
   // buildings open up around the player (look-through circle, roofs off indoors); streets never cut
   for (const k of ["facade", "trim", "gravel", "tile", "roofmetal", "awning", "metal", "glass", "wood", "glow", "sign"]) cutMaterial(mats[k] as THREE.MeshStandardMaterial);
+  // seen from inside (first person) a floor slab is the ceiling of the room below and the roof closes the top storey
+  for (const k of ["facade", "trim", "gravel", "tile", "roofmetal", "wood", "metal"]) mats[k].side = THREE.DoubleSide;
   // streets sit a few cm above the flat city pad: a depth bias keeps them on top at any distance
   for (const k of ["asphalt", "paver", "curb", "grass"]) Object.assign(mats[k], { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -40 });
   Object.assign(mats.paint, { polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -60 });

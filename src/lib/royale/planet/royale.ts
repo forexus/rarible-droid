@@ -610,6 +610,7 @@ export class PlanetRoyale extends Game {
     if (this.fp) {
       cut.uPlayer.value.set(1e7, 1e7, 1e7);
       cut.uIndoor.value = 0;
+      cut.uCutK.value = 0; // no see-through tube toward the camera either: roofs and ceilings stay solid
     }
   }
 

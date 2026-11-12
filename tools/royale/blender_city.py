@@ -858,6 +858,20 @@ if __name__ == "__main__":
             p = P["parts"][i]
             b = Building(i, p)
             mb = b.build()
+            # the inside, for first person: every floor slab and stair of the collision model becomes real geometry
+            # (the floor of one storey is the ceiling of the one below)
+            FLOORC, STAIRC = (0.62, 0.61, 0.58, 1.0), (0.5, 0.49, 0.47, 1.0)
+            for bx in p.get("boxes", []):
+                if bx[4] <= 0.7 and bx[3] > 0.25 and bx[5] > 0.25:
+                    mb.box((bx[0], bx[1], bx[2]), (1, 0, 0), (0, 1, 0), (0, 0, 1), bx[3], bx[4], bx[5], "trim", FLOORC if min(bx[3], bx[5]) > 1.6 else STAIRC, 3.0)
+            for rp in p.get("ramps", []):
+                ax_, ay_, az_, bx_, by_, bz_, wd = rp[:7]
+                dx_, dy_, dz_ = bx_ - ax_, by_ - ay_, bz_ - az_
+                Lr = math.sqrt(dx_ * dx_ + dy_ * dy_ + dz_ * dz_)
+                Lh = math.hypot(dx_, dz_)
+                if Lr < 0.3 or Lh < 0.05:
+                    continue
+                mb.box(((ax_ + bx_) / 2, (ay_ + by_) / 2 - 0.09, (az_ + bz_) / 2), (dx_ / Lr, dy_ / Lr, dz_ / Lr), (0, 1, 0), (-dz_ / Lh, 0, dx_ / Lh), Lr, 0.18, wd, "trim", STAIRC, 3.0)
             tris += sum(len(f) - 2 for f in mb.f)
             to_blender(mb, f"b{i}", coll)
             p["model"] = f"bld_{g}.glb"
