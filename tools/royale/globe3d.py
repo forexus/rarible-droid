@@ -602,6 +602,42 @@ for cty in CITIES:
 print(f"  {len(ROADS3)} roads, {len(BRIDGES)} bridges, {len(JUNCTIONS)} city junctions")
 
 # carve the road corridors into the cube terrain: every texel near a road takes the nearest sample's height
+# a bridge parapet must not run across a road that joins or crosses the bridge
+_dl, _dw = [], []
+for rd in LINES:
+    P_ = np.array([q[:3] for q in rd["pts"]])
+    for a_, b_ in zip(P_[:-1], P_[1:]):
+        for k_ in range(4):
+            _dl.append((a_ + (b_ - a_) * k_ / 4) * R)
+            _dw.append(rd["w"])
+_dlt, _dw = cKDTree(np.array(_dl)), np.array(_dw)
+_cut = 0
+for part in PARTS:
+    if part["kind"] != "bridge":
+        continue
+    d_ = np.array(part["d"])
+    _, e_, s_ = frame(d_)
+    yw = part.get("yaw", 0.0)
+    ex_, ez_ = math.cos(yw) * e_ + math.sin(yw) * s_, -math.sin(yw) * e_ + math.cos(yw) * s_
+    keep = []
+    for bx in part["boxes"]:
+        hit = False
+        for t_ in np.linspace(-bx[3] / 2, bx[3] / 2, max(2, int(bx[3] / 1.5))):
+            w_ = d_ * R + ex_ * (bx[0] + t_) + ez_ * bx[2]
+            w_ = w_ / np.linalg.norm(w_) * R
+            for i_ in _dlt.query_ball_point(w_, 14.0):
+                if np.linalg.norm(_dl[i_] - w_) < _dw[i_] / 2 + SW + 0.1:
+                    hit = True
+                    break
+            if hit:
+                break
+        if hit:
+            _cut += 1
+        else:
+            keep.append(bx)
+    part["boxes"] = keep
+print(f"  {_cut} parapet pieces removed where roads meet a bridge")
+
 print("carve...")
 dense = []
 for r in ROADS3:
@@ -1418,6 +1454,162 @@ for c in cand[::7][:3000]:
 # city streets as geometry: markings, lamps, traffic lights and trees, written for blender_city.py
 # ----------------------------------------------------------------------------------------------
 print("city streets...")
+import shapely as _sh
+from shapely.geometry import LineString as _LSp, Polygon as _Pgp
+from shapely.ops import unary_union as _uup
+
+
+def make_parks(cty, S, rects):
+    """The open ground inside the blocks becomes parks: gravel paths that cross at a paved centre with a fountain,
+    statue or gazebo, benches and lamps along the paths, flower beds, a playground and picnic tables in the big ones,
+    shrubs and extra trees. Returns path polygons for the street mesh, instanced props, and adds colliders."""
+    poi, pad = cty["poi"], cty["pad"]
+    prng = random.Random(sum(ord(ch) for ch in poi) * 131)
+    bl = _uup([r_.buffer(2.2, join_style="mitre") for r_ in rects]) if rects else _Pgp()
+    open_ = S.blocks.difference(bl)
+    free = open_.buffer(-2.5).buffer(2.0)
+    open_ps = polys(open_)
+    props = dict(bench=[], bin=[], plamp=[], fountain=[], statue=[], gazebo=[], playground=[], picnic=[], flowers=[])
+    paths, plazas, nogo, plants = [], [], [], []
+    n = 0
+    for g in sorted(polys(free), key=lambda q: -q.area):
+        if g.area < 300:
+            continue
+        mic = _sh.maximum_inscribed_circle(g)
+        (cx, cz), rad = mic.coords[0], mic.length
+        if rad < 5.0:
+            continue
+        home = next((q for q in open_ps if q.contains(Point(cx, cz))), None)
+        if home is None:
+            continue
+        n += 1
+        big = rad >= 9.5 and g.area > 1100
+        mrr = list(g.minimum_rotated_rectangle.exterior.coords)
+        ea, eb = np.array(mrr[1]) - np.array(mrr[0]), np.array(mrr[2]) - np.array(mrr[1])
+        if np.linalg.norm(eb) > np.linalg.norm(ea):
+            ea, eb = eb, ea
+        ea, eb = ea / (np.linalg.norm(ea) or 1), eb / (np.linalg.norm(eb) or 1)
+        reach = rad * 2.6 + 40
+        segs = []
+        for ax in ((ea, eb) if g.area > 520 else (ea,)):
+            cut = _LSp([(cx - ax[0] * reach, cz - ax[1] * reach), (cx + ax[0] * reach, cz + ax[1] * reach)]).intersection(home)
+            for part in (cut.geoms if hasattr(cut, "geoms") else [cut]):
+                if part.geom_type == "LineString" and part.distance(Point(cx, cz)) < 0.5 and part.length > 6:
+                    segs.append(part)
+        if big and rad > 13:
+            segs.append(Point(cx, cz).buffer(rad * 0.74, quad_segs=10).exterior)
+        if not segs:
+            continue
+        pth = _uup([q.buffer(1.15, cap_style="flat", quad_segs=3) for q in segs]).intersection(home)
+        pr = min(6.0, rad * 0.5) if big else (2.6 if rad > 6.5 else 0.0)
+        plz = Point(cx, cz).buffer(pr, quad_segs=6) if pr else _Pgp()
+        paths.append(pth.difference(plz))
+        if pr:
+            plazas.append(plz)
+        taken = []   # (x, z, r)
+        boxes = []
+
+        def clear(x, z, r):
+            return all((x - a_) ** 2 + (z - b_) ** 2 > (r + c_) ** 2 for a_, b_, c_ in taken)
+
+        def add(kind, x, z, yaw, r, bxs=()):
+            props[kind].append([round(float(x), 2), round(float(z), 2), round(float(yaw), 3)])
+            taken.append((x, z, r))
+            c_, s_ = math.cos(yaw), math.sin(yaw)
+            for lx, ly, lz, sx, sy, sz in bxs:
+                wx, wz = x + lx * c_ - lz * s_, z + lx * s_ + lz * c_
+                ex, ez = abs(c_) * sx + abs(s_) * sz, abs(s_) * sx + abs(c_) * sz
+                boxes.append([round(wx - cx, 2), round(pad + ly, 2), round(wz - cz, 2), round(ex, 2), round(sy, 2), round(ez, 2), C["concrete"]])
+
+        # centrepiece
+        if big:
+            kind = prng.choice(["fountain", "fountain", "statue", "gazebo"])
+            if kind == "fountain":
+                add("fountain", cx, cz, 0.0, 3.4, [(0, 0.3, 0, 5.6, 0.6, 5.6), (0, 1.3, 0, 0.9, 2.6, 0.9)])
+            elif kind == "statue":
+                add("statue", cx, cz, prng.uniform(0, 6.28), 1.6, [(0, 0.7, 0, 1.7, 1.4, 1.7), (0, 2.4, 0, 0.8, 2.0, 0.8)])
+            else:
+                add("gazebo", cx, cz, prng.uniform(0, 6.28), 3.6, [(0, 0.12, 0, 5.6, 0.24, 5.6), (0, 3.25, 0, 6.2, 0.3, 6.2)] +
+                    [(math.cos(a_) * 2.6, 1.6, math.sin(a_) * 2.6, 0.22, 3.0, 0.22) for a_ in np.arange(0, 6.28, 1.0472)])
+        elif pr:
+            add("statue", cx, cz, prng.uniform(0, 6.28), 1.4, [(0, 0.7, 0, 1.7, 1.4, 1.7), (0, 2.4, 0, 0.8, 2.0, 0.8)])
+        hard = _uup([pth, plz])
+        hard_p = _prep(hard.buffer(0.35))
+        lawn_p = _prep(g.buffer(1.0))
+        # playground and picnic tables on the lawn
+        if big:
+            for kind, r_, tries, cnt, bxs in (("playground", 6.2, 60, 1, [(-2.6, 1.2, 0, 0.3, 2.4, 3.2), (2.4, 0.8, -1.2, 3.0, 1.6, 0.9), (2.2, 0.2, 2.2, 3.0, 0.4, 3.0)]),
+                                              ("picnic", 1.6, 40, 2 if rad < 16 else 3, [(0, 0.38, 0, 1.9, 0.76, 1.7)])):
+                got = 0
+                for _ in range(tries):
+                    a_, d_ = prng.uniform(0, 6.28), prng.uniform(pr + r_ + 1.5, max(pr + r_ + 2, rad * 1.5))
+                    x, z = cx + math.cos(a_) * d_, cz + math.sin(a_) * d_
+                    spot = Point(x, z).buffer(r_)
+                    if g.contains(spot) and not hard.intersects(spot) and clear(x, z, r_ + 0.8):
+                        add(kind, x, z, prng.uniform(0, 6.28), r_, bxs)
+                        got += 1
+                        if got >= cnt:
+                            break
+        # benches, lamps and bins along the edges of the paths
+        for ring in [q.exterior for q in polys(hard)]:
+            s_ = prng.uniform(2, 7)
+            k_ = 0
+            while s_ < ring.length - 2:
+                p_ = np.array(ring.interpolate(s_).coords[0])
+                q_ = np.array(ring.interpolate(s_ + 0.6).coords[0])
+                t_ = q_ - p_
+                t_ /= np.linalg.norm(t_) or 1
+                nn = np.array([t_[1], -t_[0]])
+                if hard.contains(Point(*(p_ + nn * 0.5))):
+                    nn = -nn
+                k_ += 1
+                kind = "plamp" if k_ % 3 == 0 else "bench"
+                off = 0.55 if kind == "plamp" else 0.85
+                x, z = p_ + nn * off
+                if lawn_p.contains(Point(x, z)) and not hard_p.contains(Point(x, z)) and clear(x, z, 1.5 if kind == "bench" else 0.5):
+                    yaw = math.atan2(-nn[1], -nn[0])
+                    if kind == "bench":
+                        add("bench", x, z, yaw, 1.2, [(0, 0.26, 0, 0.6, 0.52, 1.8)])
+                        if prng.random() < 0.4:
+                            bx_, bz_ = p_ + nn * 0.7 + t_ * 1.7
+                            if lawn_p.contains(Point(bx_, bz_)) and not hard_p.contains(Point(bx_, bz_)) and clear(bx_, bz_, 0.4):
+                                add("bin", bx_, bz_, yaw, 0.4)
+                    else:
+                        add("plamp", x, z, yaw, 0.5)
+                    s_ += prng.uniform(8, 13)
+                else:
+                    s_ += 2.5
+        # flower beds beside the paths
+        want = max(2, int(g.area / 380))
+        for _ in range(want * 12):
+            if want <= 0:
+                break
+            ring = prng.choice([q.exterior for q in polys(hard)])
+            p_ = np.array(ring.interpolate(prng.uniform(0, ring.length)).coords[0])
+            a_ = prng.uniform(0, 6.28)
+            x, z = p_[0] + math.cos(a_) * 2.4, p_[1] + math.sin(a_) * 2.4
+            if g.contains(Point(x, z).buffer(1.5)) and not hard.intersects(Point(x, z).buffer(1.5)) and clear(x, z, 1.9):
+                add("flowers", x, z, prng.uniform(0, 6.28), 1.5)
+                want -= 1
+        # shrubs and a few more trees on the lawn
+        minx, minz, maxx, maxz = g.bounds
+        for _ in range(int(g.area / 55)):
+            x, z = prng.uniform(minx, maxx), prng.uniform(minz, maxz)
+            if g.contains(Point(x, z)) and not hard_p.contains(Point(x, z)) and clear(x, z, 0.9):
+                if prng.random() < 0.72:
+                    plants.append([x, z, 2, round(prng.uniform(0.7, 1.25), 2)])
+                    taken.append((x, z, 0.6))
+                elif clear(x, z, 3.2) and Point(x, z).distance(hard) > 1.6:
+                    plants.append([x, z, 4 if prng.random() < 0.8 else 1, round(prng.uniform(0.85, 1.3), 2)])
+                    taken.append((x, z, 3.0))
+        nogo.append(hard.buffer(1.4))
+        nogo += [Point(a_, b_).buffer(c_ + 1.2) for a_, b_, c_ in taken if c_ >= 1.0]
+        if boxes:
+            dd = offset(cty["d"], cx, cz)
+            PARTS.append(dict(kind="park", hidden=1, poi=poi, d=[round(float(v), 6) for v in dd], yaw=round(yaw_to_part(cty["d"], dd, 0.0), 4), boxes=boxes, ramps=[]))
+    return dict(paths=_uup(paths) if paths else _Pgp(), plazas=_uup(plazas) if plazas else _Pgp(), props=props, nogo=_uup(nogo) if nogo else _Pgp(), plants=plants, n=n)
+
+
 CITYMESH = []
 for cty in CITIES:
     S = cty["streets"]
@@ -1435,15 +1627,22 @@ for cty in CITIES:
         x, z = rng.uniform(minx, maxx), rng.uniform(minz, maxz)
         if bp_.contains(Point(x, z)) and not occ_.contains(Point(x, z)):
             ctrees.append([x, z])
+    park = make_parks(cty, S, cty["rects"])
+    nogo = _prep(park["nogo"])
+    ctrees = [q for q in ctrees if not nogo.contains(Point(*q))]
     for x, z in strees + ctrees:
         dd = offset(cty["d"], x, z)
         TREES.append([*[round(float(v), 6) for v in dd], 4, round(rng.uniform(0.8, 1.15), 2)])
+    for x, z, typ, sc in park["plants"]:
+        TREES.append([*[round(float(v), 6) for v in offset(cty["d"], x, z)], typ, sc])
     out = dict(poi=cty["poi"], d=[float(v) for v in cty["d"]], pad=cty["pad"], R=cty["R"],
                asphalt=to_json(S.asphalt), blocks=to_json(S.blocks.buffer(0.3)), medians=to_json(S.medians), sidewalks=to_json(S.sidewalks),
-               white=to_json(white, 3), yellow=to_json(yellow, 3), zebra=to_json(zebra, 3), lamps=lamps, lights=lights)
+               white=to_json(white, 3), yellow=to_json(yellow, 3), zebra=to_json(zebra, 3), lamps=lamps, lights=lights,
+               paths=to_json(park["paths"]), plazas=to_json(park["plazas"]))
     json.dump(out, open(os.path.join(ROOT, "out", f"{cty['poi']}_streets.json"), "w"))
     CITYMESH.append(dict(poi=cty["poi"], d=[round(float(v), 6) for v in cty["d"]], pad=cty["pad"], R=round(cty["R"], 2),
-                         streets=f"{cty['poi']}_streets.glb", lamps=lamps, lights=lights))
+                         streets=f"{cty['poi']}_streets.glb", lamps=lamps, lights=lights, props=park["props"]))
+    print(f"  {cty['poi']}: {park['n']} parks, " + ", ".join(f"{len(v)} {k}" for k, v in park["props"].items() if v))
     print(f"  {cty['poi']}: {len(lamps)} lamps, {len(lights)} traffic lights, {len(strees)} street + {len(ctrees)} courtyard trees")
 for r in ROADS3:
     r["mesh"] = 1
@@ -1612,6 +1811,55 @@ for ci, c in enumerate(cent):
     ROADMESH.append(dict(chart=ci, d=[round(float(v), 6) for v in c], R=round(rad, 1), file=f"roads_{ci % NFILES}.glb", lamps=lamps, lights=lights))
 HC = HCF.reshape(6, M, M)
 print(f"  {len(ROADMESH)} road charts, {sum(len(r_['lamps']) for r_ in ROADMESH)} lamps")
+
+# ----------------------------------------------------------------------------------------------
+# door steps: wherever the finished ground lies clearly below a door sill, a flight of steps leads down to it
+# ----------------------------------------------------------------------------------------------
+def _ground(dv):
+    h = height(dv)
+    for cty in CITIES:
+        if math.acos(float(np.clip(dv @ cty["d"], -1, 1))) * R < cty["R"] + 50:
+            h = max(h, cty["pad"] + 0.015)
+    return h
+
+
+_nsteps = 0
+for part in PARTS:
+    dr_ = part.get("dr")
+    if not dr_ or "base" not in part or part["kind"] in ("kit", "ubld", "gas", "bunker"):
+        continue
+    d_ = np.array(part["d"])
+    _, e_, s_ = frame(d_)
+    yw = part.get("yaw", 0.0)
+    ex_, ez_ = math.cos(yw) * e_ + math.sin(yw) * s_, -math.sin(yw) * e_ + math.cos(yw) * s_
+    rot_ = part.get("rot", 0)
+    doors_ = [((dr_[0], -part["dd"] / 2), (0.0, -1.0), dr_[1])]
+    if dr_[3]:
+        doors_.append(((part["w"] / 2, 0.0), (1.0, 0.0), 2.0))
+    part["steps"] = []
+    for (lx, lz), (nx, nz), dw_ in doors_:
+        cx_, cz_ = G["rot_xz"](lx, lz, rot_)
+        ox_, oz_ = G["rot_xz"](nx, nz, rot_)
+
+        def gat(t):
+            w_ = d_ * R + ex_ * (cx_ + ox_ * t) + ez_ * (cz_ + oz_ * t)
+            return _ground(w_ / np.linalg.norm(w_))
+        drop = part["base"] - min(gat(0.7), gat(1.3))
+        if drop < 0.32:
+            continue
+        run = max(1.0, drop * 1.7)
+        rise = part["base"] - gat(run + 0.2)
+        if rise > drop + 0.4:
+            run = max(run, rise * 1.7)
+            rise = part["base"] - gat(run + 0.2)
+        rise = max(rise, drop)
+        if rise > 9:
+            continue
+        part["ramps"].append([round(cx_ + ox_ * 0.05, 2), round(part["base"], 2), round(cz_ + oz_ * 0.05, 2),
+                              round(cx_ + ox_ * (run + 0.05), 2), round(part["base"] - rise - 0.03, 2), round(cz_ + oz_ * (run + 0.05), 2), round(dw_ + 0.7, 2), C["concrete"]])
+        part["steps"].append(len(part["ramps"]) - 1)
+        _nsteps += 1
+print(f"  {_nsteps} door steps")
 
 # ----------------------------------------------------------------------------------------------
 # battle royale spawns: bosses, vehicles, the bunker tank, and the map image for the HUD

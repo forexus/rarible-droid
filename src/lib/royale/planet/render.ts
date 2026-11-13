@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { architectureMaterial, cut, NOISE_GLSL, stylized } from "../world/materials";
 import { roadTexture, Writer } from "../world/architecture";
 import { boulder, broadleafTree, foliageMaterial, jungleTree, leafyPlant, palm, swayShader, type Kind } from "../world/vegetation";
-import { barkTex, frondTex, leafTex, rockTex } from "../world/textures";
+import { barkTex, canopyTex, frondTex, leafTex, rockTex } from "../world/textures";
 import { SUN_DIR } from "../world/environment";
 import { shared } from "../world/materials";
 import { Frame, type Planet } from "./data";
@@ -744,7 +744,7 @@ export class PlanetTrees {
     barkMat.onBeforeCompile = (s) => swayShader(s, 0.02, 0);
     const rockMat = stylized({ map: rockTex(), vertexColors: true, roughness: 0.92 });
     const mats: [THREE.Material | null, THREE.Material | null][] = [
-      [barkMat, foliageMaterial(frondTex(), 0.03, 0)], [barkMat, foliageMaterial(leafTex(), 0.03, 0)], [null, foliageMaterial(leafTex(), 0.03, 0)], [rockMat, null], [barkMat, foliageMaterial(leafTex(), 0.02, 0)],
+      [barkMat, foliageMaterial(frondTex(), 0.03, 0)], [barkMat, foliageMaterial(canopyTex(), 0.03, 0)], [null, foliageMaterial(leafTex(), 0.03, 0)], [rockMat, null], [barkMat, foliageMaterial(canopyTex(), 0.02, 0)],
     ];
     const buckets = new Map<string, number[][]>();
     P.data.trees.forEach((t, i) => {

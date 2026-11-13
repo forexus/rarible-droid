@@ -181,6 +181,49 @@ export const frondTex = () =>
     return tex(c, false);
   });
 
+/** a spray of small leaves: one card of a tree crown */
+export const canopyTex = () =>
+  memo("canopy", () => {
+    const W = 256;
+    const [c, g] = canvas(W, W);
+    g.clearRect(0, 0, W, W);
+    let s = 12345;
+    const rnd = () => ((s = (s * 16807) % 2147483647) / 2147483647);
+    const greens = ["#2f7027", "#3f8f2f", "#56a83a", "#4a9a34", "#6fbf4a", "#356f2a", "#86c95a"];
+    // twigs first, then leaves from the back (dark) to the front (light)
+    g.strokeStyle = "rgba(70,52,34,0.9)";
+    g.lineWidth = 2.5;
+    for (let k = 0; k < 7; k++) {
+      const a = rnd() * 6.283;
+      g.beginPath();
+      g.moveTo(W / 2, W / 2);
+      g.quadraticCurveTo(W / 2 + Math.cos(a + 0.4) * 50, W / 2 + Math.sin(a + 0.4) * 50, W / 2 + Math.cos(a) * 105, W / 2 + Math.sin(a) * 105);
+      g.stroke();
+    }
+    for (let k = 0; k < 120; k++) {
+      const a = rnd() * 6.283, r = Math.sqrt(rnd()) * 108;
+      const x = W / 2 + Math.cos(a) * r, y = W / 2 + Math.sin(a) * r;
+      const rx = 11 + rnd() * 10, ry = rx * (0.42 + rnd() * 0.2), rot = rnd() * 6.283;
+      g.save();
+      g.translate(x, y);
+      g.rotate(rot);
+      g.fillStyle = greens[Math.min(greens.length - 1, Math.floor((k / 120) * 4 + rnd() * 3))];
+      g.beginPath();
+      g.moveTo(-rx, 0);
+      g.quadraticCurveTo(0, -ry * 1.5, rx, 0);
+      g.quadraticCurveTo(0, ry * 1.5, -rx, 0);
+      g.fill();
+      g.strokeStyle = "rgba(215,240,170,0.5)";
+      g.lineWidth = 1;
+      g.beginPath();
+      g.moveTo(-rx, 0);
+      g.lineTo(rx, 0);
+      g.stroke();
+      g.restore();
+    }
+    return tex(c);
+  });
+
 /** broad tropical leaf (banana / monstera-ish) */
 export const leafTex = () =>
   memo("leaf", () => {

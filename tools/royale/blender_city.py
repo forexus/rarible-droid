@@ -24,7 +24,7 @@ PUB = os.path.normpath(os.path.join(ROOT, "..", "..", "public", "royale", "plane
 P = json.load(open(os.path.join(PUB, "planet.json")))
 PAL = [p["c"] for p in P["palette"]]
 
-MATS = ["facade", "trim", "metal", "gravel", "tile", "roofmetal", "awning", "sign", "glass", "asphalt", "paver", "curb", "grass", "paint", "glow", "wood"]
+MATS = ["facade", "trim", "metal", "gravel", "tile", "roofmetal", "awning", "sign", "glass", "asphalt", "paver", "curb", "grass", "paint", "glow", "wood", "plaster", "plank", "path", "water"]
 MI = {m: i for i, m in enumerate(MATS)}
 T = 0.3       # wall thickness of the collision walls
 OFF = 0.04    # facade skin sits this far outside them
@@ -340,6 +340,146 @@ class Building:
         return self.mb
 
     # --------------------------------------------------------------------------------------------
+    # the inside: painted walls with daylight windows, railings round the stair well, a little furniture
+    def iquad(self, side, s0, s1, y0, y1, mat, col, depth, tile=2.0):
+        pts = [self.P(side, s0, y0, depth), self.P(side, s1, y0, depth), self.P(side, s1, y1, depth), self.P(side, s0, y1, depth)]
+        self.mb.face(pts, [(s0 / tile, y0 / tile), (s1 / tile, y0 / tile), (s1 / tile, y1 / tile), (s0 / tile, y1 / tile)], mat, col, nrm=-side["n"])
+
+    def rail(self, xa, za, xb, zb, y):
+        dk = (0.09, 0.09, 0.1, 1.0)
+        x0, x1, z0, z1 = min(xa, xb), max(xa, xb), min(za, zb), max(za, zb)
+        ends = ("-x", "+x", "-y") if x1 - x0 > z1 - z0 else ("-z", "+z", "-y")
+        for yy in (1.0, 0.52):
+            self.lbox(x0 - 0.03, y + yy - 0.03, z0 - 0.03, x1 + 0.03, y + yy + 0.03, z1 + 0.03, "metal", dk, skip=ends)
+        Ln = math.hypot(xb - xa, zb - za)
+        n = max(1, round(Ln / 1.6))
+        for i in range(n + 1):
+            px, pz = xa + (xb - xa) * i / n, za + (zb - za) * i / n
+            self.lbox(px - 0.025, y, pz - 0.025, px + 0.025, y + 0.97, pz + 0.025, "metal", dk, skip=("+y", "-y", "-x", "-z"))
+        self.deco.append([round((x0 + x1) / 2, 3), round(self.base + y + 0.52, 3), round((z0 + z1) / 2, 3), round(x1 - x0 + 0.1, 3), 1.04, round(z1 - z0 + 0.1, 3)])
+
+    def interior(self):
+        rng = random.Random(self.p.get("seed", self.i) * 7 + 3)
+        S = self.S
+        fl, fh, w, d = self.fl, self.fh, self.w, self.d
+        bare = self.style in ("warehouse", "rustic", "military", "station") or self.p["kind"] in ("barn", "hangar", "warehouse", "factory", "watch", "hut", "shack")
+        wall = lin(rng.choice(["#ece4d2", "#e2e8e4", "#e9dcc8", "#dde3ec", "#ebe2da", "#d6dfd4", "#efe6c9", "#e6dada"])) if not bare else (0.5, 0.5, 0.48, 1.0)
+        dado = tuple(c * (0.62 if not bare else 0.85) for c in wall[:3]) + (1.0,)
+        white = (0.93, 0.93, 0.91, 1.0)
+        sky = (0.62, 0.8, 0.98, 1.0)
+        din = -T - 0.012
+        x0, Lst, zB0 = self.x0, self.L, self.zB0
+        for si, side in enumerate(self.sides):
+            L = side["L"]
+            nb = max(1, round(L / S["bay"]))
+            bw = L / nb
+            doors = self.doors_on(si)
+            for k in range(fl):
+                y0, y1 = k * fh, (k + 1) * fh - 0.3
+                cuts = sorted(doors) if k == 0 else []
+                cur = T
+                for (a, b, h) in cuts + [(L - T, L - T, 0)]:
+                    if a > cur + 0.02:
+                        self.iquad(side, cur, a, y0, y0 + 1.0, "plaster", dado, din)
+                        self.iquad(side, cur, a, y0 + 1.0, y1, "plaster", wall, din)
+                    if b > a and y1 > h:
+                        self.iquad(side, a, b, h, y1, "plaster", wall, din)
+                    cur = b
+                if bare:
+                    continue
+                for j in range(nb):
+                    sc = (j + 0.5) * bw
+                    shopw = self.shop and si == 0 and k == 0
+                    ww = bw - 0.7 if shopw else min(1.5, bw - 1.2)
+                    if ww < 0.7:
+                        continue
+                    s0, s1 = sc - ww / 2, sc + ww / 2
+                    if s0 < T + 0.3 or s1 > L - T - 0.3 or any(a - 0.35 < s1 and b + 0.35 > s0 for (a, b, h) in cuts):
+                        continue
+                    if si == 2 and x0 - 0.7 < -w / 2 + sc < x0 + Lst + 0.7:
+                        continue  # the stairs run along this wall
+                    yb, yt = (y0 + 0.55, y0 + 2.7) if shopw else (y0 + 0.95, min(y0 + 2.3, y1 - 0.3))
+                    self.iquad(side, s0, s1, yb, yt, "sign", sky, din - 0.008, tile=40.0)
+                    # one white panel behind the pane reads as the frame (a few thousand windows: keep them cheap)
+                    fw = 0.07
+                    self.iquad(side, s0 - fw, s1 + fw, yb - fw, yt + fw, "wood", white, din - 0.004, tile=40.0)
+        # railings round the stair well on every upper floor (and the roof or attic)
+        zA0, zA1 = zB0 + 1.6, zB0 + 3.2
+        for k in range(1, fl + 1):
+            y = k * fh
+            self.rail(x0, zB0 - 0.07, x0 + Lst, zB0 - 0.07, y)
+            arrive_hi = (k - 1) % 2 == 0   # the flight from below lands at x0 + L
+            xe = x0 - 0.07 if arrive_hi else x0 + Lst + 0.07
+            self.rail(xe, zB0, xe, zA1, y)
+            if k == fl:
+                if arrive_hi:
+                    self.rail(x0 + Lst + 0.07, zB0, x0 + Lst + 0.07, zA0, y)
+                else:
+                    self.rail(x0 - 0.07, zA0, x0 - 0.07, zA1, y)
+        if bare:
+            return
+        # furniture: the ground floor, and the floor above in small houses
+        fx0, fx1, fz0, fz1 = -w / 2 + T + 0.25, w / 2 - T - 0.25, -d / 2 + T + 0.25, zB0 - 1.0
+        if fz1 - fz0 < 2.4 or fx1 - fx0 < 4.0:
+            return
+        doorx = self.dx
+        fab = [lin(c) for c in ("#8a4b3c", "#3e5f7a", "#5d7a4a", "#7a6a8e", "#b08a4a", "#444c58")]
+        woodc = [lin(c) for c in ("#6b4a2f", "#8a6238", "#4f3a2a", "#a07848")]
+
+        def put(xa, ya, za, xb, yb_, zb, mat, col, solid=False, skip=("-y",)):
+            self.lbox(min(xa, xb), ya, min(za, zb), max(xa, xb), yb_, max(za, zb), mat, col, tile=1.5, collide=solid, skip=skip)
+
+        for k in range(min(fl, 2 if fl <= 2 else 1)):
+            y = k * fh
+            wc, fc = rng.choice(woodc), rng.choice(fab)
+            # ceiling light
+            self.mb.cyl((0.0, self.base + y + fh - 0.36, (fz0 + fz1) / 2), 0.28, 0.06, "glow", (1.0, 0.93, 0.78, 1.0), n=8)
+            if self.shop and k == 0:
+                # a counter across the back and shelves down the side walls
+                cl = min(4.5, (fx1 - fx0) - 3.0)
+                put(-cl / 2, y, fz1 - 0.75, cl / 2, y + 1.0, fz1 - 0.1, "wood", wc, solid=True)
+                put(-cl / 2 - 0.05, y + 1.0, fz1 - 0.8, cl / 2 + 0.05, y + 1.05, fz1 - 0.05, "wood", white)
+                for sx in (fx0, fx1 - 0.4):
+                    zs0, zs1 = fz0 + (1.9 if abs(doorx - sx) < 2.2 else 0.3), fz1 - 1.4
+                    if zs1 - zs0 > 1.2:
+                        put(sx, y, zs0, sx + 0.4, y + 2.0, zs1, "wood", wc, solid=True)
+                        for q in range(3):
+                            put(sx - 0.02, y + 0.45 + q * 0.5, zs0 + 0.08, sx + 0.42, y + 0.75 + q * 0.5, zs1 - 0.08, "wood", rng.choice(fab), skip=("-y", "+y"))
+                continue
+            # sofa or bed against the right wall, a bookcase on the left, a table in the middle
+            zc = (fz0 + fz1) / 2
+            if self.side_door:
+                zc = max(zc, 2.3)   # keep the side door clear
+                if zc + 1.0 > fz1:
+                    continue
+            if k == 0:
+                put(fx1 - 0.9, y, zc - 1.0, fx1, y + 0.42, zc + 1.0, "wood", fc, solid=True)
+                put(fx1 - 0.22, y + 0.42, zc - 1.0, fx1, y + 0.85, zc + 1.0, "wood", fc)
+                for zz in (zc - 1.0, zc + 0.82):
+                    put(fx1 - 0.9, y + 0.42, zz, fx1 - 0.22, y + 0.62, zz + 0.18, "wood", fc)
+            else:
+                put(fx1 - 2.0, y, zc - 0.8, fx1, y + 0.32, zc + 0.8, "wood", wc, solid=True)
+                put(fx1 - 1.95, y + 0.32, zc - 0.75, fx1 - 0.05, y + 0.5, zc + 0.75, "wood", white)
+                put(fx1 - 0.5, y + 0.5, zc - 0.6, fx1 - 0.12, y + 0.6, zc + 0.6, "wood", fc)
+                put(fx1 - 0.08, y, zc - 0.85, fx1, y + 0.95, zc + 0.85, "wood", wc)
+            bz = zc if abs(doorx - fx0) > 2.4 or fz0 + 2.2 < zc - 0.6 else fz1 - 0.7
+            put(fx0, y, bz - 0.6, fx0 + 0.35, y + 1.9, bz + 0.6, "wood", wc, solid=True)
+            for q in range(4):
+                put(fx0 + 0.34, y + 0.2 + q * 0.42, bz - 0.55, fx0 + 0.37, y + 0.5 + q * 0.42, bz + 0.55, "wood", rng.choice(fab), skip=("-y", "+y", "-x"))
+            if fx1 - fx0 > 6.5 and fz1 - fz0 > 3.0:
+                tx, tz = (fx0 + fx1) / 2 + (1.2 if abs(doorx) < 1.5 else 0.0), max(zc, fz0 + 2.3)
+                put(tx - 0.8, y + 0.7, tz - 0.45, tx + 0.8, y + 0.76, tz + 0.45, "wood", wc, solid=False)
+                self.deco.append([round(tx, 3), round(self.base + y + 0.38, 3), round(tz, 3), 1.6, 0.76, 0.9])
+                for lx, lz in ((-0.72, -0.37), (0.72, -0.37), (-0.72, 0.37), (0.72, 0.37)):
+                    put(tx + lx - 0.03, y, tz + lz - 0.03, tx + lx + 0.03, y + 0.7, tz + lz + 0.03, "wood", wc, skip=("-y", "+y"))
+                for cz_ in (tz - 0.85, tz + 0.55):
+                    put(tx - 0.22, y + 0.4, cz_, tx + 0.22, y + 0.45, cz_ + 0.3, "wood", fc)
+                    put(tx - 0.22, y + 0.45, cz_ + (0.0 if cz_ < tz else 0.26), tx + 0.22, y + 0.9, cz_ + (0.04 if cz_ < tz else 0.3), "wood", fc)
+            # a rug
+            self.mb.face([(-1.2 + doorx * 0.0, self.base + y + 0.012, zc - 0.8), (1.2, self.base + y + 0.012, zc - 0.8), (1.2, self.base + y + 0.012, zc + 0.8), (-1.2, self.base + y + 0.012, zc + 0.8)],
+                         [(0, 0), (1, 0), (1, 1), (0, 1)], "wood", rng.choice(fab), nrm=(0, 1, 0))
+
+    # --------------------------------------------------------------------------------------------
     def shopfront_dressing(self, side, s0, s1, mode, acol, scol):
         if s1 - s0 < 1.6:
             return
@@ -387,9 +527,11 @@ class Building:
         # plinth
         if S.get("plinth"):
             pl = S["plinth"]
-            self.sbox(side, -0.06, L + 0.06, 0.0, pl, OFF, OFF + 0.06, "trim", (0.42, 0.41, 0.4, 1), skip=("-z",))
-            for (a, b, h) in self.doors_on(si):
-                pass
+            cur = -0.06
+            for (a, b, h) in sorted(self.doors_on(si)) + [(L + 0.06 + 0.12, 0, 0)]:
+                if a - 0.12 > cur + 0.05:
+                    self.sbox(side, cur, a - 0.12, 0.0, pl, OFF, OFF + 0.06, "trim", (0.42, 0.41, 0.4, 1), skip=("-z",))
+                cur = b + 0.12
         # string course above the ground floor / floor bands
         if S.get("band") and self.fl >= 2:
             self.sbox(side, -0.1, L + 0.1, self.fh - 0.12, self.fh + 0.1, OFF, OFF + 0.1, "trim", self.trim)
@@ -738,6 +880,12 @@ def streets_mesh(js):
     tri_fill(asphalt, y_asph, "asphalt", WHITE, 12.0)
     if js.get("blocks"):  # lawns inside the blocks (buildings stand on them)
         tri_fill(shapely.union_all(polys_of(js["blocks"])), 0.015, "grass", WHITE, 6.0)
+    if js.get("paths"):   # park paths and the paved hearts of the parks
+        tri_fill(shapely.union_all(polys_of(js["paths"])), 0.04, "path", (1.0, 0.9, 0.74, 1.0), 3.0)
+    if js.get("plazas"):
+        plz = shapely.union_all(polys_of(js["plazas"]))
+        tri_fill(plz.buffer(-0.35), 0.05, "paver", (1.0, 0.96, 0.9, 1.0), 4.0)
+        tri_fill(plz.difference(plz.buffer(-0.35)), 0.06, "curb", WHITE, 2.0)
     # a granite curb stone along every sidewalk edge that meets the road
     curbstone = walks.intersection(asphalt.buffer(0.22))
     tri_fill(walks.difference(asphalt.buffer(0.22)), y_walk, "paver", WHITE, 4.0)
@@ -753,6 +901,9 @@ def streets_mesh(js):
             tri_fill(shapely.union_all(polys_of(js[key])), y_paint, "paint", col, 1.0)
     # bridges: a deck slab, a parapet on each side and piers down to the ground
     GREY, DARK = (0.66, 0.66, 0.63, 1.0), (0.5, 0.5, 0.48, 1.0)
+    from shapely.geometry import LineString
+    from shapely.prepared import prep
+    paved_p = prep(asphalt.union(walks).buffer(-0.15))
     for br in js.get("bridges", []):
         W = br["w"] + 2 * 3.0 + 1.0
         for k, (ax, az, ya, ga, bx, bz, yb, gb) in enumerate(br["segs"]):
@@ -766,6 +917,9 @@ def streets_mesh(js):
             mb.box((mx, my - 0.5, mz), ax_, (0, 1, 0), lat, L + 0.3, 0.9, W, "trim", DARK, tile=3.0, skip=("+y", "+x", "-x"))
             for sgn in (-1, 1):
                 o = sgn * (W / 2 - 0.2)
+                # no parapet across a road that joins or crosses the bridge
+                if paved_p.intersects(LineString([(ax + lat[0] * o, az + lat[2] * o), (bx + lat[0] * o, bz + lat[2] * o)])):
+                    continue
                 mb.box((mx + lat[0] * o, my + 0.5, mz + lat[2] * o), ax_, (0, 1, 0), lat, L + 0.3, 1.25, 0.4, "trim", GREY, tile=3.0)
                 mb.box((mx + lat[0] * o, my + 1.16, mz + lat[2] * o), ax_, (0, 1, 0), lat, L + 0.3, 0.12, 0.56, "trim", DARK, tile=3.0)
             if k % 2 == 0 and ga < ya - 3.5:
@@ -811,10 +965,170 @@ def props_meshes():
     mb = MB()
     head(mb, 0.0, 5.2, -0.15)
     out["tl_head"] = mb
+
+    # ---- park furniture (local x = the way a bench faces, origin on the lawn) ----
+    X, Y, Z = (1, 0, 0), (0, 1, 0), (0, 0, 1)
+    wood, woodd = lin("#8a5a32"), lin("#6b4526")
+    stone, stoned = (0.72, 0.7, 0.66, 1.0), (0.5, 0.49, 0.46, 1.0)
+
+    def bx(mb, x0, y0, z0, x1, y1, z1, mat, col, skip=("-y",)):
+        mb.box(((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), X, Y, Z, abs(x1 - x0), abs(y1 - y0), abs(z1 - z0), mat, col, 1.5, skip)
+
+    def ring(mb, r0, r1, y, mat, col, n=20):
+        for i in range(n):
+            a0, a1 = i / n * math.tau, (i + 1) / n * math.tau
+            mb.face([(math.cos(a0) * r0, y, math.sin(a0) * r0), (math.cos(a1) * r0, y, math.sin(a1) * r0), (math.cos(a1) * r1, y, math.sin(a1) * r1), (math.cos(a0) * r1, y, math.sin(a0) * r1)],
+                    [(0, 0), (1, 0), (1, 1), (0, 1)], mat, col, nrm=(0, 1, 0))
+
+    def disc(mb, r, y, mat, col, n=20):
+        mb.face([(math.cos(i / n * math.tau) * r, y, math.sin(i / n * math.tau) * r) for i in range(n)],
+                [(0.5 + 0.5 * math.cos(i / n * math.tau), 0.5 + 0.5 * math.sin(i / n * math.tau)) for i in range(n)], mat, col, nrm=(0, 1, 0))
+
+    mb = MB()   # bench: slatted seat and back on two cast legs
+    for z in (-0.7, 0.7):
+        bx(mb, -0.28, 0.0, z - 0.04, 0.24, 0.42, z + 0.04, "metal", dk)
+        bx(mb, -0.3, 0.42, z - 0.04, -0.22, 0.92, z + 0.04, "metal", dk)
+    for k in range(3):
+        bx(mb, -0.2 + k * 0.16, 0.42, -0.9, -0.07 + k * 0.16, 0.47, 0.9, "wood", wood)
+    for k in range(2):
+        bx(mb, -0.27, 0.58 + k * 0.17, -0.9, -0.22, 0.71 + k * 0.17, 0.9, "wood", wood, skip=())
+    out["bench"] = mb
+    mb = MB()   # litter bin
+    mb.cyl((0, 0.08, 0), 0.26, 0.75, "metal", lin("#27402f"), n=10)
+    mb.cyl((0, 0.0, 0), 0.06, 0.1, "metal", dk, n=6)
+    ring(mb, 0.2, 0.3, 0.84, "metal", dk, n=10)
+    out["bin"] = mb
+    mb = MB()   # park lamp: a short post with a glowing lantern
+    mb.cyl((0, 0, 0), 0.11, 0.5, "metal", dk, n=8)
+    mb.cyl((0, 0.5, 0), 0.055, 2.9, "metal", dk, n=8, caps=False)
+    mb.cyl((0, 3.4, 0), 0.13, 0.42, "glow", lin("#ffe9b8"), n=8, r2=0.2)
+    mb.cyl((0, 3.82, 0), 0.26, 0.1, "metal", dk, n=8, r2=0.05)
+    out["plamp"] = mb
+    mb = MB()   # fountain: stone basin, bowl on a column, water in both
+    mb.cyl((0, 0, 0), 2.8, 0.6, "trim", stone, n=20, caps=False)
+    mb.cyl((0, 0, 0), 2.45, 0.6, "trim", stoned, n=20, caps=False)
+    ring(mb, 2.45, 2.8, 0.6, "trim", stone)
+    disc(mb, 2.45, 0.46, "water", (0.25, 0.55, 0.7, 1.0))
+    mb.cyl((0, 0, 0), 0.34, 1.5, "trim", stone, n=10, caps=False)
+    mb.cyl((0, 1.5, 0), 0.34, 0.34, "trim", stone, n=14, r2=1.05, caps=False)
+    ring(mb, 0.9, 1.05, 1.84, "trim", stone, n=14)
+    disc(mb, 0.9, 1.78, "water", (0.25, 0.55, 0.7, 1.0), n=14)
+    mb.cyl((0, 1.5, 0), 0.1, 0.9, "trim", stoned, n=8)
+    for i in range(6):   # arcs of water falling from the bowl
+        a = i / 6 * math.tau
+        mb.box((math.cos(a) * 1.18, 1.18, math.sin(a) * 1.18), (math.cos(a) * 0.35, -0.94, math.sin(a) * 0.35), (math.cos(a), 0.35, math.sin(a)), (-math.sin(a), 0, math.cos(a)), 1.5, 0.03, 0.14, "water", (0.75, 0.9, 1.0, 1.0))
+    out["fountain"] = mb
+    mb = MB()   # statue: a bronze figure on a stone plinth
+    bronze = lin("#4f6b55")
+    bx(mb, -0.85, 0.0, -0.85, 0.85, 0.25, 0.85, "trim", stoned)
+    bx(mb, -0.7, 0.25, -0.7, 0.7, 1.3, 0.7, "trim", stone)
+    bx(mb, -0.8, 1.3, -0.8, 0.8, 1.42, 0.8, "trim", stoned)
+    mb.cyl((0, 1.42, 0), 0.3, 1.0, "metal", bronze, n=8, r2=0.24)
+    bx(mb, -0.2, 2.42, -0.38, 0.2, 2.95, 0.38, "metal", bronze)
+    mb.cyl((0, 2.95, 0), 0.17, 0.36, "metal", bronze, n=8)
+    mb.box((0.1, 2.9, 0.52), (0, 0.5, 0.86), (0, 0.86, -0.5), X, 0.8, 0.14, 0.14, "metal", bronze)
+    out["statue"] = mb
+    mb = MB()   # gazebo: six posts under a pitched roof on a board deck
+    mb.cyl((0, 0, 0), 2.9, 0.24, "plank", (0.9, 0.82, 0.7, 1.0), n=6)
+    for i in range(6):
+        a = i / 6 * math.tau
+        mb.cyl((math.cos(a) * 2.6, 0.24, math.sin(a) * 2.6), 0.1, 2.86, "wood", (0.92, 0.92, 0.9, 1.0), n=6, caps=False)
+    mb.cyl((0, 3.1, 0), 3.3, 1.35, "roofmetal", lin("#7a3b2e"), n=6, r2=0.15)
+    mb.cyl((0, 3.02, 0), 3.3, 0.08, "wood", (0.92, 0.92, 0.9, 1.0), n=6)
+    out["gazebo"] = mb
+    mb = MB()   # playground: swings, a slide and a sandpit
+    red, blue, yel = lin("#d6392e"), lin("#2f6fd0"), lin("#f2c230")
+    for z in (-1.5, 1.5):
+        for sx in (-0.5, 0.5):
+            mb.box((-2.6 + sx * 0.6, 1.2, z), (sx * 0.5, 2.4, 0) / np.linalg.norm([sx * 0.5, 2.4, 0]), X, Z, 2.45, 0.09, 0.09, "metal", red)
+    bx(mb, -2.65, 2.36, -1.6, -2.55, 2.46, 1.6, "metal", red, skip=())
+    for z in (-0.6, 0.6):
+        for dz in (-0.18, 0.18):
+            bx(mb, -2.61, 0.55, z + dz - 0.01, -2.59, 2.36, z + dz + 0.01, "metal", dk, skip=("+y", "-y"))
+        bx(mb, -2.78, 0.5, z - 0.22, -2.42, 0.55, z + 0.22, "wood", blue, skip=())
+    for px, pz in ((1.0, -1.6), (1.0, -0.8), (1.9, -1.6), (1.9, -0.8)):
+        bx(mb, px - 0.05, 0.0, pz - 0.05, px + 0.05, 2.3, pz + 0.05, "metal", blue, skip=("+y", "-y"))
+    bx(mb, 0.95, 1.45, -1.65, 1.95, 1.53, -0.75, "wood", yel, skip=())
+    mb.box((2.95, 0.78, -1.2), (0.82, -0.57, 0), (0.57, 0.82, 0), Z, 2.6, 0.06, 0.7, "metal", yel)
+    for dz in (-0.36, 0.36):
+        mb.box((2.95, 0.9, -1.2 + dz), (0.82, -0.57, 0), (0.57, 0.82, 0), Z, 2.6, 0.22, 0.04, "metal", red)
+    for k in range(5):
+        bx(mb, 0.8, 0.25 + k * 0.28, -1.5, 0.95, 0.29 + k * 0.28, -0.9, "metal", red, skip=())
+    for (x0, z0, x1, z1) in ((0.7, 0.7, 3.7, 0.9), (0.7, 3.5, 3.7, 3.7), (0.7, 0.9, 0.9, 3.5), (3.5, 0.9, 3.7, 3.5)):
+        bx(mb, x0, 0.0, z0, x1, 0.3, z1, "wood", woodd)
+    mb.face([(0.9, 0.18, 0.9), (3.5, 0.18, 0.9), (3.5, 0.18, 3.5), (0.9, 0.18, 3.5)], [(0, 0), (1, 0), (1, 1), (0, 1)], "path", (1.0, 0.93, 0.75, 1.0), nrm=(0, 1, 0))
+    out["playground"] = mb
+    mb = MB()   # picnic table
+    bx(mb, -0.4, 0.7, -0.9, 0.4, 0.76, 0.9, "wood", wood, skip=())
+    for sx in (-0.78, 0.5):
+        bx(mb, sx, 0.4, -0.9, sx + 0.28, 0.45, 0.9, "wood", wood, skip=())
+    for z in (-0.7, 0.7):
+        bx(mb, -0.74, 0.0, z - 0.04, 0.74, 0.08, z + 0.04, "wood", woodd)
+        bx(mb, -0.04, 0.08, z - 0.04, 0.04, 0.7, z + 0.04, "wood", woodd, skip=("+y", "-y"))
+        bx(mb, -0.74, 0.34, z - 0.04, 0.74, 0.4, z + 0.04, "wood", woodd, skip=())
+    out["picnic"] = mb
+    mb = MB()   # flower bed: a mound of soil crowded with blossoms
+    frng = random.Random(77)
+    mb.cyl((0, 0, 0), 1.35, 0.14, "trim", lin("#3a2a1e"), n=12, r2=1.15)
+    cols = [lin(c) for c in ("#ff5fa2", "#ffd23f", "#ffffff", "#e23b3b", "#9b6bff", "#ff8a3d")]
+    for k in range(46):
+        a, r = frng.uniform(0, math.tau), 1.1 * math.sqrt(frng.random())
+        x, z, h = math.cos(a) * r, math.sin(a) * r, frng.uniform(0.22, 0.5)
+        bx(mb, x - 0.012, 0.12, z - 0.012, x + 0.012, 0.12 + h, z + 0.012, "wood", lin("#3f7a35"), skip=("+y", "-y"))
+        sz = frng.uniform(0.05, 0.085)
+        bx(mb, x - sz, 0.12 + h, z - sz, x + sz, 0.12 + h + sz * 1.2, z + sz, "wood", frng.choice(cols))
+    for k in range(16):
+        a, r = frng.uniform(0, math.tau), 1.15 * math.sqrt(frng.random())
+        x, z = math.cos(a) * r, math.sin(a) * r
+        bx(mb, x - 0.1, 0.1, z - 0.1, x + 0.1, 0.26, z + 0.1, "wood", lin("#2f6a2c"))
+    out["flowers"] = mb
     return out
 
 
-# ------------------------------------------------------------------------------------------------
+def rot_xz(lx, lz, r):
+    c, s_ = [(1, 0), (0, 1), (-1, 0), (0, -1)][r % 4]
+    return c * lx + s_ * lz, -s_ * lx + c * lz
+
+
+def stairs(mb, rp, col, outdoor=False):
+    """a flight of real steps along a collision ramp (treads level with the ramp at their middle), with handrails"""
+    ax, ay, az, bx, by, bz, wd = rp[:7]
+    dx, dz, H = bx - ax, bz - az, by - ay
+    Lh = math.hypot(dx, dz)
+    if Lh < 0.3 or abs(H) < 0.05:
+        return
+    t = np.array([dx / Lh, 0.0, dz / Lh])
+    lat = np.array([-t[2], 0.0, t[0]])
+    n = max(2, round(abs(H) / 0.18))
+    tread, rise = Lh / n, H / n
+    low = min(ay, by)
+    Lr = math.hypot(Lh, H)
+    sl = np.array([dx / Lr, H / Lr, dz / Lr])
+    mid = np.array([(ax + bx) / 2, (ay + by) / 2, (az + bz) / 2])
+    for i in range(n):
+        yt = ay + (i + 0.5) * rise
+        c = np.array([ax, 0.0, az]) + t * (i + 0.5) * tread
+        if outdoor:
+            thick = yt - (low - 0.45)
+            mb.box((c[0], yt - thick / 2, c[2]), t, (0, 1, 0), lat, tread + 0.03, thick, wd, "trim", col, 1.2, skip=("-y",))
+        else:
+            # indoors a step is its tread and its riser; one slab under the flight closes it
+            thick = abs(rise) + 0.02
+            mb.box((c[0], yt - thick / 2, c[2]), t, (0, 1, 0), lat, tread, thick, wd, "trim", col, 1.2, skip=("-y", "+z", "-z", "+x" if rise > 0 else "-x"))
+    if not outdoor:
+        mb.box(mid - [0, abs(rise) / 2 + 0.1, 0], sl, (0, 1, 0), lat, Lr, 0.16, wd, "trim", col, 3.0, skip=("+y",))
+    if outdoor and abs(H) < 0.75:
+        return
+    dk = (0.09, 0.09, 0.1, 1.0)
+    for sgn in (-1, 1):
+        o = lat * sgn * (wd / 2 - 0.05)
+        for yy in (0.98, 0.5):
+            mb.box(mid + o + [0, yy, 0], sl, (0, 1, 0), lat, Lr, 0.05, 0.05, "metal", dk, skip=("-x", "+x", "-y"))
+        for i in range(0, n, 4):
+            c = np.array([ax, ay + (i + 0.5) * rise, az]) + t * (i + 0.5) * tread + o
+            mb.box(c + [0, 0.49, 0], (1, 0, 0), (0, 1, 0), (0, 0, 1), 0.04, 0.98, 0.04, "metal", dk, skip=("+y", "-y", "-x", "-z"))
+
+
 def make_materials():
     mats = {}
     for m in MATS:
@@ -858,20 +1172,47 @@ if __name__ == "__main__":
             p = P["parts"][i]
             b = Building(i, p)
             mb = b.build()
-            # the inside, for first person: every floor slab and stair of the collision model becomes real geometry
-            # (the floor of one storey is the ceiling of the one below)
-            FLOORC, STAIRC = (0.62, 0.61, 0.58, 1.0), (0.5, 0.49, 0.47, 1.0)
+            b.interior()
+            r_ = int(p.get("rot") or 0) % 4
+            if r_:
+                # the collision model is built turned by quarter turns: the drawn building follows it
+                mb.v = [(*rot_xz(x_, z_, r_)[:1], y_, rot_xz(x_, z_, r_)[1]) for x_, y_, z_ in mb.v]
+                for dc in b.deco:
+                    dc[0], dc[2] = rot_xz(dc[0], dc[2], r_)
+                    if r_ % 2:
+                        dc[3], dc[5] = dc[5], dc[3]
+            # floors: every slab of the collision model is real geometry, boards on top and a white ceiling underneath
+            FLOORC, STAIRC = (0.62, 0.61, 0.58, 1.0), (0.56, 0.55, 0.53, 1.0)
+            bare = p.get("style") in ("warehouse", "rustic", "military", "station") or p["kind"] in ("barn", "hangar", "warehouse", "factory", "watch", "hut", "shack")
+            frng = random.Random(p.get("seed", i) + 11)
+            boards = lin(frng.choice(["#ffffff", "#e8d8c0", "#c9b090", "#f0e0c8", "#b89878"]))
             for bx in p.get("boxes", []):
                 if bx[4] <= 0.7 and bx[3] > 0.25 and bx[5] > 0.25:
-                    mb.box((bx[0], bx[1], bx[2]), (1, 0, 0), (0, 1, 0), (0, 0, 1), bx[3], bx[4], bx[5], "trim", FLOORC if min(bx[3], bx[5]) > 1.6 else STAIRC, 3.0)
-            for rp in p.get("ramps", []):
+                    c3, X, Y, Z = (bx[0], bx[1], bx[2]), (1, 0, 0), (0, 1, 0), (0, 0, 1)
+                    slab = min(bx[3], bx[5]) > 1.6 and bx[4] <= 0.35
+                    roof = bx[1] + bx[4] / 2 >= p["top"] - 0.05 and not p.get("gable")
+                    if not slab or bare or roof:
+                        mb.box(c3, X, Y, Z, bx[3], bx[4], bx[5], "trim", FLOORC, 3.0, skip=("-y",) if slab and not bare else ())
+                    else:
+                        shopf = p["kind"] == "shop" and abs(bx[1] + bx[4] / 2 - p["base"]) < 0.05
+                        mb.box(c3, X, Y, Z, bx[3], bx[4], bx[5], "tile" if shopf else "plank", (0.9, 0.9, 0.88, 1.0) if shopf else boards, 2.4, skip=("-y", "+x", "-x", "+z", "-z"))
+                        mb.box(c3, X, Y, Z, bx[3], bx[4], bx[5], "trim", FLOORC, 3.0, skip=("-y", "+y"))
+                    if slab and not bare:
+                        mb.box(c3, X, Y, Z, bx[3], bx[4], bx[5], "plaster", (0.95, 0.95, 0.93, 1.0), 2.0, skip=("+y", "+x", "-x", "+z", "-z"))
+            steps = set(p.get("steps") or [])
+            for ri, rp in enumerate(p.get("ramps", [])):
                 ax_, ay_, az_, bx_, by_, bz_, wd = rp[:7]
                 dx_, dy_, dz_ = bx_ - ax_, by_ - ay_, bz_ - az_
                 Lr = math.sqrt(dx_ * dx_ + dy_ * dy_ + dz_ * dz_)
                 Lh = math.hypot(dx_, dz_)
                 if Lr < 0.3 or Lh < 0.05:
                     continue
-                mb.box(((ax_ + bx_) / 2, (ay_ + by_) / 2 - 0.09, (az_ + bz_) / 2), (dx_ / Lr, dy_ / Lr, dz_ / Lr), (0, 1, 0), (-dz_ / Lh, 0, dx_ / Lh), Lr, 0.18, wd, "trim", STAIRC, 3.0)
+                if ri in steps:
+                    stairs(mb, rp, (0.6, 0.59, 0.57, 1.0), outdoor=True)
+                elif ri < p.get("floors", 0) and wd < 2.5:
+                    stairs(mb, rp, STAIRC)
+                else:
+                    mb.box(((ax_ + bx_) / 2, (ay_ + by_) / 2 - 0.09, (az_ + bz_) / 2), (dx_ / Lr, dy_ / Lr, dz_ / Lr), (0, 1, 0), (-dz_ / Lh, 0, dx_ / Lh), Lr, 0.18, wd, "trim", STAIRC, 3.0)
             tris += sum(len(f) - 2 for f in mb.f)
             to_blender(mb, f"b{i}", coll)
             p["model"] = f"bld_{g}.glb"

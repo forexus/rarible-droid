@@ -16,7 +16,7 @@ import json, math, os, sys
 import bpy, bmesh, mathutils
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
-PUB = os.path.normpath(os.path.join(ROOT, "..", "..", "public", "royale", "planet"))
+PUB = os.environ.get("CB_OUT") or os.path.normpath(os.path.join(ROOT, "..", "..", "public", "royale", "planet"))
 pack, src, more = sys.argv[1], sys.argv[2], sys.argv[3:]
 UNIT = 4.0  # CityBuilder units -> metres (a storey is ~0.87 units)
 KEEP = {
@@ -24,7 +24,7 @@ KEEP = {
     "industrial": lambda o: o.name in ("Factory1", "Factory2", "Factory3", "Factorylarge", "Factorylong", "Factoryoffice", "Filtrationstation",
                                          "Nuclearreactorbuilding", "Warehouse1", "Waterpowerbuilding", "Coolingtower"),
 }.get(pack, lambda o: True)   # the newer packs: every top-level building in the file
-MAX_TRIS = 16000
+MAX_TRIS = int(os.environ.get("CB_MAX", "16000"))
 TEXPX = 1024 if pack in ("metro", "industrial") else 256
 
 bpy.ops.wm.open_mainfile(filepath=src)

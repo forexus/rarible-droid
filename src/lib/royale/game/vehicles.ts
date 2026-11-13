@@ -142,6 +142,14 @@ export class Vehicle {
     this.settle(col, dt);
   }
 
+  /** a parked vehicle is put down on whatever is under its wheels (once it is near enough to matter) */
+  rested = false;
+  rest(col: Collision) {
+    this.rested = true;
+    if (this.cfg.kind === "air" || this.cfg.kind === "boat" || this.destroyed) return;
+    this.settle(col, 1);
+  }
+
   private settle(col: Collision, dt: number) {
     const c = this.cfg;
     if (c.kind === "boat") {

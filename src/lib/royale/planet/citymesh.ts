@@ -6,6 +6,7 @@ import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { asset, loadModel, packed } from "../assets";
 import { cutMaterial, NOISE_GLSL } from "../world/materials";
+import { Paved } from "./paved";
 import { Frame, type Planet } from "./data";
 
 const TEX = (n: string) => asset(`planet/tex/${n}.webp`);
@@ -32,6 +33,9 @@ function maskedTint(m: THREE.MeshStandardMaterial) {
  * tarred edges, long cracks and crazed areas, sealed cracks, oil spots, and puddles that mirror the sky.
  * All of it is drawn from the surface position in metres, so no two stretches of road look the same.
  */
+/** street materials you can stand on (bridge decks and parapets have their own colliders) */
+const WALKABLE = new Set(["asphalt", "paver", "curb", "grass", "path"]);
+
 function wornAsphalt(m: THREE.MeshStandardMaterial) {
   m.onBeforeCompile = (s) => {
     s.fragmentShader = s.fragmentShader
@@ -114,7 +118,26 @@ function makeMaterials(aniso: number) {
     paint: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.6, metalness: 0, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }),
     glass: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.05, metalness: 0.8 }),
     wood: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85 }),
+    // indoors: painted walls and ceilings, board floors
+    plaster: set("plaster", {}, true),
+    plank: set("plank", {}, true),
+    // parks: gravel paths (never cut open like a roof), fountain water
+    path: set("gravel"),
+    water: new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.04, metalness: 0.2, transparent: true, opacity: 0.82 }),
   };
+  // rooms get no sun: walls, ceilings and floors carry a little light of their own so interiors read as lit
+  for (const k of ["plaster", "plank"]) {
+    const m = mats[k] as THREE.MeshStandardMaterial;
+    m.emissive = new THREE.Color("#ffffff");
+    m.emissiveMap = m.map;
+    m.emissiveIntensity = k === "plaster" ? 0.34 : 0.2;
+    m.customProgramCacheKey = () => "maskedTintLit";
+    const prev = m.onBeforeCompile;
+    m.onBeforeCompile = (sh, r) => {
+      prev?.call(m, sh, r);
+      sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\ntotalEmissiveRadiance *= vColor.rgb;");
+    };
+  }
   wornAsphalt(mats.asphalt as THREE.MeshStandardMaterial);
   const glow = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.4, emissive: "#ffffff", emissiveIntensity: 1.6 });
   glow.onBeforeCompile = (s) => {
@@ -125,9 +148,9 @@ function makeMaterials(aniso: number) {
   sign.onBeforeCompile = glow.onBeforeCompile;
   mats.sign = sign;
   // buildings open up around the player (look-through circle, roofs off indoors); streets never cut
-  for (const k of ["facade", "trim", "gravel", "tile", "roofmetal", "awning", "metal", "glass", "wood", "glow", "sign"]) cutMaterial(mats[k] as THREE.MeshStandardMaterial);
+  for (const k of ["facade", "trim", "gravel", "tile", "roofmetal", "awning", "metal", "glass", "wood", "glow", "sign", "plaster", "plank"]) cutMaterial(mats[k] as THREE.MeshStandardMaterial);
   // seen from inside (first person) a floor slab is the ceiling of the room below and the roof closes the top storey
-  for (const k of ["facade", "trim", "gravel", "tile", "roofmetal", "wood", "metal"]) mats[k].side = THREE.DoubleSide;
+  for (const k of ["facade", "trim", "gravel", "tile", "roofmetal", "wood", "metal", "water"]) mats[k].side = THREE.DoubleSide;
   // streets sit a few cm above the flat city pad: a depth bias keeps them on top at any distance
   for (const k of ["asphalt", "paver", "curb", "grass"]) Object.assign(mats[k], { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -40 });
   Object.assign(mats.paint, { polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -60 });
@@ -155,8 +178,13 @@ export class CityMeshes {
     return !!this.P.data.roadmesh?.length && !this.failed.some((f) => f.startsWith("roads_"));
   }
 
+  /** the paved surfaces of every street mesh, for collision */
+  readonly paved: Paved;
+
   constructor(private P: Planet, aniso = 8) {
     this.mats = makeMaterials(aniso);
+    this.paved = new Paved(P.R);
+    P.paved = this.paved;
   }
 
   static has(P: Planet) {
@@ -396,6 +424,7 @@ export class CityMeshes {
 
   private addStreets(root: THREE.Object3D, cm: { d: number[]; R: number }) {
     const B = this.bender(cm);
+    const chart = this.paved.chart(B.up, B.f.e, B.f.s, cm.R);
     // group the 120 m tiles into ~4 chunks by quadrant so distant ones can be hidden
     const quads = new Map<string, Map<THREE.Material, THREE.BufferGeometry[]>>();
     root.traverse((o) => {
@@ -406,6 +435,7 @@ export class CityMeshes {
       g.applyMatrix4(me.matrixWorld);
       g.computeBoundingBox();
       const c = g.boundingBox!.getCenter(new THREE.Vector3());
+      if (WALKABLE.has((me.material as THREE.Material).name)) this.paved.add(chart, g, (me.material as THREE.Material).name === "grass");
       B.bend(g);
       const key = `${c.x > 0 ? 1 : 0}${c.z > 0 ? 1 : 0}`;
       let byMat = quads.get(key);
@@ -440,11 +470,13 @@ export class CityMeshes {
       const meshes = byChart.get(rm.chart);
       if (!meshes) continue;
       const B = this.bender(rm);
+      const chart = this.paved.chart(B.up, B.f.e, B.f.s, rm.R);
       const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
       for (const me of meshes) {
         const g = me.geometry.clone();
         me.updateWorldMatrix(true, false);
         g.applyMatrix4(me.matrixWorld);
+        if (WALKABLE.has((me.material as THREE.Material).name)) this.paved.add(chart, g, (me.material as THREE.Material).name === "grass");
         B.bend(g);
         const mat = this.matFor(me.material);
         let l = byMat.get(mat);
@@ -460,12 +492,12 @@ export class CityMeshes {
     const proto = (name: string) => this.collect(root, name).map((m) => ({ geo: m.geometry, mat: this.matFor(m.material) }));
     const lamp = proto("lamp"), pole = proto("tl_pole"), arm = proto("tl_arm"), head = proto("tl_head");
     const m4 = new THREE.Matrix4(), s = new THREE.Matrix4(), e = new THREE.Vector3(), up = new THREE.Vector3(), so = new THREE.Vector3(), d = new THREE.Vector3(), pos = new THREE.Vector3();
-    const sets: { d: number[]; R: number; pad?: number; lamps: number[][]; lights: number[][] }[] = [...(P.data.citymesh ?? []), ...(P.data.roadmesh ?? [])];
+    const sets: { d: number[]; R: number; pad?: number; lamps: number[][]; lights: number[][]; props?: Record<string, number[][]> }[] = [...(P.data.citymesh ?? []), ...(P.data.roadmesh ?? [])];
     for (const cm of sets) {
       const B = this.bender(cm);
       const city = cm.pad !== undefined;
-      const place = (x: number, z: number, yaw: number, yy = 0) => {
-        const y = (city ? cm.pad! : yy) + 0.17;
+      const place = (x: number, z: number, yaw: number, yy = 0, lift = 0.17) => {
+        const y = (city ? cm.pad! : yy) + lift;
         B.dir(x, z, d);
         up.copy(d);
         // yaw is measured in the city's tangent plane; carry that direction over to this point
@@ -488,6 +520,8 @@ export class CityMeshes {
         }
         this.chunks.push({ center: B.up.clone().multiplyScalar(P.R), radius: cm.R + 80, meshes });
       };
+      // park furniture stands on the lawn
+      for (const [name, list] of Object.entries(cm.props ?? {})) if (list.length) inst(proto(name), list.map(([x, z, yaw]) => place(x, z, yaw, 0, 0.02).clone()));
       inst(lamp, cm.lamps.map(([x, z, yaw, y]) => place(x, z, yaw, y).clone()));
       inst(pole, cm.lights.map(([x, z, yaw, , y]) => place(x, z, yaw, y).clone()));
       inst(arm, cm.lights.map(([x, z, yaw, l, y]) => place(x, z, yaw, y).clone().multiply(s.makeScale(l, 1, 1))));

@@ -516,6 +516,8 @@ export class PlanetRoyale extends Game {
       this.cityMesh?.update(camW, Math.min(2600, 900 + alt * 2));
       this.trees.update(this.meW, Math.min(1600, 450 + alt * 2));
       this.skids.update(this.meW);
+      for (const v of this.vehicles.values())
+        if (!v.rested && !v.driver && (v.pos.x - this.me.pos.x) ** 2 + (v.pos.z - this.me.pos.z) ** 2 < 170 * 170) v.rest(this.col);
       if (this.loot) this.loot.update(this.me.pos, this.t);
       this.streamVehicles();
       if (this.takenQueue.length && this.net.isHost()) {

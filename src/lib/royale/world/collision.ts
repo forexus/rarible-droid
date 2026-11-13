@@ -3,6 +3,7 @@
 import { BOX, RAMP, TREEN, type World, terrainHeight } from "./world";
 
 const CELL = 16;
+const ROCK = 8;
 
 export type RayHit = { dist: number; nx: number; ny: number; nz: number; kind: "terrain" | "box" | "water" | "none"; box: number };
 
@@ -16,6 +17,9 @@ export class Collision {
   private stamp: Uint32Array;
   private rstamp: Uint32Array;
   private tick = 1;
+  /** boulders as the shape they are drawn with: x, y (origin), z, scale, then the rock's own x and z axes in this frame */
+  private rocks: Float32Array;
+  private kgrid = new Map<number, number[]>();
   disabled = new Set<number>();
   /** rotated boxes: per box [cx, cz, cos, sin, halfX, halfZ]; rot[i*6+4] = 0 marks an axis-aligned box */
   rot: Float32Array;
@@ -29,6 +33,7 @@ export class Collision {
     this.bmin = new Float32Array(this.n * 6);
     this.rot = new Float32Array(this.n * 6);
     const yaw = (world as World & { boxYaw?: Float32Array }).boxYaw;
+    const rocks = (world as World & { rocks?: Float32Array }).rocks;
     for (let i = 0; i < nb; i++) {
       const o = i * BOX;
       const cx = world.boxes[o], cy = world.boxes[o + 1], cz = world.boxes[o + 2];
@@ -45,8 +50,9 @@ export class Collision {
     for (let t = 0; t < nt; t++) {
       const o = t * TREEN;
       const x = world.trees[o], y = world.trees[o + 1], z = world.trees[o + 2], ty = world.trees[o + 3], s = world.trees[o + 4];
-      const r = ty === 2 ? 0 : ty === 3 ? 1.05 * s : 0.35 * s;
-      const h = ty === 0 ? 9 * s : ty === 1 ? 7 * s : ty === 3 ? 1.5 * s : ty === 4 ? 4.5 * s : 0;
+      // boulders: where the rock's real shape is known (rocks, below) only its solid core is a box; you stand on the dome
+      const r = ty === 2 ? 0 : ty === 3 ? (rocks ? 0.6 : 0.85) * s : 0.35 * s;
+      const h = ty === 0 ? 9 * s : ty === 1 ? 7 * s : ty === 3 ? (rocks ? 0.8 : 1.1) * s - 0.15 : ty === 4 ? 4.5 * s : 0;
       this.setBox(nb + t, x - r, y - 1, z - r, x + r, y + h, z + r);
     }
     for (let i = 0; i < this.n; i++) {
@@ -60,6 +66,12 @@ export class Collision {
       const w = r[o + 6] / 2 + 1;
       this.insert(this.rgrid, i, Math.min(r[o], r[o + 3]) - w, Math.min(r[o + 2], r[o + 5]) - w, Math.max(r[o], r[o + 3]) + w, Math.max(r[o + 2], r[o + 5]) + w);
     }
+    if (rocks)
+      for (let i = 0; i < rocks.length / ROCK; i++) {
+        const o = i * ROCK, rr = rocks[o + 3] * 1.6;
+        this.insert(this.kgrid, i, rocks[o] - rr, rocks[o + 2] - rr, rocks[o] + rr, rocks[o + 2] + rr);
+      }
+    this.rocks = rocks ?? new Float32Array(0);
     this.stamp = new Uint32Array(this.n);
     this.rstamp = new Uint32Array(nr);
   }
@@ -146,6 +158,26 @@ export class Collision {
     return ay + (by - ay) * tc;
   }
 
+  /** top of boulder i at (x,z): the same bumpy dome the mesh is made from, or -Infinity beside it */
+  rockHeight(i: number, x: number, z: number) {
+    const k = this.rocks, o = i * ROCK, s = k[o + 3];
+    const dx = (x - k[o]) / s, dz = (z - k[o + 2]) / s;
+    const u = dx * k[o + 4] + dz * k[o + 5], w = dx * k[o + 6] + dz * k[o + 7];
+    if (u * u + w * w > 2.4) return -Infinity;
+    let n = 1, y0 = 0;
+    for (let it = 0; it < 4; it++) {
+      const x0 = u / n, z0 = w / n, q = 1.44 - x0 * x0 - z0 * z0;
+      if (q <= 0) return -Infinity;
+      y0 = Math.sqrt(q);
+      n = 1 + 0.18 * Math.sin(x0 * 3.1) * Math.cos(z0 * 2.7) + 0.1 * Math.sin(y0 * 5.3);
+    }
+    return k[o + 1] + (n * y0 * 0.75 + 0.5) * 0.85 * s;
+  }
+  private rocksIn(x: number, z: number, cb: (i: number) => void) {
+    const a = this.kgrid.get(key(Math.floor(x / CELL), Math.floor(z / CELL)));
+    if (a) for (const i of a) cb(i);
+  }
+
   /**
    * Highest walkable surface below y + stepUp at (x,z). Uses a small footprint radius so you can stand on edges.
    */
@@ -162,6 +194,11 @@ export class Collision {
       const h = this.rampHeight(i, x, z, 0.1);
       if (h <= lim && h > best) best = h;
     });
+    if (this.rocks.length)
+      this.rocksIn(x, z, (i) => {
+        const h = this.rockHeight(i, x, z);
+        if (h <= lim && h > best) best = h;
+      });
     return best;
   }
 
@@ -215,6 +252,23 @@ export class Collision {
       });
       if (!moved) break;
     }
+    // boulders: where the rock face is too tall to step onto, slide back out along the radius
+    if (this.rocks.length)
+      this.rocksIn(p.x, p.z, (i) => {
+        const k = this.rocks, o = i * ROCK;
+        if (k[o + 1] >= p.y + height) return;
+        let dx = p.x - k[o], dz = p.z - k[o + 2];
+        const d = Math.hypot(dx, dz) || 1e-3;
+        dx /= d; dz /= d;
+        for (let it = 0; it < 40; it++) {
+          let tall = false;
+          for (const [ox, oz] of [[0, 0], [-dx * radius, -dz * radius]]) if (this.rockHeight(i, p.x + ox, p.z + oz) > p.y + stepUp) tall = true;
+          if (!tall) break;
+          p.x += dx * 0.08;
+          p.z += dz * 0.08;
+          hit = true;
+        }
+      });
     return hit;
   }
 

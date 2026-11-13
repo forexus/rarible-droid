@@ -17,12 +17,23 @@ class PatchCollision extends Collision {
   terrain(x: number, z: number) {
     const w = this.f.toWorld(x, 0, z, _w);
     const d = w.normalize();
-    const s = d.multiplyScalar(this.planet.R + this.planet.height(d));
+    const s = d.multiplyScalar(this.planet.R + this.planet.ground(d));
     return this.f.toLocal(s, _l).y;
+  }
+  /** on a slope the feet rest on the uphill edge of the footprint, so a body never sinks into the hillside */
+  ground(x: number, z: number, y: number, stepUp = 0.55, radius = 0.25) {
+    let g = super.ground(x, z, y, stepUp, radius);
+    if (radius <= 0.6) {
+      const r = 0.3;
+      const t = Math.max(this.terrain(x + r, z), this.terrain(x - r, z), this.terrain(x, z + r), this.terrain(x, z - r));
+      if (t > g && t < g + 0.6) g = t;
+    }
+    return g;
   }
 }
 const _w = new THREE.Vector3();
 const _l = new THREE.Vector3();
+const _Y = new THREE.Vector3(0, 1, 0);
 
 export class Patch {
   frame: Frame;
@@ -71,13 +82,23 @@ export class Patch {
         ramps.push(a.x, a.y, a.z, b.x, b.y, b.z, r[6], r[7]);
       }
     });
-    for (const t of planet.data.trees) {
+    const rocks: number[] = [];
+    const q = new THREE.Quaternion(), qy = new THREE.Quaternion(), ex = new THREE.Vector3(), ez = new THREE.Vector3();
+    planet.data.trees.forEach((t, id) => {
       tmp.set(t[0], t[1], t[2]);
-      if (tmp.dot(F.u) < Math.cos(radius / R)) continue;
+      if (tmp.dot(F.u) < Math.cos(radius / R)) return;
       planet.surface(tmp, a, -0.1);
       F.toLocal(a, b);
       trees.push(b.x, b.y, b.z, t[3], t[4]);
-    }
+      if (t[3] === 3) {
+        // the boulder exactly as PlanetTrees draws it: sunk 0.25 m, turned by its index
+        q.setFromUnitVectors(_Y, tmp.normalize());
+        q.multiply(qy.setFromAxisAngle(_Y, (id * 2.399) % (Math.PI * 2)));
+        ex.set(1, 0, 0).applyQuaternion(q);
+        ez.set(0, 0, 1).applyQuaternion(q);
+        rocks.push(b.x, b.y - 0.15, b.z, t[4], ex.dot(F.e), ex.dot(F.s), ez.dot(F.e), ez.dot(F.s));
+      }
+    });
     // POIs, the keycard bunker and the boss lairs in patch coordinates
     const pois = planet.data.pois.map((q) => {
       F.toLocal(tmp.set(q.d[0], q.d[1], q.d[2]).multiplyScalar(R), a);
@@ -100,7 +121,7 @@ export class Patch {
       size: 1e7, res: 2, hmin: 0, hmax: 1, lava: -999, heights: new Float32Array(4), palette: planet.data.palette, pois, roads: [],
       boxes: Float32Array.from(boxes), ramps: Float32Array.from(ramps), buildings: [], doors: doorsList, bunker,
       bosses, vehicles: [], loot: new Float32Array(0), trees: Float32Array.from(trees), features: [],
-      boxYaw: Float32Array.from(yaws),
+      boxYaw: Float32Array.from(yaws), rocks: Float32Array.from(rocks),
     } as unknown as World;
     this.world = world;
     this.col = new PatchCollision(world, planet, F);

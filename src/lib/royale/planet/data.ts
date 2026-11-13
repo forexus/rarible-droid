@@ -39,7 +39,7 @@ export type PlanetData = {
   decals?: { poi: string; d: number[]; half: number; y: number; file: string; tiles?: number; tilem?: number; files?: string[] }[];
   /** Blender-built cities: street mesh file, lamps [x, z, yaw] and traffic lights [x, z, yaw, arm] in the city plane */
   roadmesh?: { chart: number; d: number[]; R: number; file: string; lamps: number[][]; lights: number[][] }[];
-  citymesh?: { poi: string; d: number[]; pad: number; R: number; streets: string; lamps: number[][]; lights: number[][] }[];
+  citymesh?: { poi: string; d: number[]; pad: number; R: number; streets: string; lamps: number[][]; lights: number[][]; props?: Record<string, number[][]> }[];
   /** battle royale: boss lairs and parked vehicles (yaw in the spawn's own frame; "part" = inside a part, p in its frame) */
   bosses?: { id: string; name: string; poi: string; hp: number; style: "magma" | "pirate" | "mech"; d: number[]; y: number }[];
   vehicles?: { type: string; d?: number[]; y?: number; yaw: number; locked: boolean; part?: number; p?: number[] }[];
@@ -58,6 +58,8 @@ export class Planet {
   readonly N: number;
   readonly M: number;
   readonly faces: { n: THREE.Vector3; u: THREE.Vector3; v: THREE.Vector3 }[];
+  /** paved surfaces (roads, sidewalks, city lawns) once the street meshes are loaded */
+  paved: { height(d: THREE.Vector3): number; lawn: boolean } | null = null;
   constructor(public data: PlanetData) {
     this.R = data.R;
     this.N = data.N;
@@ -94,6 +96,14 @@ export class Planet {
     return hv < lo - m ? lo - m : hv > hi + m ? hi + m : hv;
   }
 
+  /** the ground you stand on: the terrain, or the paved surface lying just above it */
+  ground(d: THREE.Vector3): number {
+    const h = this.height(d);
+    if (!this.paved) return h;
+    const p = this.paved.height(_g.copy(d).normalize());
+    return p > h && p < h + 2.2 ? p : h;
+  }
+
   /** surface point (world) along a direction */
   surface(d: THREE.Vector3, out = new THREE.Vector3(), lift = 0) {
     out.copy(d).normalize();
@@ -111,6 +121,7 @@ export class Planet {
   }
 }
 const _t = new THREE.Vector3();
+const _g = new THREE.Vector3();
 
 /** local frame (east, up, south) of a direction, matching globe3d.py */
 export class Frame {
@@ -172,5 +183,45 @@ export async function loadPlanet(onProgress?: (p: number) => void): Promise<Plan
   const heights = new Float32Array(img.width * img.height);
   const span = json.hmax - json.hmin;
   for (let i = 0; i < heights.length; i++) heights[i] = json.hmin + (((px[i * 4] << 8) | px[i * 4 + 1]) / 65535) * span;
+  json.trees = clearRoads(json);
   return new Planet({ ...json, heights });
+}
+
+/** drop every tree and boulder standing on a road, its sidewalks, a junction or a forecourt */
+function clearRoads(json: PlanetData): number[][] {
+  const R = json.R, CELL = 40;
+  const grid = new Map<number, number[]>();
+  const segs: number[] = [];
+  const key = (x: number, y: number, z: number) => ((Math.floor(x / CELL) + 512) * 1024 + (Math.floor(y / CELL) + 512)) * 1024 + (Math.floor(z / CELL) + 512);
+  const put = (k: number, i: number) => {
+    const l = grid.get(k);
+    if (l) { if (l[l.length - 1] !== i) l.push(i); } else grid.set(k, [i]);
+  };
+  const seg = (a: number[], b: number[], rad: number) => {
+    const i = segs.length / 7;
+    const la = Math.hypot(a[0], a[1], a[2]) / R, lb = Math.hypot(b[0], b[1], b[2]) / R;
+    segs.push(a[0] / la, a[1] / la, a[2] / la, b[0] / lb, b[1] / lb, b[2] / lb, rad);
+    const o = i * 7, n = Math.max(1, Math.ceil(Math.hypot(segs[o + 3] - segs[o], segs[o + 4] - segs[o + 1], segs[o + 5] - segs[o + 2]) / 12));
+    for (let k = 0; k <= n; k++) {
+      const x = segs[o] + ((segs[o + 3] - segs[o]) * k) / n, y = segs[o + 1] + ((segs[o + 4] - segs[o + 1]) * k) / n, z = segs[o + 2] + ((segs[o + 5] - segs[o + 2]) * k) / n;
+      for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) for (let dz = -1; dz <= 1; dz++) put(key(x + dx * rad, y + dy * rad, z + dz * rad), i);
+    }
+  };
+  for (const r of json.roads) for (let i = 0; i + 1 < r.pts.length; i++) seg(r.pts[i], r.pts[i + 1], r.w / 2 + 3.6);
+  for (const j of json.junctions ?? []) for (let i = 0; i < j.poly.length; i++) seg(j.c, j.poly[i], 3);
+  for (const g of json.gas ?? []) seg(g.d, g.d, 20);
+  return json.trees.filter((t) => {
+    const x = t[0] * R, y = t[1] * R, z = t[2] * R;
+    const l = grid.get(key(x, y, z));
+    if (!l) return true;
+    const extra = t[3] === 3 ? 1.3 * t[4] : t[3] === 2 ? 0.4 : 0.9;
+    for (const i of l) {
+      const o = i * 7;
+      const bx = segs[o + 3] - segs[o], by = segs[o + 4] - segs[o + 1], bz = segs[o + 5] - segs[o + 2];
+      const u = Math.max(0, Math.min(1, ((x - segs[o]) * bx + (y - segs[o + 1]) * by + (z - segs[o + 2]) * bz) / Math.max(1e-6, bx * bx + by * by + bz * bz)));
+      const rr = segs[o + 6] + extra;
+      if ((segs[o] + bx * u - x) ** 2 + (segs[o + 1] + by * u - y) ** 2 + (segs[o + 2] + bz * u - z) ** 2 < rr * rr) return false;
+    }
+    return true;
+  });
 }

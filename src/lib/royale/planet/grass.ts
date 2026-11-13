@@ -5,7 +5,7 @@ import * as THREE from "three";
 import { NOISE_GLSL, shared, stylized } from "../world/materials";
 import { boulder, foliageMaterial, leafyPlant } from "../world/vegetation";
 import { leafTex, rockTex } from "../world/textures";
-import type { Planet } from "./data";
+import { Frame, type Planet } from "./data";
 
 const TILE = 3; // height-map cells per tile side (about 15.6 m)
 const PER = 34; // tufts per tile side
@@ -13,6 +13,8 @@ const RANGE = 62; // metres
 
 type Tile = { meshes: THREE.InstancedMesh[]; center: THREE.Vector3 };
 type Seg = { a: THREE.Vector3; b: THREE.Vector3; r: number };
+/** ground a tuft must stay off: a rectangle (centre, its two axes, half sizes) or a circle (hz = 0) */
+type Plot = { p: THREE.Vector3; ex: THREE.Vector3; ez: THREE.Vector3; hx: number; hz: number };
 
 function bladeTexture() {
   const c = document.createElement("canvas");
@@ -75,7 +77,7 @@ export class PlanetGrass {
   private eye = new THREE.Vector3(0, 1e6, 0);
   private grid = new Map<number, Seg[]>();
   private cities: { d: THREE.Vector3; r: number }[] = [];
-  private plots = new Map<number, { p: THREE.Vector3; r: number }[]>();
+  private plots = new Map<number, Plot[]>();
   private t = 0;
 
   constructor(private P: Planet) {
@@ -156,35 +158,44 @@ export class PlanetGrass {
         }
       }
     }
+    const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3(0, 0, 1);
     for (const j of P.data.junctions ?? []) {
       const c = new THREE.Vector3(j.c[0], j.c[1], j.c[2]).normalize().multiplyScalar(R);
       let rad = 6;
       for (const q of j.poly) rad = Math.max(rad, c.distanceTo(new THREE.Vector3(q[0], q[1], q[2]).normalize().multiplyScalar(R)) + 1.5);
-      this.addPlot(c, rad);
+      this.addPlot({ p: c, ex: X, ez: Z, hx: rad, hz: 0 });
     }
+    const pf = new Frame();
     for (const p of P.data.parts) {
-      const bx = (p as { boxes?: number[][] }).boxes;
-      if (!bx?.length || (p as { kind?: string }).kind === "bridge") continue;
-      let rad = 2;
-      for (const b of bx) rad = Math.max(rad, Math.hypot(Math.abs(b[0]) + b[3], Math.abs(b[2]) + b[5]));
-      this.addPlot(new THREE.Vector3(p.d[0], p.d[1], p.d[2]).normalize().multiplyScalar(R), Math.min(60, rad + 1.2));
+      if (p.kind === "bridge") continue;
+      pf.set(new THREE.Vector3(p.d[0], p.d[1], p.d[2]), R, p.yaw ?? 0);
+      const ex = pf.e.clone(), ez = pf.s.clone();
+      if (p.w && p.dd) {
+        // a building: its footprint and a strip of trodden ground around it
+        const odd = (p.rot ?? 0) % 2 === 1;
+        this.addPlot({ p: pf.o.clone(), ex, ez, hx: (odd ? p.dd : p.w) / 2 + 1.1, hz: (odd ? p.w : p.dd) / 2 + 1.1 });
+      } else for (const b of p.boxes ?? []) this.addPlot({ p: pf.toWorld(b[0], 0, b[2]), ex, ez, hx: b[3] / 2 + 0.25, hz: b[5] / 2 + 0.25 });
     }
-    for (const g of P.data.gas ?? []) this.addPlot(new THREE.Vector3(g.d[0], g.d[1], g.d[2]).normalize().multiplyScalar(R), 24);
+    for (const g of P.data.gas ?? []) this.addPlot({ p: new THREE.Vector3(g.d[0], g.d[1], g.d[2]).normalize().multiplyScalar(R), ex: X, ez: Z, hx: 24, hz: 0 });
     for (const c of P.data.citymesh ?? []) {
       const poi = P.data.pois.find((q) => q.id === c.poi);
-      this.cities.push({ d: new THREE.Vector3(c.d[0], c.d[1], c.d[2]).normalize(), r: (poi?.r ?? 400) + 62 });
+      this.cities.push({ d: new THREE.Vector3(c.d[0], c.d[1], c.d[2]).normalize(), r: c.R + 50 });
     }
   }
 
-  private addPlot(p: THREE.Vector3, r: number) {
+  private addPlot(pl: Plot) {
+    const r = pl.hz ? Math.hypot(pl.hx, pl.hz) : pl.hx, p = pl.p;
     const n = Math.ceil(r / 32);
+    const seen = new Set<number>();
     for (let dx = -n; dx <= n; dx++)
       for (let dy = -n; dy <= n; dy++)
         for (let dz = -n; dz <= n; dz++) {
           const key = this.key3(p.x + dx * 32, p.y + dy * 32, p.z + dz * 32);
+          if (seen.has(key)) continue;
+          seen.add(key);
           let l = this.plots.get(key);
           if (!l) this.plots.set(key, (l = []));
-          l.push({ p, r });
+          l.push(pl);
         }
   }
 
@@ -217,8 +228,9 @@ export class PlanetGrass {
     this.dirAt(f, (ti + 0.5) * TILE, (tj + 0.5) * TILE, d);
     P.surface(d, center);
     const out: Tile = { meshes: [], center };
-    for (const c of this.cities) if (Math.acos(Math.min(1, c.d.dot(d))) * R < c.r - 14) return out;
+    // in a city, grass grows only on the lawns of the street mesh
     const near = this.cities.filter((c) => Math.acos(Math.min(1, c.d.dot(d))) * R < c.r + 14);
+    if (near.length && !P.paved) return out;
     const q = new THREE.Quaternion(), qy = new THREE.Quaternion(), sc = new THREE.Vector3(), m4 = new THREE.Matrix4(), col = new THREE.Color();
     const Y = new THREE.Vector3(0, 1, 0);
     const tm: THREE.Matrix4[] = [], tc: THREE.Color[] = [], bm: THREE.Matrix4[] = [], sm: THREE.Matrix4[] = [];
@@ -228,9 +240,14 @@ export class PlanetGrass {
         const r1 = rnd(), r2 = rnd(), r3 = rnd(), r4 = rnd(), r5 = rnd();
         const i = (ti + (a + r1) / PER) * TILE, j = (tj + (b + r2) / PER) * TILE;
         this.dirAt(f, i, j, d);
-        const h = P.height(d);
+        let h = P.height(d);
         if (h < 3.2 || h > 170) continue;
-        if (near.length && near.some((c) => Math.acos(Math.min(1, c.d.dot(d))) * R < c.r)) continue;
+        const city = near.length > 0 && near.some((c) => Math.acos(Math.min(1, c.d.dot(d))) * R < c.r);
+        if (city) {
+          const ph = P.paved!.height(d);
+          if (!(ph > h - 1) || !P.paved!.lawn) continue;
+          h = ph + 0.03;
+        }
         this.dirAt(f, i + 0.3, j, e);
         const s1 = (P.height(e) - h) / (0.3 * cell);
         this.dirAt(f, i, j + 0.3, e);
@@ -248,7 +265,11 @@ export class PlanetGrass {
           }
         if (!ok) continue;
         const pl = this.plots.get(this.key3(w.x, w.y, w.z));
-        if (pl) for (const g of pl) if (g.p.distanceToSquared(w) < g.r * g.r) { ok = false; break; }
+        if (pl)
+          for (const g of pl) {
+            ap.copy(w).sub(g.p);
+            if (g.hz ? Math.abs(ap.dot(g.ex)) < g.hx && Math.abs(ap.dot(g.ez)) < g.hz : ap.lengthSq() < g.hx * g.hx) { ok = false; break; }
+          }
         if (!ok) continue;
         p.copy(d).multiplyScalar(R + h - 0.03);
         // lean with the slope: up is the terrain normal, roughly
@@ -256,6 +277,14 @@ export class PlanetGrass {
         q.setFromUnitVectors(Y, e);
         qy.setFromAxisAngle(Y, r3 * Math.PI * 2);
         q.multiply(qy);
+        if (city) {
+          // a mown lawn: short, even, the green of the turf under it
+          const wid = 0.7 + r4 * 0.5, hgt = 0.4 + r3 * 0.3;
+          tm.push(m4.clone().compose(p, q, sc.set(wid, hgt, wid)));
+          const v = 0.5 + r1 * 0.14;
+          tc.push(col.clone().setRGB(v * 0.62, v * 0.9, v * 0.5));
+          continue;
+        }
         if (r5 > 0.994 && slope < 0.3) {
           const k = 0.45 + r4 * 0.5;
           bm.push(new THREE.Matrix4().compose(p, q, sc.set(k, k * 0.8, k)));

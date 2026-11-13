@@ -227,10 +227,25 @@ export function moveActor(col: Collision, a: Actor, inp: MoveInput, dt: number) 
   }
   v.y -= GRAVITY * dt;
   if (v.y < -60) v.y = -60;
-  const oldY = p.y;
+  const oldY = p.y, oldX = p.x, oldZ = p.z;
   p.x += v.x * dt;
   p.z += v.z * dt;
   col.pushOut(p, a.radius, a.crouch ? 1.2 : a.height, 0.55);
+  if (wasGround) {
+    // cliffs: bare ground steeper than about 52 degrees cannot be walked up, and you slide off it
+    const e = 0.5, th = col.terrain(p.x, p.z);
+    if (p.y - th < 0.5) {
+      const gx = (col.terrain(p.x + e, p.z) - col.terrain(p.x - e, p.z)) / (2 * e), gz = (col.terrain(p.x, p.z + e) - col.terrain(p.x, p.z - e)) / (2 * e);
+      const sl = Math.hypot(gx, gz);
+      if (sl > 1.3) {
+        const ux = gx / sl, uz = gz / sl;
+        const climb = (p.x - oldX) * ux + (p.z - oldZ) * uz;
+        const slide = Math.min(5, (sl - 1.3) * 6) * dt;
+        p.x -= ux * (Math.max(0, climb) + slide);
+        p.z -= uz * (Math.max(0, climb) + slide);
+      }
+    }
+  }
   p.y += v.y * dt;
   // head bump
   if (v.y > 0) {

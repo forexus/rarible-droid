@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { mergeGeometries } from "three/examples/jsm/utils/BufferGeometryUtils.js";
 import { TREEN, type World } from "./world";
 import { addCut, NOISE_GLSL, shared, stylized } from "./materials";
-import { barkTex, frondTex, leafTex, rockTex } from "./textures";
+import { barkTex, canopyTex, frondTex, leafTex, rockTex } from "./textures";
 
 const CELL = 500;
 
@@ -40,92 +40,125 @@ export function bentCard(len: number, width: number, droop: number, lift: number
 
 export type Kind = { trunk: THREE.BufferGeometry | null; leaves: THREE.BufferGeometry | null };
 
+/** deterministic scatter for the tree models */
+function seeded(seed: number) {
+  let s = seed;
+  return () => ((s = (s * 16807) % 2147483647) / 2147483647);
+}
+
+/** a smooth tapered tube through the given points: a trunk or a limb */
+export function limb(pts: [number, number, number][], r0: number, r1: number, sides = 7, col = "#ffffff") {
+  const curve = new THREE.CatmullRomCurve3(pts.map((p) => new THREE.Vector3(p[0], p[1], p[2])));
+  const segs = Math.max(3, (pts.length - 1) * 3);
+  const g = new THREE.TubeGeometry(curve, segs, 1, sides, false);
+  const pos = g.attributes.position, uv = g.attributes.uv;
+  const c = new THREE.Vector3(), v = new THREE.Vector3();
+  const len = curve.getLength();
+  for (let i = 0; i <= segs; i++) {
+    curve.getPointAt(i / segs, c);
+    const r = r0 + (r1 - r0) * (i / segs);
+    for (let j = 0; j <= sides; j++) {
+      const k = i * (sides + 1) + j;
+      v.fromBufferAttribute(pos, k).sub(c).multiplyScalar(r).add(c);
+      pos.setXYZ(k, v.x, v.y, v.z);
+      uv.setXY(k, (j / sides) * 2, (i / segs) * len * 0.5);
+    }
+  }
+  g.computeVertexNormals();
+  return tint(g, col);
+}
+
+/**
+ * A crown: sprays of leaves scattered through an ellipsoid, each lit as part of the whole crown
+ * (normals point out from the middle), so the tree shades like a round mass and not a stack of cards.
+ */
+function crown(cx: number, cy: number, cz: number, rx: number, ry: number, rz: number, n: number, size: number, rnd: () => number, tones: string[]) {
+  const out: THREE.BufferGeometry[] = [];
+  const nrm = new THREE.Vector3();
+  for (let i = 0; i < n; i++) {
+    // golden-spiral directions, pushed toward the outside of the crown
+    const yv = 1 - (i / (n - 1)) * 1.85;
+    const rr = Math.sqrt(Math.max(0, 1 - yv * yv));
+    const a = i * 2.399 + rnd() * 0.5;
+    const k = 0.5 + 0.5 * Math.sqrt(rnd());
+    const x = Math.cos(a) * rr * rx * k, y = yv * ry * k, z = Math.sin(a) * rr * rz * k;
+    const sz = size * (0.8 + rnd() * 0.5);
+    const card = new THREE.PlaneGeometry(sz, sz);
+    card.rotateZ(rnd() * 6.283);
+    card.rotateX(-Math.PI / 2 + (rnd() - 0.5) * 2.0);
+    card.rotateY(rnd() * 6.283);
+    card.translate(cx + x, cy + y, cz + z);
+    nrm.set(x / rx, y / ry + 0.35, z / rz).normalize();
+    const na = card.attributes.normal;
+    for (let q = 0; q < na.count; q++) na.setXYZ(q, nrm.x, nrm.y, nrm.z);
+    // darker inside and underneath, sunlit on top
+    const shade = 0.62 + 0.38 * Math.min(1, Math.max(0, 0.45 + yv * 0.5 + (k - 0.75)));
+    const col = new THREE.Color(tones[i % tones.length]).multiplyScalar(shade);
+    out.push(tint(card, "#" + col.getHexString()));
+  }
+  return out;
+}
+
 export function palm(): Kind {
   const trunk: THREE.BufferGeometry[] = [];
-  let x = 0, y = 0;
-  for (let i = 0; i < 7; i++) {
-    const seg = new THREE.CylinderGeometry(0.2 - i * 0.012, 0.27 - i * 0.012, 1.45, 7, 1);
-    seg.rotateZ(-0.05 - i * 0.02);
-    seg.translate(x, y + 0.7, 0);
-    trunk.push(tint(seg, "#ffffff"));
-    y += 1.38;
-    x += 0.1 + i * 0.05;
-  }
+  const x = 1.75, y = 9.66;
+  trunk.push(limb([[0, -0.3, 0], [0.12, 2.4, 0], [0.5, 5.2, 0], [1.1, 7.8, 0], [x, y, 0]], 0.33, 0.17, 8));
+  const rnd = seeded(41);
   const leaves: THREE.BufferGeometry[] = [];
-  for (let f = 0; f < 10; f++) {
-    const fr = bentCard(5.2 + (f % 3) * 0.4, 1.5, 2.6, 1.2);
-    fr.rotateY((f / 10) * Math.PI * 2 + (f % 2) * 0.2);
-    fr.translate(x, y + 0.1, 0);
-    leaves.push(tint(fr, f % 2 ? "#ffffff" : "#d9f0c0"));
+  for (let f = 0; f < 18; f++) {
+    // an upper tier that still rises and a lower one that hangs
+    const low = f % 3 === 2;
+    const fr = bentCard(4.6 + rnd() * 1.2, 1.5, low ? 3.4 + rnd() * 0.6 : 2.0 + rnd() * 0.8, low ? 0.5 : 1.3 + rnd() * 0.5, 7);
+    fr.rotateX((rnd() - 0.5) * 0.5);
+    fr.rotateY((f / 18) * Math.PI * 2 + rnd() * 0.25);
+    fr.translate(x, y + 0.05, 0);
+    leaves.push(tint(fr, ["#ffffff", "#d9f0c0", "#eaf6d6"][f % 3]));
   }
-  const nut = new THREE.IcosahedronGeometry(0.3, 0);
-  nut.translate(x + 0.25, y - 0.25, 0.2);
-  trunk.push(tint(nut, "#5d3f22"));
+  for (let k = 0; k < 3; k++) {
+    const nut = new THREE.IcosahedronGeometry(0.24, 1);
+    nut.translate(x + Math.cos(k * 2.1) * 0.28, y - 0.3, Math.sin(k * 2.1) * 0.28);
+    trunk.push(tint(nut, "#5d3f22"));
+  }
   return { trunk: mergeGeometries(trunk)!, leaves: mergeGeometries(leaves)! };
 }
 
 export function jungleTree(): Kind {
+  const rnd = seeded(77);
   const trunk: THREE.BufferGeometry[] = [];
-  const t = new THREE.CylinderGeometry(0.35, 0.55, 6.5, 8);
-  t.translate(0, 3.25, 0);
-  trunk.push(tint(t, "#c9b8a0"));
-  for (const [ang, h] of [[0.6, 4.6], [2.6, 5.3], [4.4, 4.9]]) {
-    const br = new THREE.CylinderGeometry(0.12, 0.2, 2.6, 6);
-    br.translate(0, 1.3, 0);
-    br.rotateZ(0.9);
-    br.rotateY(ang);
-    br.translate(0, h, 0);
-    trunk.push(tint(br, "#c9b8a0"));
+  trunk.push(limb([[0, -0.3, 0], [0.1, 2.2, 0.05], [-0.08, 4.6, -0.05], [0.05, 7.0, 0]], 0.6, 0.26, 8, "#c9b8a0"));
+  // buttress roots
+  for (let k = 0; k < 4; k++) {
+    const a = k * 1.571 + 0.4;
+    trunk.push(limb([[Math.cos(a) * 1.0, -0.2, Math.sin(a) * 1.0], [Math.cos(a) * 0.5, 0.35, Math.sin(a) * 0.5], [Math.cos(a) * 0.25, 1.3, Math.sin(a) * 0.25]], 0.2, 0.12, 5, "#c9b8a0"));
   }
-  const leaves: THREE.BufferGeometry[] = [];
-  // dense crown of broad leaf cards
-  for (let i = 0; i < 26; i++) {
-    const a = (i / 26) * Math.PI * 2 * 3.1;
-    const ring = i % 3;
-    const card = bentCard(2.6 + Math.random(), 1.5, 0.8, 0.3, 3);
-    card.rotateZ(0.15 + ring * 0.12);
-    card.rotateY(a);
-    card.translate(Math.cos(a) * ring * 0.9, 6.2 + ring * 0.7 + Math.random() * 0.6, -Math.sin(a) * ring * 0.9);
-    leaves.push(tint(card, ["#ffffff", "#e6f5d0", "#cfe6b8"][i % 3]));
+  const tips: [number, number, number][] = [];
+  for (let k = 0; k < 6; k++) {
+    const a = k * 1.047 + rnd() * 0.5, h = 4.6 + rnd() * 1.6, out = 2.0 + rnd() * 1.2;
+    const tip: [number, number, number] = [Math.cos(a) * out, h + 1.6 + rnd() * 0.8, Math.sin(a) * out];
+    trunk.push(limb([[0, h, 0], [Math.cos(a) * out * 0.5, h + 0.5, Math.sin(a) * out * 0.5], tip], 0.2, 0.06, 5, "#c9b8a0"));
+    tips.push(tip);
   }
-  for (let i = 0; i < 8; i++) {
-    const a = (i / 8) * Math.PI * 2;
-    const card = bentCard(2.2, 1.6, 0.2, 0.9, 3);
-    card.rotateY(a);
-    card.translate(0, 7.9, 0);
-    leaves.push(tint(card, "#f4ffe8"));
-  }
+  const tones = ["#ffffff", "#e6f5d0", "#cfe6b8", "#f2fbe4", "#d9eec6"];
+  const leaves = crown(0, 8.4, 0, 4.2, 2.3, 4.2, 96, 2.5, rnd, tones);
+  for (const t of tips) leaves.push(...crown(t[0], t[1] + 0.3, t[2], 1.9, 1.2, 1.9, 12, 2.1, rnd, tones));
   return { trunk: mergeGeometries(trunk)!, leaves: mergeGeometries(leaves)! };
 }
 
-/** a city street tree (plane / elm): straight trunk, a few limbs, a round crown of leaf cards */
+/** a city street tree (plane / elm): a trunk that forks into limbs under a full round crown */
 export function broadleafTree(): Kind {
+  const rnd = seeded(5);
   const trunk: THREE.BufferGeometry[] = [];
-  const t = new THREE.CylinderGeometry(0.18, 0.3, 4.2, 7);
-  t.translate(0, 2.1, 0);
-  trunk.push(tint(t, "#a89a88"));
-  for (const [ang, h, tilt] of [[0.3, 3.4, 0.7], [2.3, 3.8, 0.6], [4.2, 3.6, 0.75], [5.4, 4.1, 0.5]]) {
-    const br = new THREE.CylinderGeometry(0.07, 0.13, 2.4, 5);
-    br.translate(0, 1.2, 0);
-    br.rotateZ(tilt);
-    br.rotateY(ang);
-    br.translate(0, h, 0);
-    trunk.push(tint(br, "#a89a88"));
+  trunk.push(limb([[0, -0.3, 0], [0.06, 1.6, 0.03], [-0.05, 3.2, -0.02], [0.04, 5.0, 0]], 0.34, 0.15, 8, "#a89a88"));
+  const tips: [number, number, number][] = [];
+  for (let k = 0; k < 6; k++) {
+    const a = k * 1.047 + rnd() * 0.6, h = 2.9 + rnd() * 1.5, out = 1.5 + rnd() * 1.0;
+    const tip: [number, number, number] = [Math.cos(a) * out, h + 1.7 + rnd() * 0.7, Math.sin(a) * out];
+    trunk.push(limb([[0, h, 0], [Math.cos(a) * out * 0.45, h + 0.6, Math.sin(a) * out * 0.45], tip], 0.13, 0.04, 5, "#a89a88"));
+    tips.push(tip);
   }
-  const leaves: THREE.BufferGeometry[] = [];
-  const n = 90;
-  for (let i = 0; i < n; i++) {
-    // points spread over an ellipsoid crown (golden spiral), cards facing outward
-    const yv = 1 - (i / (n - 1)) * 1.7;
-    const r = Math.sqrt(Math.max(0, 1 - yv * yv));
-    const a = i * 2.399;
-    const nx = Math.cos(a) * r, nz = Math.sin(a) * r;
-    const card = new THREE.PlaneGeometry(1.7, 1.5);
-    card.rotateX(-Math.PI / 2 + (Math.random() - 0.5) * 0.9);
-    card.rotateY(-a + Math.random() * 0.6);
-    card.translate(nx * 3.0, 6.2 + yv * 2.3, nz * 3.0);
-    leaves.push(tint(card, ["#ffffff", "#e8f2d8", "#d6e8c0", "#f2f8e6"][i % 4]));
-  }
+  const tones = ["#ffffff", "#e8f2d8", "#d6e8c0", "#f2f8e6", "#dcecc8"];
+  const leaves = crown(0, 6.4, 0, 3.2, 2.5, 3.2, 84, 2.1, rnd, tones);
+  for (const t of tips) leaves.push(...crown(t[0], t[1] + 0.2, t[2], 1.5, 1.0, 1.5, 9, 1.8, rnd, tones));
   return { trunk: mergeGeometries(trunk)!, leaves: mergeGeometries(leaves)! };
 }
 
@@ -179,7 +212,12 @@ export function swayShader(s: THREE.WebGLProgramParametersWithUniforms, amount: 
 
 export function foliageMaterial(map: THREE.Texture, sway = 0.03, cutR = 3.2) {
   const m = stylized({ map, vertexColors: true, alphaTest: 0.45, side: THREE.DoubleSide, roughness: 0.75 });
-  m.onBeforeCompile = (s) => swayShader(s, sway, cutR);
+  m.onBeforeCompile = (s) => {
+    swayShader(s, sway, cutR);
+    // a leaf is lit the same from both sides (light comes through it): keep the crown's own normal on back faces
+    s.fragmentShader = s.fragmentShader.replace("#include <normal_fragment_begin>", "#include <normal_fragment_begin>\n#ifdef DOUBLE_SIDED\n  normal *= faceDirection;\n#endif");
+  };
+  m.customProgramCacheKey = () => `foliage|${sway}|${cutR}`;
   return m;
 }
 
@@ -208,7 +246,7 @@ export class Vegetation {
     };
     const mats: [THREE.Material | null, THREE.Material | null][] = [
       [barkMat, foliageMaterial(frondTex())],
-      [barkMat, foliageMaterial(leafTex())],
+      [barkMat, foliageMaterial(canopyTex())],
       [null, foliageMaterial(leafTex())],
       [rockMat, null],
     ];
