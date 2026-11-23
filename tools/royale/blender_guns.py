@@ -31,8 +31,8 @@ GUNS = {
     "rifle5": dict(f="1c85ef5b-Rifle_05.FBX", grip=(-9, -5), fore=(12, -3), sight=11.5, muzzle=(42, 4.5), butt=(-42, 3), mag=(-28.5, -16.5, -12.5, -2.5)),
     "rifle6": dict(f="50f77fd0-Rifle_06.FBX", grip=(-18, -5.5), fore=(13, -2.5), sight=8.5, muzzle=(45, 4), butt=(-45, 0), mag=(-3, 6, -12.5, -3)),
 }
-BODY_TRIS = 14000
-MAG_TRIS = 1500
+BODY_TRIS = int(os.environ.get("GUN_TRIS", "30000"))
+MAG_TRIS = 3000
 
 
 def mats():
@@ -62,6 +62,33 @@ def arr(o):
     V = np.empty(n * 3, np.float32)
     o.data.vertices.foreach_get("co", V)
     return V.reshape(-1, 3)
+
+
+def bake_ao(obs):
+    """ambient occlusion baked into vertex colours: crevices, vents and panel seams read at any distance"""
+    sc = bpy.context.scene
+    sc.render.engine = "CYCLES"
+    sc.cycles.device = "CPU"
+    sc.cycles.samples = 96
+    sc.render.bake.target = "VERTEX_COLORS"
+    sc.world = sc.world or bpy.data.worlds.new("w")
+    for ob in obs:
+        ca = ob.data.color_attributes.new("AO", "BYTE_COLOR", "POINT")
+        ob.data.color_attributes.active_color = ca
+        bpy.ops.object.select_all(action="DESELECT")
+        ob.select_set(True)
+        bpy.context.view_layer.objects.active = ob
+        bpy.ops.object.bake(type="AO", target="VERTEX_COLORS")
+        # lift the floor so only real crevices go dark, keep it neutral grey
+        n = len(ca.data)
+        a = np.empty(n * 4, np.float32)
+        ca.data.foreach_get("color", a)
+        a = a.reshape(-1, 4)
+        v = np.clip(0.28 + 0.72 * a[:, 0] ** 0.8, 0, 1)
+        a[:, 0] = a[:, 1] = a[:, 2] = v
+        a[:, 3] = 1
+        ca.data.foreach_set("color", a.ravel())
+        ob.data.update()
 
 
 def build(name, c):
@@ -146,6 +173,7 @@ def build(name, c):
         mag.data.update()
         mag.location = tuple(float(v) for v in mc)
         magc = mc
+    bake_ao([x for x in (body, mag) if x is not None])
     root = bpy.data.objects.new(name, None)
     bpy.context.scene.collection.objects.link(root)
     for ob in (body, mag):
@@ -163,7 +191,8 @@ def build(name, c):
     out = os.path.join(OUT, name + ".glb")
     bpy.ops.object.select_all(action="SELECT")
     bpy.ops.export_scene.gltf(filepath=out, export_format="GLB", export_yup=True, export_extras=True, export_cameras=False, export_lights=False,
-                              export_animations=False, export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6)
+                              export_animations=False, export_draco_mesh_compression_enable=True, export_draco_mesh_compression_level=6,
+                              export_vertex_color="ACTIVE")
     print(f"[gun] wrote {out} ({os.path.getsize(out) / 1e6:.2f} MB) {info}")
 
 

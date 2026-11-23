@@ -11,7 +11,7 @@ import { Actor } from "../game/actor";
 import { Hud } from "../game/hud";
 import { createNet } from "../game/net";
 import { bananaPlant, loadCarModels, loadWeaponModels } from "../game/models";
-import { loadApes } from "../game/apes";
+import { loadApes, setPlayerApe } from "../game/apes";
 import { Vehicle } from "../game/vehicles";
 import { def, hashSeed, randomWeapon, rng } from "../game/weapons";
 import { Sky, SKY, SUN_DIR } from "../world/environment";
@@ -145,6 +145,7 @@ export class PlanetRoyale extends Game {
     this.bossBar.style.cssText = "position:absolute;left:50%;top:74px;transform:translateX(-50%);width:min(520px,50vw);display:none;text-align:center;font:800 24px \"Barlow Condensed\",Impact,sans-serif;text-transform:uppercase;color:#fff;text-shadow:0 2px 0 #000;pointer-events:none";
     this.hud.root.appendChild(this.bossBar);
     this.me = new Actor(this.net.myId, this.opts.name, "local", this.net.myColor === "#fbf000" ? "#f5f5f5" : this.net.myColor, undefined, this.opts.ape);
+    setPlayerApe(this.me.ape);
     this.actors.set(this.me.id, this.me);
     this.actorGroup.add(this.me.rig.root);
     this.setupNet();

@@ -29,11 +29,18 @@ export function apesReady() {
   return TPL.every((t) => t);
 }
 
+let playerApe = -1;
+/** the local player's ape: bots then wear the other two, so nobody mistakes a bot for themselves */
+export function setPlayerApe(k: number) {
+  playerApe = k;
+}
 export function apeIndex(id: string, pick?: number) {
   if (pick !== undefined && pick >= 0 && pick < 3) return pick;
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
-  return Math.abs(h) % 3;
+  h = Math.abs(h);
+  if (playerApe >= 0 && playerApe < 3) return [0, 1, 2].filter((k) => k !== playerApe)[h % 2];
+  return h % 3;
 }
 
 export async function loadApes() {

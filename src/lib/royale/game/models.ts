@@ -611,16 +611,20 @@ function importedGun(id: string, color: string): THREE.Object3D | null {
   obj.rotation.set(0, 0, 0);
   obj.scale.setScalar(sc);
   g.add(obj);
-  const acc = new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.3, emissive: new THREE.Color(color), emissiveIntensity: 0.35 });
+  const acc = new THREE.MeshStandardMaterial({ color, roughness: 0.38, metalness: 0.25, emissive: new THREE.Color(color), emissiveIntensity: 0.3 });
   obj.traverse((o) => {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
     m.castShadow = true;
+    // baked ambient occlusion lives in the vertex colours (tools/royale/blender_guns.py)
+    const ao = !!m.geometry.getAttribute("color");
+    acc.vertexColors = ao;
     const fix = (mm: THREE.Material) => {
       const sm = mm as THREE.MeshStandardMaterial;
       if (sm.name === "accent") return acc;
-      if (sm.name === "polymer") { sm.color.set("#16181c"); sm.roughness = 0.62; sm.metalness = 0.05; }
-      if (sm.name === "metal") { sm.color.set("#3a3e45"); sm.roughness = 0.34; sm.metalness = 0.85; }
+      if (sm.name === "polymer") { sm.color.set("#30343b"); sm.roughness = 0.58; sm.metalness = 0.1; }
+      if (sm.name === "metal") { sm.color.set("#8a9099"); sm.roughness = 0.32; sm.metalness = 0.65; }
+      sm.vertexColors = ao;
       return sm;
     };
     m.material = Array.isArray(m.material) ? m.material.map(fix) : fix(m.material);

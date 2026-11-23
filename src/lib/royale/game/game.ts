@@ -18,7 +18,7 @@ import { Clutter } from "../world/clutter";
 import { installCurvature } from "../world/curve";
 import { Planet } from "../world/planet";
 import { cut, shared, stylized } from "../world/materials";
-import { ApeRig, loadApes } from "./apes";
+import { ApeRig, loadApes, setPlayerApe } from "./apes";
 import { Actor, CHUTE_MAX, makeNameTag, moveActor, POD_ALT, type MoveInput } from "./actor";
 import { BossBrain, BotBrain, type AiApi } from "./ai";
 import { Audio } from "./audio";
@@ -258,6 +258,7 @@ export class Game {
     this.hud.root.appendChild(this.bossBar);
 
     this.me = new Actor(this.net.myId, this.opts.name, "local", this.net.myColor === "#fbf000" ? "#f5f5f5" : this.net.myColor, undefined, this.opts.ape);
+    setPlayerApe(this.me.ape);
     this.actors.set(this.me.id, this.me);
     this.actorGroup.add(this.me.rig.root);
     this.setupNet();
