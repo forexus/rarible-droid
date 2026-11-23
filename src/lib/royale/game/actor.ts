@@ -2,6 +2,7 @@
 import * as THREE from "three";
 import type { Collision } from "../world/collision";
 import { animateRig, makeDroid, type AnimState, type Rig, setRigWeapon } from "./models";
+import { ApeRig, apeIndex, apesReady, isApe } from "./apes";
 import type { WeaponItem } from "./weapons";
 
 export type ActorKind = "local" | "remote" | "bot" | "boss";
@@ -48,22 +49,46 @@ export class Actor {
   height = 1.8;
   kills = 0;
   weapon: WeaponItem | null = null;
-  rig: Rig;
+  rig: Rig | ApeRig;
+  /** which Primal Ape (0 camo, 1 frost, 2 ember) */
+  ape = 0;
+  ads = false;
+  sprint = false;
+  /** reload progress 0..1, 0 when not reloading */
+  reload = 0;
   anim: AnimState = { speed: 0, crouch: false, air: false, swim: false, sky: false, glide: false, aim: 0, firing: false, dead: false, driving: false };
   /** for remote/bot interpolation */
   target = new THREE.Vector3();
   targetYaw = 0;
+  /** network snapshots (shared-space position + yaw, sender clock in ms) for buffered interpolation */
+  snaps: { t: number; p: number[]; y: number }[] = [];
+  /** estimate of (local clock − sender clock), ms */
+  clockOff = NaN;
+  lastSnapT = -1;
+  pushSnap(t: number, p: number[], y: number) {
+    if (t <= this.lastSnapT) return false;
+    this.lastSnapT = t;
+    const now = performance.now();
+    const off = now - t;
+    // track the fastest-arriving packet; drift upward slowly so a lasting delay change is absorbed
+    if (Number.isNaN(this.clockOff) || off < this.clockOff) this.clockOff = off;
+    else this.clockOff += (off - this.clockOff) * 0.02;
+    this.snaps.push({ t, p, y });
+    if (this.snaps.length > 24) this.snaps.shift();
+    return true;
+  }
   lastSeen = 0;
   color: string;
   scale = 1;
   nameTag: THREE.Sprite | null = null;
 
-  constructor(id: string, name: string, kind: ActorKind, color: string, rig?: Rig) {
+  constructor(id: string, name: string, kind: ActorKind, color: string, rig?: Rig, ape?: number) {
     this.id = id;
     this.name = name;
     this.kind = kind;
     this.color = color;
-    this.rig = rig ?? makeDroid(color);
+    this.ape = apeIndex(id, ape);
+    this.rig = rig ?? (apesReady() ? new ApeRig(this.ape) : makeDroid(color));
     this.scale = this.rig.scale;
     this.radius *= this.scale;
     this.height *= this.scale;
@@ -74,7 +99,28 @@ export class Actor {
   }
 
   setWeaponVisual(id: string, rarity: number) {
-    setRigWeapon(this.rig, id, rarity);
+    if (isApe(this.rig)) this.rig.setWeapon(id, rarity);
+    else setRigWeapon(this.rig, id, rarity);
+  }
+
+  /** swap to another ape (remote players announce theirs) */
+  setApe(k: number) {
+    if (!isApe(this.rig) || this.rig.kind === k || k < 0 || k > 2) return;
+    const old = this.rig;
+    const parent = old.root.parent;
+    const tag = this.nameTag;
+    this.ape = k;
+    this.rig = new ApeRig(k);
+    if (tag) this.rig.root.add(tag);
+    if (parent) {
+      parent.remove(old.root);
+      parent.add(this.rig.root);
+    }
+    const w = old.weaponId;
+    if (w) {
+      const rar = Number(w.slice(-1));
+      this.rig.setWeapon(w.slice(0, -1), rar);
+    }
   }
 
   syncVisual(dt: number) {
@@ -93,12 +139,26 @@ export class Actor {
     this.anim.firing = this.firing;
     this.anim.dead = !this.alive;
     this.anim.driving = !!this.vehicle;
-    animateRig(this.rig, this.anim, dt);
+    const cy = Math.cos(this.yaw), sy = Math.sin(this.yaw);
+    this.anim.vx = this.vel.x * cy - this.vel.z * sy;
+    this.anim.vz = this.vel.x * sy + this.vel.z * cy;
+    this.anim.ads = this.ads;
+    this.anim.sprint = this.sprint;
+    this.anim.reload = this.reload;
+    if (isApe(this.rig)) this.rig.animate(this.anim, dt);
+    else animateRig(this.rig, this.anim, dt);
   }
 
   /** ray vs body cylinder + head sphere. returns distance and whether head */
-  rayHit(o: THREE.Vector3, d: THREE.Vector3, max: number): { t: number; head: boolean } | null {
+  rayHit(o: THREE.Vector3, d: THREE.Vector3, max: number): { t: number; head: boolean; mult?: number } | null {
     if (!this.alive || this.inPlane) return null;
+    if (isApe(this.rig) && this.rig.root.visible && this.rig.body.visible) {
+      // quick reject with a bounding sphere, then the posed limbs
+      const cx = o.x - this.pos.x, cy = o.y - (this.pos.y + 0.95), cz = o.z - this.pos.z;
+      const b0 = cx * d.x + cy * d.y + cz * d.z;
+      if (b0 * b0 - (cx * cx + cy * cy + cz * cz - 1.4) < 0) return null;
+      return this.rig.rayHit(o, d, max);
+    }
     const s = this.scale;
     const headY = this.pos.y + (this.crouch ? 1.2 : 1.62) * s;
     const hr = 0.3 * s;

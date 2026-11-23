@@ -31,8 +31,44 @@ WHEEL_TRIS = 2500
 PAINT_NAMES = ("body", "paint", "carpaint", "car_paint")
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
-bpy.ops.wm.obj_import(filepath=SRC, up_axis="Z", forward_axis="Y", use_split_groups=True)
+if os.environ.get("VEH_UP", "Z") == "Y":
+    bpy.ops.wm.obj_import(filepath=SRC, use_split_groups=True)
+else:
+    bpy.ops.wm.obj_import(filepath=SRC, up_axis="Z", forward_axis="Y", use_split_groups=True)
 objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+# optional clean-up: drop badge/wordmark parts, split all-in-one wheel parts into the four corners
+for o in list(objs):
+    if o.name.split(".")[0] in [n for n in os.environ.get("VEH_DROP", "").split(",") if n]:
+        bpy.data.objects.remove(o)
+objs = [o for o in bpy.context.scene.objects if o.type == "MESH"]
+for o in list(objs):
+    if o.name.split(".")[0] not in [n for n in os.environ.get("VEH_SPLIT", "").split(",") if n]:
+        continue
+    import bmesh
+    mw = o.matrix_world
+    cx = sum((mw @ v.co).x for v in o.data.vertices) / len(o.data.vertices)
+    cy = sum((mw @ v.co).y for v in o.data.vertices) / len(o.data.vertices)
+    for fy in (0, 1):
+        for fx in (0, 1):
+            dup = o.copy()
+            dup.data = o.data.copy()
+            dup.name = f"{o.name}_q{fy}{fx}"
+            bpy.context.scene.collection.objects.link(dup)
+            bm = bmesh.new()
+            bm.from_mesh(dup.data)
+            dead = []
+            for f in bm.faces:
+                c = mw @ f.calc_center_median()
+                if (c.y > cy) != bool(fy) or (c.x > cx) != bool(fx):
+                    dead.append(f)
+            bmesh.ops.delete(bm, geom=dead, context="FACES")
+            bm.to_mesh(dup.data)
+            bm.free()
+            dup.data.update()
+    bpy.data.objects.remove(o)
+bpy.context.view_layer.update()
+objs = [o for o in bpy.context.scene.objects if o.type == "MESH" and len(o.data.polygons)]
+FRONT_NEG_Y = os.environ.get("VEH_FRONT", "-y") == "-y"
 print(f"[vehicle] {len(objs)} parts")
 
 
@@ -55,14 +91,17 @@ length_axis = "y" if size.y >= size.x else "x"
 s = LENGTH / (size.y if length_axis == "y" else size.x)
 
 # --- wheels: tyre parts, clustered into four corners ---
-tyres = [o for o in objs if "tire" in o.name.lower() or "tyre" in o.name.lower() or "wheel" in o.name.lower()]
+for o in objs:
+    if o.name.startswith(("Headlights", "Taillights")):
+        a, b = world_bbox(o); print("[vehicle] lights", o.name, tuple(round(v, 1) for v in (a + b) / 2))
+tyres = [o for o in objs if "tire" in o.name.lower() or "tyre" in o.name.lower() or ("wheel" in o.name.lower() and "base" not in o.name.lower())]
 centres = []
 for t in tyres:
     a, b = world_bbox(t)
     centres.append(((a + b) / 2, (b - a)))
 corners = {}
 for c, dim in centres:
-    key = ("F" if c.y < (lo.y + hi.y) / 2 else "R") + ("L" if c.x < (lo.x + hi.x) / 2 else "R")
+    key = ("F" if (c.y < (lo.y + hi.y) / 2) == FRONT_NEG_Y else "R") + ("L" if c.x < (lo.x + hi.x) / 2 else "R")
     corners.setdefault(key, []).append((c, dim))
 wheels = {}
 for key, lst in corners.items():
@@ -130,7 +169,7 @@ bpy.context.scene.collection.objects.link(root)
 for ob in [body_ob, *wheel_obs.values()]:
     ob.parent = root
 # front of the source car is -Y here; rotate so it ends up facing -Z in glTF
-front_is_neg_y = True
+front_is_neg_y = FRONT_NEG_Y
 root.rotation_euler = (0, 0, math.pi if front_is_neg_y else 0)
 root.scale = (s, s, s)
 

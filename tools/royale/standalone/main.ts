@@ -1,4 +1,4 @@
-// Standalone build of Rarible Royale (solo vs bots), used to play outside the Rarible Droid app.
+// Standalone build of Primal Royale (solo vs bots), used to play outside the Rarible Droid app.
 import { setAssetBase } from "../../../src/lib/royale/assets";
 import { levelFromXp, levelName, loadProfile, saveProfile } from "../../../src/lib/royale/game/progression";
 import type { RoyaleHandle } from "../../../src/lib/royale/game/game";
@@ -17,18 +17,39 @@ function renderProfile() {
   $("lvl").textContent = `Lv ${lv.level}`;
   $("lvlName").textContent = levelName(lv.level);
   $("stats").textContent = `${p.matches} matches · ${p.wins} wins · ${p.kills} kills`;
-  if (!nameIn.value) nameIn.value = p.name || "Droid";
+  if (!nameIn.value) nameIn.value = p.name && p.name !== "Droid" ? p.name : "Ape";
 }
 renderProfile();
+
+// ape picker: remembered per browser
+const APE_KEY = "primal-royale-ape";
+let ape = 0;
+try {
+  ape = Math.max(0, Math.min(2, Number(localStorage.getItem(APE_KEY) ?? 0) || 0));
+} catch {
+  /* storage blocked */
+}
+const apeBtns = [...document.querySelectorAll<HTMLButtonElement>("#apes [data-ape]")];
+function pickApe(i: number) {
+  ape = i;
+  apeBtns.forEach((b) => b.setAttribute("aria-pressed", String(+b.dataset.ape! === i)));
+  try {
+    localStorage.setItem(APE_KEY, String(i));
+  } catch {
+    /* storage blocked */
+  }
+}
+apeBtns.forEach((b) => b.addEventListener("click", () => pickApe(+b.dataset.ape!)));
+pickApe(ape);
 botsIn.addEventListener("input", () => (botsOut.textContent = botsIn.value));
 
 const tips = [
-  ["Keycards", "Each world boss drops a Rarible Keycard. It opens the Gorge Bunker, the Apache or a tank."],
-  ["High ground", "Skyscraper roofs, the observatory on Mount Rare and the temple pillars hide legendary chests."],
-  ["Pick your landing zone", "Click the map before the match. Nobody sees your pick. Open the parachute with Space below 1,500 m."],
-  ["Rarible Motors LB 25", "The fastest car on the island. Look for yellow dots on the map in Rarible City."],
+  ["Keycards", "Each world boss drops a Primal Keycard. It opens the Gorge Bunker, the Apache or a tank."],
+  ["Weapon crates", "Carved crates lashed with rope and bone hold the loot. A golden glow means nobody has opened it yet."],
+  ["Headshots count", "Hits land where they land: heads take the full multiplier, arms and legs take less."],
+  ["Primaltador", "The fastest car on the planet. Look for it near the sports spots in Primal City."],
   ["Storm", "The purple wall shrinks every few minutes. Grab a vehicle if you're far out."],
-  ["Every floor", "Every building has stairs to every floor and the roof. Roofs fade away when you step inside."],
+  ["Banana groves", "Banana trees grow all over the jungle. Their broad leaves hide you, but they won't stop a bullet."],
 ];
 let tipI = 0;
 function showTip() {
@@ -38,7 +59,7 @@ function showTip() {
 }
 
 async function play() {
-  const name = (nameIn.value || "Droid").trim().slice(0, 16);
+  const name = (nameIn.value || "Ape").trim().slice(0, 16);
   const p = loadProfile();
   p.name = name;
   saveProfile(p);
@@ -54,6 +75,7 @@ async function play() {
       container: mount,
       online: false,
       name,
+      ape,
       bots: +botsIn.value,
       onProgress: (v, l) => {
         bar.style.width = `${Math.max(3, v * 100)}%`;
@@ -72,7 +94,7 @@ async function play() {
 }
 
 async function explore() {
-  const name = (nameIn.value || "Droid").trim().slice(0, 16);
+  const name = (nameIn.value || "Ape").trim().slice(0, 16);
   lobby.hidden = true;
   stage.hidden = false;
   loading.hidden = false;

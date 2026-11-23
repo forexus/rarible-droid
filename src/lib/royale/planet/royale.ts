@@ -1,4 +1,4 @@
-// Rarible Royale on the planet. The whole match - weapons, bullets, bots, loot, vehicles, bosses, the
+// Primal Royale on the planet. The whole match - weapons, bullets, bots, loot, vehicles, bosses, the
 // bunker - is the regular battle royale, simulated inside a flat "bubble" around the player: a local frame
 // whose collision world is rebuilt from the sphere (planet/patch.ts). Every 60 m the bubble re-centres and
 // everything in it is carried over with one rigid transform, so nothing jumps. Bots beyond the bubble walk
@@ -10,7 +10,8 @@ import { Game, type RoyaleOptions } from "../game/game";
 import { Actor } from "../game/actor";
 import { Hud } from "../game/hud";
 import { createNet } from "../game/net";
-import { loadCarModels } from "../game/models";
+import { bananaPlant, loadCarModels, loadWeaponModels } from "../game/models";
+import { loadApes } from "../game/apes";
 import { Vehicle } from "../game/vehicles";
 import { def, hashSeed, randomWeapon, rng } from "../game/weapons";
 import { Sky, SKY, SUN_DIR } from "../world/environment";
@@ -54,6 +55,13 @@ export class PlanetRoyale extends Game {
   meW = new THREE.Vector3();
   up = new THREE.Vector3(0, 1, 0);
   lodT = 0;
+  /** the render camera eases out of the small jump a re-centre of the bubble leaves */
+  private reanchored = false;
+  private lastRcQ = new THREE.Quaternion();
+  private lastRcP = new THREE.Vector3();
+  private lastPivot = new THREE.Vector3();
+  private rcQOff = new THREE.Quaternion();
+  private rcPOff = new THREE.Vector3();
   private T = new THREE.Matrix4();
   private T3 = new THREE.Matrix3();
 
@@ -102,8 +110,8 @@ export class PlanetRoyale extends Game {
     this.parts = new PlanetParts(P, this.cityMesh?.modelled);
     this.scene.add(this.parts.group);
     prog(0.78, "Planting trees");
-    await tick();
-    this.trees = new PlanetTrees(P);
+    await loadWeaponModels();
+    this.trees = new PlanetTrees(P, bananaPlant());
     this.scene.add(this.trees.group);
     this.pgrass = new PlanetGrass(P);
     this.skids = new TyreMarks(P);
@@ -118,7 +126,7 @@ export class PlanetRoyale extends Game {
     this.setupPost();
     this.root.add(this.effects.group, this.vehicleGroup, this.actorGroup);
     prog(0.86, "Fuelling vehicles");
-    await loadCarModels();
+    await Promise.all([loadCarModels(), loadApes(), loadWeaponModels()]);
     this.spawnVehicles();
     this.effects.ground = (x, z, y) => this.col.ground(x, z, y, 1.0, 0.1);
     // the HUD map is the whole globe, unrolled (x = longitude, z = -latitude, in degrees)
@@ -136,7 +144,7 @@ export class PlanetRoyale extends Game {
     this.bossBar = document.createElement("div");
     this.bossBar.style.cssText = "position:absolute;left:50%;top:74px;transform:translateX(-50%);width:min(520px,50vw);display:none;text-align:center;font:800 24px \"Barlow Condensed\",Impact,sans-serif;text-transform:uppercase;color:#fff;text-shadow:0 2px 0 #000;pointer-events:none";
     this.hud.root.appendChild(this.bossBar);
-    this.me = new Actor(this.net.myId, this.opts.name, "local", this.net.myColor === "#fbf000" ? "#f5f5f5" : this.net.myColor);
+    this.me = new Actor(this.net.myId, this.opts.name, "local", this.net.myColor === "#fbf000" ? "#f5f5f5" : this.net.myColor, undefined, this.opts.ape);
     this.actors.set(this.me.id, this.me);
     this.actorGroup.add(this.me.rig.root);
     this.setupNet();
@@ -197,6 +205,35 @@ export class PlanetRoyale extends Game {
   }
 
   /** re-centre the bubble on a world direction and carry every simulated thing over */
+  // --- network space: planet-centred world coordinates and north-referenced headings, so every
+  // client agrees no matter where its own bubble frame is anchored
+  override toNet(p: THREE.Vector3) {
+    const w = this.F.toWorld(p.x, p.y, p.z, _nw);
+    return [Math.round(w.x * 100) / 100, Math.round(w.y * 100) / 100, Math.round(w.z * 100) / 100];
+  }
+  override fromNet(a: number[], out = new THREE.Vector3()) {
+    return this.F.toLocal(_nw.set(a[0], a[1], a[2]), out);
+  }
+  override dirToNet(v: THREE.Vector3) {
+    const w = this.F.dirToWorld(v.x, v.y, v.z, _nw);
+    return [Math.round(w.x * 100) / 100, Math.round(w.y * 100) / 100, Math.round(w.z * 100) / 100];
+  }
+  override dirFromNet(a: number[], out = new THREE.Vector3()) {
+    return this.F.dirToLocal(_nw.set(a[0], a[1], a[2]), out);
+  }
+  override yawToNet(yaw: number, at: THREE.Vector3) {
+    const fw = this.F.dirToWorld(-Math.sin(yaw), 0, -Math.cos(yaw), _nd);
+    _nf.set(this.F.toWorld(at.x, at.y, at.z, _nw), 1);
+    const l = _nf.dirToLocal(fw, _nd);
+    return Math.atan2(-l.x, -l.z);
+  }
+  override yawFromNet(yaw: number, at: THREE.Vector3) {
+    _nf.set(this.F.toWorld(at.x, at.y, at.z, _nw), 1);
+    const fw = _nf.dirToWorld(-Math.sin(yaw), 0, -Math.cos(yaw), _nd);
+    const l = this.F.dirToLocal(fw, _nd);
+    return Math.atan2(-l.x, -l.z);
+  }
+
   reanchor(dir: THREE.Vector3) {
     const old = this.F.matrix(new THREE.Matrix4());
     this.setBubble(dir);
@@ -229,6 +266,9 @@ export class PlanetRoyale extends Game {
       p.vel.applyMatrix3(R3);
     }
     for (const p of this.fallingPods) p.vel.applyMatrix3(R3);
+    // first-person look direction lives in the frame too
+    this.fpYaw = yawOf(this.fpYaw);
+    this.reanchored = true;
     for (const c of [...this.effects.group.children]) c.applyMatrix4(T);
     this.camTarget.applyMatrix4(T);
     this.aimPoint.applyMatrix4(T);
@@ -256,7 +296,9 @@ export class PlanetRoyale extends Game {
       }
       const l = F.toLocal(w);
       const fl = F.dirToLocal(fw);
-      const v = new Vehicle("v" + i, { type: s.type as VehicleType, x: l.x, y: l.y, z: l.z, rot: Math.atan2(-fl.x, -fl.z), locked: s.locked }, i);
+      // the Primaltador takes every sports-car spot and every other supercar spot
+      const type = (s.type === "sports" || (s.type === "maserati" && i % 2 === 1) ? "primaltador" : s.type) as VehicleType;
+      const v = new Vehicle("v" + i, { type, x: l.x, y: l.y, z: l.z, rot: Math.atan2(-fl.x, -fl.z), locked: s.locked }, i);
       this.vehicles.set(v.id, v);
       i++;
     }
@@ -550,11 +592,31 @@ export class PlanetRoyale extends Game {
       rc.updateProjectionMatrix();
       return;
     }
+    // true up where the player stands, in bubble coordinates: keeps the horizon level all the way to the bubble's rim
+    const v = this.me.vehicle ? this.vehicles.get(this.me.vehicle) : null;
+    const piv = v ? v.pos : this.me.pos;
+    const pivW = this.F.toWorld(piv.x, piv.y, piv.z, _o);
+    this.F.dirToLocal(_s.copy(pivW).normalize(), this.upLocal);
     super.updateCamera(dt);
     const c = this.camera;
     c.updateMatrixWorld();
     rc.position.copy(c.position).applyMatrix4(this.root.matrix);
     rc.quaternion.copy(this.F.q).multiply(c.quaternion);
+    if (this.reanchored) {
+      // whatever is left of the jump (camera offsets are defined in the old frame) fades out over ~0.3 s
+      this.reanchored = false;
+      this.rcQOff.copy(this.lastRcQ).multiply(_q.copy(rc.quaternion).invert());
+      this.rcPOff.copy(this.lastRcP).sub(this.lastPivot).sub(_g.copy(rc.position).sub(pivW));
+      if (this.rcPOff.length() > 6) this.rcPOff.set(0, 0, 0);
+    }
+    const fade = 1 - Math.exp(-dt * 7);
+    this.rcQOff.slerp(_IQ, fade);
+    this.rcPOff.multiplyScalar(1 - fade);
+    rc.quaternion.premultiply(this.rcQOff);
+    rc.position.add(this.rcPOff);
+    this.lastRcQ.copy(rc.quaternion);
+    this.lastRcP.copy(rc.position);
+    this.lastPivot.copy(pivW);
     rc.fov = c.fov;
     rc.near = c.near;
     const alt = rc.position.length() - P.R;
@@ -680,4 +742,7 @@ function dirLL(lon: number, lat: number) {
 const tick = () => new Promise((r) => setTimeout(r, 0));
 const _f = new THREE.Vector3(), _g = new THREE.Vector3(), _s = new THREE.Vector3(), _o = new THREE.Vector3();
 const _q = new THREE.Quaternion();
+const _IQ = new THREE.Quaternion();
+const _nw = new THREE.Vector3(), _nd = new THREE.Vector3();
+const _nf = new Frame();
 const _Y = new THREE.Vector3(0, 1, 0);

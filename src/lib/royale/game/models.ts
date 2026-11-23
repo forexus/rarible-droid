@@ -63,6 +63,13 @@ export type AnimState = {
   firing: boolean;
   dead: boolean;
   driving: boolean;
+  /** velocity in the character's own frame (x right, z back), for strafing / back-pedalling */
+  vx?: number;
+  vz?: number;
+  ads?: boolean;
+  sprint?: boolean;
+  /** reload progress 0..1 (0 = not reloading) */
+  reload?: number;
 };
 
 export function makeDroid(color: string, accent = "#fbf000", scale = 1): Rig {
@@ -213,7 +220,7 @@ export function animateRig(rig: Rig, s: AnimState, dt: number) {
 // ------------------------------------------------------------------------------------------------
 // Weapons
 // ------------------------------------------------------------------------------------------------
-const weaponCache = new Map<string, THREE.Group>();
+const weaponCache = new Map<string, THREE.Object3D>();
 const gunMat = (color: string, rough: number, metal: number, emissive?: string, ei = 0.5) => {
   const k = `gun${color}${rough}${metal}${emissive ?? ""}`;
   let m = matCache.get(k);
@@ -246,10 +253,11 @@ const GUN_LOOK: Record<string, { body?: string; furn?: string; len?: number; sup
 export function weaponModel(cls: WeaponClass, color: string, id = "") {
   const k = cls + color + id;
   const c = weaponCache.get(k);
-  if (c) {
-    const g2 = c.clone();
-    g2.userData = { ...c.userData };
-    return g2;
+  if (c) return cloneGun(c);
+  const imp = importedGun(id, color);
+  if (imp) {
+    weaponCache.set(k, imp);
+    return cloneGun(imp);
   }
   const L = GUN_LOOK[id] ?? {};
   const g = new THREE.Group();
@@ -491,10 +499,165 @@ export function weaponModel(cls: WeaponClass, color: string, id = "") {
   return out;
 }
 
+function cloneGun(c: THREE.Object3D) {
+  const g2 = c.clone();
+  g2.userData = { ...c.userData };
+  if (c.userData.mag) g2.userData.mag = g2.getObjectByName("mag") ?? null;
+  return g2;
+}
+
+/** the six rifle models (tools/royale/blender_guns.py), and which game weapons use which, at what size */
+const GUN_GLB: Record<string, [string, number]> = {
+  viper: ["rifle3", 0.82], ripper: ["rifle3", 0.86], pdw: ["rifle3", 0.9],
+  ranger: ["rifle4", 0.95], havoc: ["rifle4", 1.0], burst: ["rifle5", 0.92], scar: ["rifle5", 0.97],
+  scout: ["rifle2", 1.08], hunting: ["rifle2", 1.12],
+  bolt: ["rifle1", 1.28], heavy50: ["rifle1", 1.36],
+  brawler: ["rifle6", 1.0], saw: ["rifle6", 1.04],
+};
+const gunGltf = new Map<string, THREE.Object3D>();
+let grenadeGltf: THREE.Object3D[] = [];
+export async function loadWeaponModels() {
+  if (gunGltf.size) return;
+  const draco = new DRACOLoader().setDecoderPath(asset("draco/"));
+  if (packed) draco.setDecoderConfig({ type: "js" });
+  const loader = new GLTFLoader().setDRACOLoader(draco);
+  const names = [...new Set(Object.values(GUN_GLB).map((v) => v[0]))];
+  await Promise.all([
+    ...names.map(async (n) => {
+      try {
+        const g = await loadModel(loader, asset(packed ? `guns/${n}.glb.json` : `guns/${n}.glb`));
+        gunGltf.set(n, g.scene);
+      } catch (e) {
+        console.warn("gun model failed", n, e);
+      }
+    }),
+    (async () => {
+      try {
+        const g = await loadModel(loader, asset(packed ? "plants/crate.glb.json" : "plants/crate.glb"));
+        g.scene.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh) return;
+          m.castShadow = m.receiveShadow = true;
+          cutMaterial(m.material as THREE.MeshStandardMaterial);
+        });
+        crateGltf = g.scene;
+      } catch {
+        /* procedural chest stays */
+      }
+    })(),
+    (async () => {
+      try {
+        const g = await loadModel(loader, asset(packed ? "plants/banana.glb.json" : "plants/banana.glb"));
+        g.scene.updateMatrixWorld(true);
+        g.scene.traverse((o) => {
+          const m = o as THREE.Mesh;
+          if (!m.isMesh || bananaPlantModel) return;
+          const geo = m.geometry.clone().applyMatrix4(m.matrixWorld);
+          geo.computeBoundingBox();
+          // normalise to 1 m tall, base at the origin, so the scatter scale is in metres
+          const bb = geo.boundingBox!;
+          const h = Math.max(0.01, bb.max.y - bb.min.y);
+          geo.translate(-(bb.min.x + bb.max.x) / 2, -bb.min.y, -(bb.min.z + bb.max.z) / 2);
+          geo.scale(1 / h, 1 / h, 1 / h);
+          if (!geo.getAttribute("color")) {
+            const c = new Float32Array(geo.getAttribute("position").count * 3).fill(1);
+            geo.setAttribute("color", new THREE.BufferAttribute(c, 3));
+          }
+          const src = m.material as THREE.MeshStandardMaterial;
+          const mat = new THREE.MeshStandardMaterial({ map: src.map, roughness: 0.85, metalness: 0, side: THREE.DoubleSide });
+          bananaPlantModel = { geo, mat };
+        });
+      } catch {
+        /* the procedural plants stay */
+      }
+    })(),
+    (async () => {
+      try {
+        const g = await loadModel(loader, asset(packed ? "guns/grenades.glb.json" : "guns/grenades.glb"));
+        grenadeGltf = g.scene.children.slice();
+      } catch {
+        /* procedural grenade stays */
+      }
+    })(),
+  ]);
+  draco.dispose();
+}
+
+/** a grenade model (four shapes), ~10 cm tall */
+export function grenadeModel(i = 0): THREE.Object3D | null {
+  if (!grenadeGltf.length) return null;
+  const src = grenadeGltf[i % grenadeGltf.length];
+  const o = src.clone();
+  o.position.set(0, 0, 0);
+  o.scale.setScalar(1.3);
+  o.traverse((m) => {
+    if ((m as THREE.Mesh).isMesh) m.castShadow = true;
+  });
+  const g = new THREE.Group();
+  g.add(o);
+  return g;
+}
+
+function importedGun(id: string, color: string): THREE.Object3D | null {
+  const spec = GUN_GLB[id];
+  const src = spec && gunGltf.get(spec[0]);
+  if (!src) return null;
+  const sc = spec[1];
+  const root = src.getObjectByName(spec[0]) ?? src.children[0] ?? src;
+  const info = JSON.parse((root.userData?.gun as string) ?? "{}") as { fore?: number[]; sight?: number; muzzle?: number[]; butt?: number[] };
+  const g = new THREE.Group();
+  const obj = root.clone(true);
+  obj.position.set(0, 0, 0);
+  obj.rotation.set(0, 0, 0);
+  obj.scale.setScalar(sc);
+  g.add(obj);
+  const acc = new THREE.MeshStandardMaterial({ color, roughness: 0.4, metalness: 0.3, emissive: new THREE.Color(color), emissiveIntensity: 0.35 });
+  obj.traverse((o) => {
+    const m = o as THREE.Mesh;
+    if (!m.isMesh) return;
+    m.castShadow = true;
+    const fix = (mm: THREE.Material) => {
+      const sm = mm as THREE.MeshStandardMaterial;
+      if (sm.name === "accent") return acc;
+      if (sm.name === "polymer") { sm.color.set("#16181c"); sm.roughness = 0.62; sm.metalness = 0.05; }
+      if (sm.name === "metal") { sm.color.set("#3a3e45"); sm.roughness = 0.34; sm.metalness = 0.85; }
+      return sm;
+    };
+    m.material = Array.isArray(m.material) ? m.material.map(fix) : fix(m.material);
+  });
+  const mag = obj.getObjectByName("mag") ?? null;
+  const v = (a?: number[], d = [0, 0, 0]) => new THREE.Vector3(...(a ?? d)).multiplyScalar(sc);
+  const fore = v(info.fore, [0, 0, -0.2]);
+  g.userData = {
+    sightY: (info.sight ?? 0.14) * sc, muzzleZ: (info.muzzle?.[2] ?? -0.5) * sc, twoHand: fore.z, foreY: fore.y,
+    butt: v(info.butt, [0, 0.06, 0.2]), mag, cls: def(id).cls, scoped: def(id).cls === "dmr" || def(id).cls === "sniper",
+    imported: true,
+  };
+  return g;
+}
+
 // ------------------------------------------------------------------------------------------------
 // Loot pickups
 // ------------------------------------------------------------------------------------------------
+let crateGltf: THREE.Object3D | null = null;
+let bananaPlantModel: { geo: THREE.BufferGeometry; mat: THREE.MeshStandardMaterial } | null = null;
+/** the banana tree (1 m tall, base at the origin), once loaded */
+export function bananaPlant() {
+  return bananaPlantModel;
+}
 export function chestModel() {
+  if (crateGltf) {
+    // the Primal weapon crate: carved wood, rope and bones; a soft golden ring marks it as unopened
+    const g = new THREE.Group();
+    const c = crateGltf.clone();
+    c.scale.setScalar(0.62);
+    g.add(c);
+    g.add(new THREE.Group());
+    const ring = mesh(new THREE.RingGeometry(0.75, 0.86, 32), new THREE.MeshBasicMaterial({ color: "#ffb31a", transparent: true, opacity: 0.55, side: THREE.DoubleSide, depthWrite: false }), 0, 0.03, 0);
+    ring.rotation.x = -Math.PI / 2;
+    g.add(ring);
+    return g;
+  }
   const g = new THREE.Group();
   g.add(mesh(new THREE.BoxGeometry(1.2, 0.6, 0.75), toon("#8b5a2b"), 0, 0.3, 0));
   const lid = mesh(new THREE.BoxGeometry(1.24, 0.25, 0.8), toon("#a86d33"), 0, 0.72, 0);
@@ -528,7 +691,7 @@ function wheel(r: number, w: number) {
 }
 
 const CAR_COLORS = ["#ff4d4d", "#3fa4ff", "#fbf000", "#ffffff", "#5fd35a", "#ff8a1f", "#c06bff", "#2b2e36"];
-const SUPERCAR_COLORS = ["#fbf000", "#c8102e", "#f4f4f2", "#14306b", "#141414", "#2f7d5b"];
+const SUPERCAR_COLORS = ["#fbf000", "#c8102e", "#f4f4f2", "#14306b", "#141414", "#2f7d5b", "#7b2cbf", "#ff7a00"];
 
 /** imported car models (converted with tools/royale/blender_vehicle.py) */
 const carGltf = new Map<string, THREE.Object3D>();
@@ -537,7 +700,10 @@ export async function loadCarModels() {
   if (packed) draco.setDecoderConfig({ type: "js" });
   const loader = new GLTFLoader().setDRACOLoader(draco);
   await Promise.all(
-    [["maserati", asset(packed ? "vehicles/maserati.gltf.json" : "vehicles/maserati.glb")]].map(async ([id, url]) => {
+    [
+      ["maserati", asset(packed ? "vehicles/maserati.gltf.json" : "vehicles/maserati.glb")],
+      ["primaltador", asset(packed ? "vehicles/primaltador.gltf.json" : "vehicles/primaltador.glb")],
+    ].map(async ([id, url]) => {
       try {
         const g = await loadModel(loader, url);
         g.scene.traverse((o) => {
@@ -617,6 +783,11 @@ export function vehicleModel(type: VehicleType, seed = 0): VehicleModel {
       wheels.push(wh);
     }
   };
+  if (type === "primaltador") {
+    const imported = importedCar("primaltador", seed);
+    if (imported) return imported;
+    type = "sports";
+  }
   if (type === "maserati") {
     const imported = importedCar("maserati", seed);
     if (imported) return imported;

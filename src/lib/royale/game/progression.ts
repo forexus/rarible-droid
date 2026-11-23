@@ -4,10 +4,10 @@ const TIERS = [
   "Fresh Mint", "Paper Hands", "Floor Sweeper", "Gas Saver", "Wallet Rookie", "Drop Hunter", "Pixel Scout", "Block Runner",
   "Chain Walker", "Bid Sniper", "Lazy Minter", "Rug Dodger", "Trait Seeker", "Diamond Grip", "Royalty Raider", "Airdrop Ace",
   "Smart Contract", "Floor Breaker", "Gas War Vet", "Rare Finder", "Collection Captain", "Whale Spotter", "Burn Master",
-  "Genesis Holder", "Metadata Mage", "Volt Striker", "Mythic Tracker", "Rarible Ranger", "Orderbook Outlaw", "Market Maker",
+  "Genesis Holder", "Metadata Mage", "Volt Striker", "Mythic Tracker", "Primal Ranger", "Orderbook Outlaw", "Market Maker",
   "Liquidity Lord", "Protocol Paladin", "Ledger Legend", "Hash Hunter", "Zero-Knowledge", "Layer Two Titan", "Bridge Breaker",
   "Validator", "Consensus King", "Blue-Chip Baron", "Grail Keeper", "Floor Lord", "Golden Droid", "Volcano Walker",
-  "Keycard Commander", "Colossus Slayer", "Storm Survivor", "Island Sovereign", "Rarible Immortal", "Rarible Legend",
+  "Keycard Commander", "Colossus Slayer", "Storm Survivor", "Island Sovereign", "Primal Immortal", "Primal Legend",
 ];
 const NUMERALS = ["I", "II", "III", "IV", "V", "VI", "VII", "VIII", "IX", "X"];
 
@@ -15,7 +15,7 @@ export const MAX_LEVEL = 500;
 
 export function levelName(level: number) {
   const l = Math.max(1, Math.min(MAX_LEVEL, level));
-  if (l === MAX_LEVEL) return "Rarible Legend - Max";
+  if (l === MAX_LEVEL) return "Primal Legend - Max";
   const t = Math.floor((l - 1) / 10);
   return `${TIERS[t]} ${NUMERALS[(l - 1) % 10]}`;
 }

@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<meta charset="utf-8">
+<title>Primal Royale</title>
+<meta name="claude:viewport-fit-sides" content="cover">
+<link rel="stylesheet" href="primal.css">
+<style>
+  /* self-hosted copies (SIL OFL) so the lettering never depends on a third-party request */
+  @font-face { font-family: "Lilita One"; font-weight: 400; font-display: swap; src: url(royale/fonts/lilita-one-latin-400-normal.woff2) format("woff2"); }
+  @font-face { font-family: Rubik; font-weight: 500; font-display: swap; src: url(royale/fonts/rubik-latin-500-normal.woff2) format("woff2"); }
+  @font-face { font-family: Rubik; font-weight: 600 700; font-display: swap; src: url(royale/fonts/rubik-latin-700-normal.woff2) format("woff2"); }
+  @font-face { font-family: Rubik; font-weight: 800; font-display: swap; src: url(royale/fonts/rubik-latin-800-normal.woff2) format("woff2"); }
+  html, body { height: 100%; }
+  body { margin: 0; background: #0d1a0b; overflow: hidden; }
+  .pr { height: 100%; --keyart: url(royale/keyart.jpg); }
+  #stage { position: fixed; inset: 0; background: #0d1a0b; }
+  #mount { position: absolute; inset: 0; }
+</style>
+
+<div class="pr" style="height:100%">
+<section id="lobby" class="pr-screen">
+  <div class="pr-art"></div><div class="pr-shade"></div>
+  <div class="pr-wrap">
+    <header class="pr-top">
+      <img class="pr-logo" src="royale/logo.webp" alt="Primal Apes" width="190" height="206">
+      <div class="pr-topr">
+        <div class="pr-plank pr-level"><span id="lvl">Lv 1</span><em id="lvlName" style="font-style:normal">Fresh Mint I</em></div>
+      </div>
+    </header>
+    <main class="pr-main">
+      <p class="pr-eyebrow">250 apes · one planet · last ape standing</p>
+      <h1 class="pr-title"><b>Primal</b><i>Royale</i></h1>
+      <p class="pr-lede">Drop from orbit into the jungle, loot 25 weapons, beat three world bosses for keycards and take the tank. Solo against bots.</p>
+      <div class="pr-card pr-plank pr-rope">
+        <div class="pr-field">
+          <span class="pr-label">Choose your ape</span>
+          <div class="pr-apes" id="apes" role="group" aria-label="Choose your ape">
+            <button class="pr-ape" type="button" data-ape="0" aria-pressed="false"><img src="royale/apes/portrait-camo.webp" alt=""><span><b>Camo</b><small>Jungle sniper</small></span></button>
+            <button class="pr-ape" type="button" data-ape="1" aria-pressed="false"><img src="royale/apes/portrait-white.webp" alt=""><span><b>Frost</b><small>Spiked crest, shades on</small></span></button>
+            <button class="pr-ape" type="button" data-ape="2" aria-pressed="false"><img src="royale/apes/portrait-red.webp" alt=""><span><b>Ember</b><small>Bone-necklace bruiser</small></span></button>
+          </div>
+        </div>
+        <div class="pr-row">
+          <label class="pr-field" for="callsign"><span class="pr-label">Callsign</span><input class="pr-input" id="callsign" type="text" maxlength="16" autocomplete="off"></label>
+          <label class="pr-field" for="bots"><span class="pr-label">Bots · <output id="botsOut">249</output></span><input class="pr-range" id="bots" type="range" min="5" max="249" value="249"></label>
+        </div>
+        <button id="play" class="pr-btn" type="button">Play solo vs bots <span aria-hidden="true">➜</span></button>
+        <button id="planet" class="pr-btn leaf" type="button">Explore the planet <span aria-hidden="true">◎</span></button>
+        <p class="pr-note" id="stats">0 matches · 0 wins · 0 kills</p>
+      </div>
+    </main>
+    <div class="pr-keys">
+      <span><kbd>W</kbd>Walk toward the cursor</span><span><kbd>Mouse</kbd>Aim · steer · click to shoot</span><span><kbd>RMB</kbd>Aim down sights</span><span><kbd>Space</kbd>Jump · parachute</span>
+      <span><kbd>E</kbd>Pick up · open</span><span><kbd>F</kbd>Drive</span><span><kbd>R</kbd>Reload</span><span><kbd>Q</kbd>Heal</span>
+      <span><kbd>G</kbd>Grenade</span><span><kbd>M</kbd>Map</span><span><kbd>V</kbd>Camera</span><span><kbd>H</kbd>All controls</span>
+    </div>
+  </div>
+</section>
+
+<section id="stage" hidden>
+  <div id="mount"></div>
+  <div id="loading" class="pr-load">
+    <div class="pr-art"></div><div class="pr-shade"></div>
+    <img class="pr-llogo" src="royale/logo.webp" alt="Primal Apes">
+    <div class="pr-lwrap">
+      <div>
+        <p class="pr-eyebrow">Battle royale · solo</p>
+        <h2>The jungle <em>awaits.</em></h2>
+        <div class="pr-status"><p id="label">Starting</p><span class="pr-pct" id="pct">0%</span></div>
+        <div class="pr-track"><div class="pr-bar" id="bar"></div></div>
+      </div>
+      <div class="pr-tip pr-plank pr-rope"><span class="pr-label">Ape tip</span><b id="tipT"></b><p id="tipB"></p></div>
+    </div>
+  </div>
+  <div id="err" class="pr-err pr-plank" hidden></div>
+  <button id="leave" class="pr-leave pr-plank" type="button">Leave</button>
+</section>
+</div>
+
+<script type="module" src="assets/main.js"></script>

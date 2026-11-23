@@ -100,7 +100,7 @@ def fbm(p, freq, octaves=5, seed=0.0):
 # ----------------------------------------------------------------------------------------------
 POIS = [
     # id, name, lon, lat, radius m, tier, desc
-    ("city", "Rarible City", 0, 4, 420, 2, "Neon KitBash towers along the canal. Rooftop legendaries."),
+    ("city", "Primal City", 0, 4, 420, 2, "Neon KitBash towers along the canal. Rooftop legendaries."),
     ("port", "Port Town", -22, -14, 260, 1, "Brick warehouses and the harbour."),
     ("farms", "Floor Price Farms", 4, -24, 330, 1, "Barns, silos and open fields."),
     ("ridge", "Ridgeview", 20, 18, 220, 2, "Hill village with a church tower."),

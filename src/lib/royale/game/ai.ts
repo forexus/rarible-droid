@@ -180,6 +180,7 @@ export class BotBrain {
       this.reloadT -= dt;
       if (this.reloadT <= 0 && a.weapon) a.weapon.ammoIn = a.weapon.mag;
     }
+    a.reload = this.reloadT > 0 && a.weapon ? Math.min(1, 1 - this.reloadT / (a.weapon.reload * 1.15)) : 0;
     if (this.state === "heal") {
       this.healT -= dt;
       if (this.healT <= 0) {

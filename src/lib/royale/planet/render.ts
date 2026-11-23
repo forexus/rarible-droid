@@ -735,23 +735,40 @@ export class PlanetParts {
 }
 
 // ------------------------------------------------------------------------------------------------
+/** every other leafy plant and one palm in five grows as a banana tree when the model is loaded */
+export function treeKind(t: number[], id: number, banana: boolean) {
+  if (!banana) return t[3];
+  if (t[3] === 2 && id % 2 === 0) return 5;
+  if (t[3] === 0 && id % 5 === 0) return 5;
+  return t[3];
+}
+/** banana trees stand 2.6–4.4 m tall */
+export function bananaHeight(sc: number, id: number) {
+  return 2.6 + ((id * 0.618) % 1) * 1.8 + Math.min(0.4, sc * 0.05);
+}
+
 export class PlanetTrees {
   readonly group = new THREE.Group();
   private cells: { center: THREE.Vector3; meshes: THREE.InstancedMesh[] }[] = [];
-  constructor(P: Planet) {
+  constructor(P: Planet, banana?: { geo: THREE.BufferGeometry; mat: THREE.Material } | null) {
     const kinds: Kind[] = [palm(), jungleTree(), leafyPlant(), boulder(), broadleafTree()];
+    if (banana) {
+      banana.mat.onBeforeCompile = (s) => swayShader(s, 0.03, 0);
+      kinds.push({ trunk: banana.geo, leaves: null });
+    }
     const barkMat = stylized({ map: barkTex(), vertexColors: true, roughness: 0.95 });
     barkMat.onBeforeCompile = (s) => swayShader(s, 0.02, 0);
     const rockMat = stylized({ map: rockTex(), vertexColors: true, roughness: 0.92 });
     const mats: [THREE.Material | null, THREE.Material | null][] = [
       [barkMat, foliageMaterial(frondTex(), 0.03, 0)], [barkMat, foliageMaterial(canopyTex(), 0.03, 0)], [null, foliageMaterial(leafTex(), 0.03, 0)], [rockMat, null], [barkMat, foliageMaterial(canopyTex(), 0.02, 0)],
+      [banana?.mat ?? null, null],
     ];
     const buckets = new Map<string, number[][]>();
     P.data.trees.forEach((t, i) => {
       const k = `${Math.round(t[0] * 20)},${Math.round(t[1] * 20)},${Math.round(t[2] * 20)}`;
       let b = buckets.get(k);
-      if (!b) buckets.set(k, (b = [[], [], [], [], []]));
-      b[t[3]]?.push(i);
+      if (!b) buckets.set(k, (b = [[], [], [], [], [], []]));
+      b[treeKind(t, i, !!banana)]?.push(i);
     });
     const m4 = new THREE.Matrix4(), q = new THREE.Quaternion(), qy = new THREE.Quaternion(), v = new THREE.Vector3(), s = new THREE.Vector3(), d = new THREE.Vector3();
     const Y = new THREE.Vector3(0, 1, 0);
@@ -773,7 +790,7 @@ export class PlanetTrees {
             q.setFromUnitVectors(Y, d.normalize());
             qy.setFromAxisAngle(Y, (id * 2.399) % (Math.PI * 2));
             q.multiply(qy);
-            const sc = t[4];
+            const sc = type === 5 ? bananaHeight(t[4], id) : t[4];
             m4.compose(v, q, s.set(sc, type === 3 ? sc * 0.85 : sc, sc));
             im.setMatrixAt(j, m4);
           });

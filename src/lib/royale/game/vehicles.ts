@@ -12,7 +12,8 @@ export type VehicleCfg = {
 export const VCFG: Record<VehicleType, VehicleCfg> = {
   car: { name: "Sedan", kind: "ground", max: 34, accel: 13, turn: 1.9, hp: 600, radius: 2.1, height: 1.6, armed: false, offroad: 0.6 },
   sports: { name: "Sports Car", kind: "ground", max: 46, accel: 18, turn: 2.0, hp: 480, radius: 2.2, height: 1.3, armed: false, offroad: 0.4 },
-  maserati: { name: "Rarible Motors LB 25", kind: "ground", max: 60, accel: 24, turn: 2.15, hp: 560, radius: 2.25, height: 1.2, armed: false, offroad: 0.3, closed: true },
+  primaltador: { name: "Primaltador", kind: "ground", max: 64, accel: 26, turn: 2.2, hp: 600, radius: 2.3, height: 1.15, armed: false, offroad: 0.3, closed: true },
+  maserati: { name: "Primal Motors LB 25", kind: "ground", max: 60, accel: 24, turn: 2.15, hp: 560, radius: 2.25, height: 1.2, armed: false, offroad: 0.3, closed: true },
   jeep: { name: "Jeep", kind: "ground", max: 30, accel: 12, turn: 1.8, hp: 900, radius: 2.0, height: 1.9, armed: false, offroad: 1 },
   truck: { name: "Truck", kind: "ground", max: 24, accel: 8, turn: 1.25, hp: 1500, radius: 3.0, height: 2.8, armed: false, offroad: 0.8 },
   moto: { name: "Motorbike", kind: "ground", max: 40, accel: 20, turn: 2.6, hp: 300, radius: 1.0, height: 1.3, armed: false, offroad: 0.85 },
@@ -45,6 +46,8 @@ export class Vehicle {
   altCd = 0;
   destroyed = false;
   model: VehicleModel | null = null;
+  /** sliding speed after another car shoved this one (parked vehicles only) */
+  push = new THREE.Vector3();
   private seed: number;
   onGround = true;
 
@@ -220,6 +223,44 @@ export class Vehicle {
     this.roll += (-localR / c.max * 0.5 - this.roll) * Math.min(1, dt * 4);
     this.speed = this.vel.length();
   }
+}
+
+/** half extents of a vehicle's footprint (length along its heading, width) */
+export function footprint(v: Vehicle): [number, number] {
+  const r = v.cfg.radius;
+  if (v.cfg.kind === "air") return [r * 0.9, r * 0.9];
+  if (v.type === "moto") return [1.1, 0.4];
+  if (v.type === "tank") return [r * 1.05, r * 0.6];
+  return [r * 1.08, r * 0.47];
+}
+
+/**
+ * Two vehicles' footprints as oriented boxes (separating axes in the ground plane). Returns the push
+ * that moves `a` out of `b` (x, z) or null when they do not touch.
+ */
+export function overlap(a: Vehicle, b: Vehicle): { x: number; z: number; depth: number } | null {
+  if (Math.abs(a.pos.y - b.pos.y) > Math.max(a.cfg.height, b.cfg.height) + 0.5) return null;
+  const [al, aw] = footprint(a), [bl, bw] = footprint(b);
+  const dx = b.pos.x - a.pos.x, dz = b.pos.z - a.pos.z;
+  if (dx * dx + dz * dz > (al + bl + 1) ** 2) return null;
+  const ax = [[-Math.sin(a.yaw), -Math.cos(a.yaw)], [Math.cos(a.yaw), -Math.sin(a.yaw)]];
+  const bx = [[-Math.sin(b.yaw), -Math.cos(b.yaw)], [Math.cos(b.yaw), -Math.sin(b.yaw)]];
+  const ha = [al, aw], hb = [bl, bw];
+  let best = Infinity, nx = 0, nz = 0;
+  for (const [ux, uz] of [...ax, ...bx]) {
+    const pa = ha[0] * Math.abs(ax[0][0] * ux + ax[0][1] * uz) + ha[1] * Math.abs(ax[1][0] * ux + ax[1][1] * uz);
+    const pb = hb[0] * Math.abs(bx[0][0] * ux + bx[0][1] * uz) + hb[1] * Math.abs(bx[1][0] * ux + bx[1][1] * uz);
+    const d = dx * ux + dz * uz;
+    const o = pa + pb - Math.abs(d);
+    if (o <= 0) return null;
+    if (o < best) {
+      best = o;
+      const sg = d > 0 ? -1 : 1;
+      nx = ux * sg;
+      nz = uz * sg;
+    }
+  }
+  return { x: nx * best, z: nz * best, depth: best };
 }
 
 export function turnTo(a: number, b: number, max: number) {

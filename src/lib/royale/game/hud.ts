@@ -1,4 +1,4 @@
-// HUD in the Hood-Royale style: dark-teal glass panels, condensed headline numerals, lime/yellow accents.
+// HUD in the Primal Royale style: carved-wood panels with bone rims, chunky gold and lime lettering.
 // Minimap top-left, compass top-centre, stat pills top-right, vitals bottom-left, icon hotbar bottom-right.
 import * as THREE from "three";
 import { asset } from "../assets";
@@ -8,7 +8,7 @@ import type { Item } from "./loot";
 import { itemColor, itemName } from "./loot";
 import { levelName } from "./progression";
 
-const ACCENT = "#faff00";
+const ACCENT = "#ffb21c";
 const CSS = `
 .rr{position:absolute;inset:0;pointer-events:none;font-family:Nunito,system-ui,sans-serif;color:#fff;user-select:none;overflow:hidden;cursor:none}
 .rr *{box-sizing:border-box}
@@ -98,8 +98,8 @@ const CSS = `
 .rr-scope{position:absolute;inset:0;display:none;background:radial-gradient(circle at var(--x) var(--y),transparent 0,transparent 26vh,rgba(0,0,0,.55) 26.3vh)}
 .rr-drop{position:absolute;inset:0;background:rgba(6,18,18,.84);display:none;flex-direction:column;align-items:center;justify-content:center;gap:12px;pointer-events:auto;cursor:crosshair}
 .rr-drop canvas{width:min(72vh,86vw);height:min(72vh,86vw);border-radius:28px;border:6px solid ${ACCENT}}
-/* ---- Rarible Royale theme: black, white and Rarible yellow; chamfered panels, hairlines, no rounded toy shapes ---- */
-.rr{--y:#faff00;--k:rgba(9,9,10,.86);--ln:rgba(255,255,255,.16);font-family:"Chakra Petch",Nunito,system-ui,sans-serif}
+/* ---- earlier flat theme (kept as the base the Primal theme overrides) ---- */
+.rr{--y:#ffb21c;--k:rgba(9,9,10,.86);--ln:rgba(255,255,255,.16);font-family:"Chakra Petch",Nunito,system-ui,sans-serif}
 .rr .h{font-weight:700;letter-spacing:.03em}
 .rr .sp{letter-spacing:.24em;font-size:11px;font-weight:600}
 .rr .sh{text-shadow:0 1px 0 rgba(0,0,0,.8),0 0 10px rgba(0,0,0,.5)}
@@ -141,11 +141,55 @@ const CSS = `
 .rr-brand{display:flex;align-items:center;gap:12px;font-size:15px;letter-spacing:.34em;font-weight:700}
 .rr-brand i{display:inline-flex;align-items:center;justify-content:center;width:26px;height:26px;background:var(--y);color:#0b0b0c;font-style:normal;font-weight:700;letter-spacing:0;font-size:17px;border-radius:6px}
 .rr-help{position:absolute;left:50%;bottom:150px;transform:translateX(-50%);display:none;padding:14px 18px;font-size:14px;line-height:1.7;font-weight:700;max-width:640px}
+/* ---- Primal Royale theme, from the Primal Apes logo: carved dark wood, sun-bleached bone, rope lashings,
+   orange-gold and lime lettering with a heavy dark outline ---- */
+.rr{--y:#ffb21c;--o:#ff7a12;--lime:#9fdc2a;--leaf:#3f8f2a;--bone:#ecdfc0;--wood:#2b1a0f;--wood2:#3e2615;--k:rgba(36,22,12,.9);--ln:rgba(236,223,192,.28);
+  --grain:repeating-linear-gradient(94deg,rgba(0,0,0,.0) 0 7px,rgba(0,0,0,.16) 7px 9px,rgba(255,220,170,.035) 9px 15px);
+  font-family:Rubik,system-ui,sans-serif}
+.rr .h{font-family:"Lilita One",Rubik,Impact,sans-serif;font-weight:400;letter-spacing:.02em}
+.rr .sp{font-family:Rubik,sans-serif;font-weight:700;letter-spacing:.2em}
+.rr .sh{text-shadow:0 2px 0 #1a0f07,0 0 2px #1a0f07,0 0 10px rgba(0,0,0,.45)}
+.rr .glass,.rr-timer,.rr-lvl,.rr-pill,.rr-cons .c,.rr-slot,.rr-card{background:var(--grain),linear-gradient(180deg,var(--wood2),var(--wood));border:2px solid #120a04;box-shadow:inset 0 0 0 1px rgba(236,223,192,.18),0 3px 0 rgba(0,0,0,.45);border-radius:6px;clip-path:none;backdrop-filter:none}
+.rr .glass{border-left:2px solid #120a04}
+.rr-timer,.rr-lvl{border-left:2px solid #120a04}
+.rr-mm{border-radius:10px;clip-path:none;border:3px solid var(--bone);box-shadow:0 0 0 3px #120a04,0 4px 0 6px rgba(0,0,0,.35);background:#0e2a12}
+.rr-mode .lbl i{background:var(--lime);height:3px;border-radius:2px}
+.rr-compass span{font-family:"Lilita One",sans-serif;font-weight:400;font-size:15px}
+.rr-compass span.c{color:var(--y)}
+.rr-compass .tick{background:var(--y);width:3px;border-radius:2px}
+.rr-bar{height:16px;transform:none;border-radius:8px;background:#1a0f07;border:2px solid #120a04;box-shadow:inset 0 2px 0 rgba(0,0,0,.5),0 0 0 1px rgba(236,223,192,.25)}
+.rr-bar>div{border-radius:6px;box-shadow:inset 0 3px 0 rgba(255,255,255,.28),inset 0 -3px 0 rgba(0,0,0,.18)}
+.rr-vrow b{font-size:36px}
+.rr-lvl .chip{border-radius:4px;background:linear-gradient(180deg,var(--y),var(--o));color:#2b1405;font-family:"Lilita One",sans-serif;font-weight:400;font-size:15px;box-shadow:inset 0 0 0 1px rgba(0,0,0,.35)}
+.rr-lvl .xp{border-radius:3px;height:5px}.rr-lvl .xp div{background:var(--lime)}
+.rr-slot{width:104px;height:84px}
+.rr-slot.on{width:114px;height:94px;border-color:#120a04;background:var(--grain),linear-gradient(180deg,#6b4423,#3e2615);box-shadow:inset 0 0 0 2px var(--y),0 0 0 2px #120a04,0 4px 0 rgba(0,0,0,.45)}
+.rr-slot .num{border-radius:4px;background:var(--bone);color:#2b1405;font-family:"Lilita One",sans-serif;font-weight:400;font-size:13px}
+.rr-slot .rar{height:4px;left:6px;right:6px;top:5px;border-radius:2px}
+.rr-ammo .big{font-size:72px;background:linear-gradient(180deg,#ffd23a,var(--o));-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-stroke:2px #1a0f07;text-shadow:none;filter:drop-shadow(0 3px 0 #1a0f07)}
+.rr-ammo .big small{-webkit-text-stroke:1.5px #1a0f07}
+.rr-banner .pill,.rr-toast,.rr-end h1,.rr-drop .h,.rr-big .t{font-family:"Lilita One",Impact,sans-serif;font-weight:400}
+.rr-banner .pill{border-radius:10px;clip-path:none;background:var(--grain),linear-gradient(180deg,var(--wood2),var(--wood));border:3px solid var(--bone);box-shadow:0 0 0 4px #120a04,0 8px 0 4px rgba(0,0,0,.35);color:var(--y);font-size:56px;padding:12px 46px;text-shadow:0 3px 0 #1a0f07}
+.rr-toast{font-size:44px;color:var(--bone)}
+.rr-key{border-radius:5px;background:var(--bone);color:#2b1405;box-shadow:0 3px 0 #120a04;font-family:"Lilita One",sans-serif;font-weight:400}
+.rr-big,.rr-drop{background:radial-gradient(circle at 50% 45%,rgba(20,40,14,.82),rgba(10,7,3,.95))}
+.rr-big canvas,.rr-drop canvas{border-radius:12px;border:3px solid var(--bone);box-shadow:0 0 0 4px #120a04,0 0 80px rgba(159,220,42,.12)}
+.rr-heal .bar div{background:linear-gradient(90deg,var(--leaf),var(--lime))}
+.rr-end{background:radial-gradient(circle at 50% 40%,rgba(40,26,12,.6),rgba(8,5,2,.95))}
+.rr-end h1{font-size:110px;background:linear-gradient(180deg,#ffd23a 20%,var(--o));-webkit-background-clip:text;background-clip:text;color:transparent;-webkit-text-stroke:3px #1a0f07;filter:drop-shadow(0 5px 0 #1a0f07)}
+.rr-btn{border-radius:8px;clip-path:none;font-family:"Lilita One",sans-serif;font-weight:400;letter-spacing:.06em;background:linear-gradient(180deg,#ffc73a,var(--o));color:#2b1405;border:2px solid #120a04;box-shadow:inset 0 2px 0 rgba(255,255,255,.4),0 4px 0 #120a04}
+.rr-btn.alt{background:linear-gradient(180deg,#f6ecd2,#cdb98d)}
+.rr-card{border-left:6px solid var(--bone)}
+.rr-up{color:var(--lime)}
+.rr-brand{gap:0}
+.rr-brand img{width:150px;height:auto;filter:drop-shadow(0 6px 10px rgba(0,0,0,.6))}
+.rr-feed{font-family:Rubik,sans-serif;font-weight:700}
+.rr-dmg{font-family:"Lilita One",Impact,sans-serif;font-weight:400;font-size:30px;-webkit-text-stroke:1.5px #1a0f07;text-shadow:0 3px 0 #1a0f07}
 @keyframes rrIn{from{transform:translateX(20px);opacity:0}}
 `;
 
-const HEART = `<svg width="26" height="24" viewBox="0 0 24 22"><path d="M12 21s-9-5.6-9-12A5 5 0 0 1 12 6a5 5 0 0 1 9 3c0 6.4-9 12-9 12z" fill="#faff00"/></svg>`;
-const SHIELD = `<svg width="26" height="26" viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.6 9.3-8 11-4.4-1.7-8-6-8-11V5z" fill="#eef2f5"/></svg>`;
+const HEART = `<svg width="26" height="24" viewBox="0 0 24 22"><path d="M12 21s-9-5.6-9-12A5 5 0 0 1 12 6a5 5 0 0 1 9 3c0 6.4-9 12-9 12z" fill="#9fdc2a" stroke="#1a0f07" stroke-width="1.6"/></svg>`;
+const SHIELD = `<svg width="26" height="26" viewBox="0 0 24 24"><path d="M12 2l8 3v6c0 5-3.6 9.3-8 11-4.4-1.7-8-6-8-11V5z" fill="#7fd0f5" stroke="#1a0f07" stroke-width="1.6"/></svg>`;
 const PERSON = `<svg width="20" height="20" viewBox="0 0 24 24"><circle cx="12" cy="7" r="4.5" fill="#fff"/><path d="M3 22c0-5 4-8 9-8s9 3 9 8z" fill="#fff"/></svg>`;
 const SKULL = `<svg width="20" height="20" viewBox="0 0 24 24"><path d="M12 2C6.5 2 3 5.8 3 10.5c0 2.6 1.2 4.4 3 5.6V20h3v-2h2v2h2v-2h2v2h3v-3.9c1.8-1.2 3-3 3-5.6C21 5.8 17.5 2 12 2z" fill="#fff"/><circle cx="8.5" cy="11" r="2.2" fill="#13221f"/><circle cx="15.5" cy="11" r="2.2" fill="#13221f"/></svg>`;
 const BURST = `<svg width="20" height="20" viewBox="0 0 24 24"><path d="M12 1l2.4 6.2L21 5l-3.4 5.6L23 13l-6.2 1.2L18 21l-6-3.6L6 21l1.2-6.8L1 13l5.4-2.4L3 5l6.6 2.2z" fill="#fff"/></svg>`;
@@ -198,7 +242,7 @@ export class Hud {
       const l = document.createElement("link");
       l.id = "rr-fonts";
       l.rel = "stylesheet";
-      l.href = "https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@700;800&family=Nunito:wght@600;800;900&display=swap";
+      l.href = "https://fonts.googleapis.com/css2?family=Lilita+One&family=Rubik:wght@500;700;800&display=swap";
       document.head.appendChild(l);
     }
     if (!document.getElementById("rr-style2")) {
@@ -220,8 +264,8 @@ export class Hud {
       <div class="rr-feed sh" data-k="feed"></div>
       <div class="rr-vitals" data-k="vitals">
         <div data-k="lvl"></div>
-        <div class="rr-vrow">${HEART}<div class="rr-bar"><div data-k="hp" style="background:#faff00"></div></div><b class="h sh" data-k="hpt">100</b></div>
-        <div class="rr-vrow">${SHIELD}<div class="rr-bar"><div data-k="sh" style="background:#eef2f5"></div></div><b class="h sh" data-k="sht">0</b></div>
+        <div class="rr-vrow">${HEART}<div class="rr-bar"><div data-k="hp" style="background:linear-gradient(180deg,#b8f04a,#5fae24)"></div></div><b class="h sh" data-k="hpt">100</b></div>
+        <div class="rr-vrow">${SHIELD}<div class="rr-bar"><div data-k="sh" style="background:linear-gradient(180deg,#9fe6ff,#3fa6d8)"></div></div><b class="h sh" data-k="sht">0</b></div>
       </div>
       <div class="rr-ammo h sh" data-k="ammo"></div>
       <div class="rr-cons" data-k="cons"></div>
@@ -237,20 +281,13 @@ export class Hud {
       <div class="rr-reticle" data-k="ret"><div class="ring" data-k="ring"></div><div class="dot"></div></div>
       <div class="rr-hit" data-k="hit"></div>
       <div class="rr-big" data-k="big"><div class="t h sh">Island map · click to mark your drop · M to close</div><canvas width="1000" height="1000"></canvas></div>
-      <div class="rr-drop" data-k="drop"><div class="rr-brand"><i>R</i>RARIBLE ROYALE</div><div class="h sh" style="font-size:34px" data-k="dropt">Pick your landing zone</div><canvas width="1000" height="1000"></canvas><div class="sp sh" style="opacity:.9">Click the map to choose where your drop pod lands · nobody else can see your pick</div></div>
+      <div class="rr-drop" data-k="drop"><div class="rr-brand"><img src="${asset("logo.webp")}" alt="Primal Royale"></div><div class="h sh" style="font-size:34px" data-k="dropt">Pick your landing zone</div><canvas width="1000" height="1000"></canvas><div class="sp sh" style="opacity:.9">Click the map to choose where your drop pod lands · nobody else can see your pick</div></div>
       <div class="rr-end" data-k="end"></div>`;
     container.appendChild(r);
     this.root = r;
     r.querySelectorAll<HTMLElement>("[data-k]").forEach((e) => (this.el[e.dataset.k!] = e));
     this.mm = (this.el.mm as HTMLCanvasElement).getContext("2d")!;
     this.mapImg.src = asset("minimap.jpg");
-    if (!document.getElementById("rr-font")) {
-      const l = document.createElement("link");
-      l.id = "rr-font";
-      l.rel = "stylesheet";
-      l.href = "https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&display=swap";
-      document.head.appendChild(l);
-    }
     const bigCv = this.el.big.querySelector("canvas")!;
     this.bigCtx = bigCv.getContext("2d")!;
     const dropCv = this.el.drop.querySelector("canvas")!;
@@ -297,13 +334,13 @@ export class Hud {
 
   private labels(ctx: CanvasRenderingContext2D, px: number, fontPx: number, ox = 0, oy = 0, w = px, h = px) {
     const fp = Math.max(9, fontPx * 0.78);
-    ctx.font = `600 ${fp}px "Chakra Petch", "Barlow Condensed", sans-serif`;
+    ctx.font = `600 ${fp}px "Lilita One", Rubik, sans-serif`;
     ctx.textAlign = "center";
     for (const p of this.pois) {
       const [x, y] = this.w2m(p.x, p.z, px);
       if (x + ox < -60 || x + ox > w + 60 || y + oy < -20 || y + oy > h + 20) continue;
       const d = fp * 0.36;
-      ctx.fillStyle = "#faff00";
+      ctx.fillStyle = "#ffb21c";
       ctx.strokeStyle = "#0b0b0c";
       ctx.lineWidth = 1.5;
       ctx.beginPath();
@@ -330,7 +367,7 @@ export class Hud {
     ctx.save();
     ctx.setLineDash([3, 9]);
     ctx.lineCap = "round";
-    ctx.strokeStyle = "#fbf000";
+    ctx.strokeStyle = "#ffb21c";
     ctx.lineWidth = Math.max(3, px / 300);
     ctx.beginPath();
     ctx.moveTo(ax, ay);
@@ -371,7 +408,7 @@ export class Hud {
     ctx.translate(x, y);
     ctx.rotate(-yaw);
     ctx.scale(s, s);
-    ctx.fillStyle = "#faff00";
+    ctx.fillStyle = "#ffb21c";
     ctx.strokeStyle = "#0b0b0c";
     ctx.lineWidth = 2.5;
     ctx.beginPath();
@@ -406,7 +443,7 @@ export class Hud {
     this.labels(ctx, px, Math.round(px / 48));
     if (this.dropPick) {
       const [x, y] = this.w2m(this.dropPick.x, this.dropPick.z, px);
-      ctx.fillStyle = "#fbf000";
+      ctx.fillStyle = "#ffb21c";
       ctx.strokeStyle = "#13221f";
       ctx.lineWidth = 3;
       ctx.beginPath();
@@ -484,7 +521,7 @@ export class Hud {
         .map((it, i) => {
           if (!it) return `<div class="rr-slot ${i === s.slot ? "on" : ""}"><span class="empty h">${i + 1}</span></div>`;
           const col = RARITY[it.rarity].color;
-          return `<div class="rr-slot ${i === s.slot ? "on" : ""}" style="${i === s.slot ? "" : `background:linear-gradient(180deg,${col}44,rgba(9,9,10,.86) 70%)`}"><div class="rar" style="background:${col}"></div>${icon(def(it.def).cls, i === s.slot ? "#faff00" : "#fff")}<span class="num">${i + 1}</span><b class="cnt h sh">${it.ammoIn}</b></div>`;
+          return `<div class="rr-slot ${i === s.slot ? "on" : ""}" style="${i === s.slot ? "" : `background:linear-gradient(180deg,${col}44,rgba(9,9,10,.86) 70%)`}"><div class="rar" style="background:${col}"></div>${icon(def(it.def).cls, i === s.slot ? "#ffb21c" : "#fff")}<span class="num">${i + 1}</span><b class="cnt h sh">${it.ammoIn}</b></div>`;
         })
         .join("");
     }

@@ -20,8 +20,9 @@ const dailyQuests = [
 const originals = [
   {
     href: "/play/royale",
-    title: "Rarible Royale",
-    copy: "3D battle royale on a 12 km volcanic island. 25 weapons, vehicles, 3 world bosses, a tank behind a keycard. Play with friends or bots.",
+    title: "Primal Royale",
+    copy: "3D battle royale as a Primal Ape on a tiny jungle planet. 25 weapons, vehicles, 3 world bosses, a tank behind a keycard. Play with friends or bots.",
+    poster: "/royale/keyart.jpg",
   },
   {
     href: "/play/hex-match",

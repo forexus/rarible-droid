@@ -204,7 +204,7 @@ export const CONSUMABLES: Record<Consumable, { name: string; time: number; max: 
   shieldsmall: { name: "Mini Shield", time: 1.5, max: 6, color: "#5cc8ff", rarity: 1 },
   shieldbig: { name: "Shield Potion", time: 4, max: 3, color: "#3f7bff", rarity: 2 },
   grenade: { name: "Grenade", time: 0, max: 6, color: "#8ac34a", rarity: 1 },
-  keycard: { name: "Rarible Keycard", time: 0, max: 3, color: "#fbf000", rarity: 5 },
+  keycard: { name: "Primal Keycard", time: 0, max: 3, color: "#fbf000", rarity: 5 },
 };
 
 export function weaponLabel(w: WeaponItem) {

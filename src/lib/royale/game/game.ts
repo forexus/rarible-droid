@@ -1,4 +1,4 @@
-// Rarible Royale - main game orchestrator.
+// Primal Royale - main game orchestrator.
 import { ViewModel } from "./viewmodel";
 import * as THREE from "three";
 import { asset } from "../assets";
@@ -18,18 +18,19 @@ import { Clutter } from "../world/clutter";
 import { installCurvature } from "../world/curve";
 import { Planet } from "../world/planet";
 import { cut, shared, stylized } from "../world/materials";
+import { ApeRig, loadApes } from "./apes";
 import { Actor, CHUTE_MAX, makeNameTag, moveActor, POD_ALT, type MoveInput } from "./actor";
 import { BossBrain, BotBrain, type AiApi } from "./ai";
 import { Audio } from "./audio";
 import { Effects, projectileMesh, type Projectile } from "./effects";
 import { Hud, type HudState } from "./hud";
 import { itemName, Loot, type GroundItem, type Item } from "./loot";
-import { bossRig, loadCarModels, podModel } from "./models";
+import { bossRig, loadCarModels, loadWeaponModels, podModel } from "./models";
 
 installCurvature();
 import { createNet, type Net } from "./net";
 import { levelFromXp, levelName, loadProfile, saveProfile, XP, type Profile } from "./progression";
-import { Vehicle, vehiclesFrom, VCFG } from "./vehicles";
+import { overlap, Vehicle, vehiclesFrom, VCFG } from "./vehicles";
 import {
   AMMO_MAX, CONSUMABLES, def, hashSeed, makeWeapon, RARITY, rng, weaponLabel,
   type AmmoType, type Consumable, type WeaponItem,
@@ -48,6 +49,8 @@ export type RoyaleOptions = {
   onExit?: () => void;
   /** play on the walk-around planet (default for solo; online lobbies still use the island) */
   planet?: boolean;
+  /** which Primal Ape the player picked (0 camo, 1 frost, 2 ember); random if unset */
+  ape?: number;
 };
 export type RoyaleHandle = { dispose(): void; roomCode(): string };
 
@@ -149,6 +152,16 @@ export class Game {
   aimActor: Actor | null = null;
   ray = new THREE.Raycaster();
   camTarget = new THREE.Vector3();
+  /** true "up" at the player in the simulation frame (the planet bubble tilts away from it toward its rim) */
+  upLocal = new THREE.Vector3(0, 1, 0);
+  private tiltQ = new THREE.Quaternion();
+  /** smoothed look-ahead of the top-down camera, and smoothed heights of the camera pivots */
+  private lookOff = new THREE.Vector3();
+  private camPivotY = NaN;
+  private eyeY = NaN;
+  private camFloor = NaN;
+  private bobPhase = 0;
+  private bobAmp = 0;
   camDist = 40;
   fps = 60;
   fpsAcc = 0;
@@ -211,8 +224,8 @@ export class Game {
     const manifest = await loadCityManifest();
     const assigned = manifest ? assignModels(this.world, manifest) : new Map();
     if (manifest) {
-      prog(0.58, "Building Rarible City");
-      this.city = await CityModels.create(this.world, assigned, (p) => prog(0.58 + p * 0.1, "Building Rarible City"));
+      prog(0.58, "Building Primal City");
+      this.city = await CityModels.create(this.world, assigned, (p) => prog(0.58 + p * 0.1, "Building Primal City"));
       this.scene.add(this.city.group);
     }
     this.arch = new Architecture(this.world, new Set(assigned.keys()));
@@ -233,7 +246,7 @@ export class Game {
     this.features = new Features(this.world);
     this.scene.add(this.planet.group, this.terrain.group, this.arch.group, this.veg.group, this.water.mesh, this.water.far, this.sky.group, this.features.group, this.effects.group, this.vehicleGroup, this.actorGroup);
     prog(0.86, "Fuelling vehicles");
-    await loadCarModels();
+    await Promise.all([loadCarModels(), loadApes(), loadWeaponModels()]);
     for (const v of vehiclesFrom(this.world.vehicles)) this.vehicles.set(v.id, v);
     this.effects.ground = (x, z, y) => this.col.ground(x, z, y, 1.0, 0.1);
     this.hud = new Hud(container, this.world.size, this.world.pois);
@@ -244,7 +257,7 @@ export class Game {
     this.bossBar.style.cssText = "position:absolute;left:50%;top:74px;transform:translateX(-50%);width:min(520px,50vw);display:none;text-align:center;font:800 24px \"Barlow Condensed\",Impact,sans-serif;text-transform:uppercase;color:#fff;text-shadow:0 2px 0 #000;pointer-events:none";
     this.hud.root.appendChild(this.bossBar);
 
-    this.me = new Actor(this.net.myId, this.opts.name, "local", this.net.myColor === "#fbf000" ? "#f5f5f5" : this.net.myColor);
+    this.me = new Actor(this.net.myId, this.opts.name, "local", this.net.myColor === "#fbf000" ? "#f5f5f5" : this.net.myColor, undefined, this.opts.ape);
     this.actors.set(this.me.id, this.me);
     this.actorGroup.add(this.me.rig.root);
     this.setupNet();
@@ -406,17 +419,17 @@ export class Game {
   setupNet() {
     const n = this.net;
     n.on("fx", (d) => {
-      const o = new THREE.Vector3().fromArray(d.o);
+      const o = this.fromNet(d.o);
       const v = d.v as number[];
-      for (let i = 0; i + 2 < v.length; i += 3) this.spawnBullet(o.clone(), new THREE.Vector3(v[i], v[i + 1], v[i + 2]), 0, null, null, false, false, d.c);
-      const dir = new THREE.Vector3(v[0], v[1], v[2]).normalize();
+      for (let i = 0; i + 2 < v.length; i += 3) this.spawnBullet(o.clone(), this.dirFromNet([v[i], v[i + 1], v[i + 2]]), 0, null, null, false, false, d.c);
+      const dir = this.dirFromNet([v[0], v[1], v[2]]).normalize();
       this.effects.muzzle(o, dir, d.c);
       this.audio.shot(d.c, o.distanceTo(this.camera.position));
     });
     n.on("proj", (d) => {
-      this.spawnProjectile({ pos: new THREE.Vector3().fromArray(d.o), vel: new THREE.Vector3().fromArray(d.v), gravity: d.g, radius: d.r, damage: d.d, owner: d.by, weapon: d.w, homing: null, authority: false, kind: d.k });
+      this.spawnProjectile({ pos: this.fromNet(d.o), vel: this.dirFromNet(d.v), gravity: d.g, radius: d.r, damage: d.d, owner: d.by, weapon: d.w, homing: null, authority: false, kind: d.k });
     });
-    n.on("boom", (d) => this.explosionFx(new THREE.Vector3().fromArray(d.p), d.r));
+    n.on("boom", (d) => this.explosionFx(this.fromNet(d.p), d.r));
     n.on("hit", (d) => {
       const a = this.actors.get(d.t);
       if (!a) return;
@@ -429,10 +442,21 @@ export class Game {
       if (n.isHost()) n.setGlobal("chests", [...((n.getGlobal("chests") as number[]) ?? []), d.i], true);
     });
     n.on("drop", (d) => {
-      for (const it of d.items as GroundItem[]) this.loot?.add(it);
+      for (const it of d.items as GroundItem[]) {
+        const l = this.fromNet([it.x, it.y, it.z]);
+        this.loot?.add({ ...it, x: l.x, y: l.y, z: l.z });
+      }
     });
     n.on("door", (d) => this.openDoor(d.b));
     n.on("veh", (d) => this.onVehicleMsg(d));
+    n.on("vpos", (d) => {
+      const v = this.vehicles.get(d.v);
+      if (!v || v.driver === this.me.id) return;
+      const p = this.fromNet(d.s);
+      v.pos.copy(p);
+      v.yaw = this.yawFromNet(d.s[3], p);
+      v.rested = false;
+    });
     n.on("vdmg", (d) => {
       const v = this.vehicles.get(d.v);
       if (v) v.hp -= d.d;
@@ -458,8 +482,11 @@ export class Game {
       }
       const s = p.state;
       if (!s) continue;
-      a.target.fromArray(s.p);
-      a.targetYaw = s.y;
+      if (typeof s.t === "number") a.pushSnap(s.t, s.p, s.y);
+      else {
+        this.fromNet(s.p, a.target);
+        a.targetYaw = this.yawFromNet(s.y, a.target);
+      }
       a.pitch = s.a;
       a.hp = s.hp;
       a.shield = s.sh;
@@ -469,6 +496,11 @@ export class Game {
       a.alive = !(f & 32);
       a.onGround = !!(f & 64);
       a.inPlane = !!(f & 128);
+      a.ads = !!(f & 512);
+      a.sprint = !!(f & 1024);
+      if (f & 256) a.reload = a.reload > 0 ? a.reload : 0.001;
+      else a.reload = 0;
+      if (typeof s.k === "number") a.setApe(s.k);
       if (!wasAlive && a.alive) a.pos.copy(a.target);
       a.vehicle = s.v ?? null;
       if (s.w) a.setWeaponVisual(s.w[0], s.w[1]);
@@ -476,8 +508,8 @@ export class Game {
       if (s.vs) {
         const v = this.vehicles.get(s.vs[0]);
         if (v) {
-          v.pos.set(s.vs[1], s.vs[2], s.vs[3]);
-          v.yaw = s.vs[4]; v.pitch = s.vs[5]; v.roll = s.vs[6]; v.turretYaw = s.vs[7]; v.barrelPitch = s.vs[8]; v.speed = s.vs[9];
+          this.fromNet([s.vs[1], s.vs[2], s.vs[3]], v.pos);
+          v.yaw = this.yawFromNet(s.vs[4], v.pos); v.pitch = s.vs[5]; v.roll = s.vs[6]; v.turretYaw = s.vs[7]; v.barrelPitch = s.vs[8]; v.speed = s.vs[9];
           v.driver = p.id;
         }
       }
@@ -485,7 +517,9 @@ export class Game {
     for (const [id, a] of this.actors) if (a.kind === "remote" && !seen.has(id)) this.removeActor(id);
     // bots (non-host mirrors the host's snapshot)
     if (!n.isHost()) {
-      const snap = n.getGlobal("bots") as any[] | undefined;
+      const g = n.getGlobal("bots") as { t: number; a: any[] } | any[] | undefined;
+      const snap = Array.isArray(g) ? g : g?.a;
+      const st = Array.isArray(g) ? -1 : g?.t ?? -1;
       const names = (n.getGlobal("botNames") as Record<string, string>) ?? {};
       const live = new Set<string>();
       for (const s of snap ?? []) {
@@ -496,11 +530,15 @@ export class Game {
           const boss = this.world.bosses.find((b) => "boss_" + b.id === id);
           a = boss ? new Actor(id, boss.name, "boss", "#333", bossRig(boss.style)) : new Actor(id, names[id] ?? "Bot", "bot", BOT_COLORS[parseInt(id.slice(1)) % BOT_COLORS.length] ?? "#fff");
           if (boss) a.maxHp = boss.hp;
-          a.pos.set(s[1], s[2], s[3]);
+          this.fromNet([s[1], s[2], s[3]], a.pos);
+          a.target.copy(a.pos);
           this.addActor(a);
         }
-        a.target.set(s[1], s[2], s[3]);
-        a.targetYaw = s[4];
+        if (st >= 0) a.pushSnap(st, [s[1], s[2], s[3]], s[4]);
+        else {
+          this.fromNet([s[1], s[2], s[3]], a.target);
+          a.targetYaw = this.yawFromNet(s[4], a.target);
+        }
         a.pitch = s[5];
         const f = s[6] as number;
         a.crouch = !!(f & 1); a.swim = !!(f & 2); a.sky = !!(f & 4); a.glide = !!(f & 8); a.firing = !!(f & 16); a.alive = !(f & 32); a.onGround = !!(f & 64); a.inPlane = !!(f & 128);
@@ -516,27 +554,28 @@ export class Game {
     if (n.mode === "offline") return;
     this.netT -= dt;
     if (this.netT <= 0) {
-      this.netT = 1 / 15;
+      this.netT = 1 / 20;
       const me = this.me;
       const w = this.slots[this.slot];
       const v = me.vehicle ? this.vehicles.get(me.vehicle) : null;
       n.setMyState("s", {
-        p: [r2(me.pos.x), r2(me.pos.y), r2(me.pos.z)], y: r3(me.yaw), a: r3(me.pitch), hp: Math.round(me.hp), sh: Math.round(me.shield),
-        f: flags(me), v: me.vehicle, w: w ? [w.def, w.rarity] : null,
-        vs: v ? [v.id, r2(v.pos.x), r2(v.pos.y), r2(v.pos.z), r3(v.yaw), r3(v.pitch), r3(v.roll), r3(v.turretYaw), r3(v.barrelPitch), r2(v.speed)] : null,
+        t: Math.round(performance.now()), p: this.toNet(me.pos), y: r3(this.yawToNet(me.yaw, me.pos)), a: r3(me.pitch), hp: Math.round(me.hp), sh: Math.round(me.shield),
+        f: flags(me), v: me.vehicle, w: w ? [w.def, w.rarity] : null, k: me.ape,
+        vs: v ? [v.id, ...this.toNet(v.pos), r3(this.yawToNet(v.yaw, v.pos)), r3(v.pitch), r3(v.roll), r3(v.turretYaw), r3(v.barrelPitch), r2(v.speed)] : null,
       });
     }
     if (n.isHost()) {
       this.snapT -= dt;
       if (this.snapT <= 0) {
-        this.snapT = 1 / 8;
+        this.snapT = 1 / 10;
         const arr: any[] = [];
         for (const b of [...this.bots.values(), ...this.bosses.values()]) {
           const a = b.a;
           if (!a.alive && performance.now() - a.lastSeen > 15000) continue;
-          arr.push([a.id, r2(a.pos.x), r2(a.pos.y), r2(a.pos.z), r3(a.yaw), r3(a.pitch), flags(a), a.weapon?.def ?? "", a.weapon?.rarity ?? 0, Math.round(a.hp + a.shield)]);
+          // dead bots only need their last pose once; skip them after a few seconds
+          arr.push([a.id, ...this.toNet(a.pos), r3(this.yawToNet(a.yaw, a.pos)), r2(a.pitch), flags(a), a.weapon?.def ?? "", a.weapon?.rarity ?? 0, Math.round(a.hp + a.shield)]);
         }
-        n.setGlobal("bots", arr, false);
+        n.setGlobal("bots", { t: Math.round(performance.now()), a: arr }, false);
       }
     }
   }
@@ -609,7 +648,7 @@ export class Game {
       }
       items.push({ id: this.loot.newDropId(a.id), ...at(k++), item: { t: "c", c: Math.random() < 0.5 ? "shieldsmall" : "bandage", n: 2 } });
     }
-    if (items.length) this.net.send("drop", { items }, "all");
+    if (items.length) this.net.send("drop", { items: items.map((it) => this.itemToNet(it)) }, "all");
   }
 
   onKill(d: { t: string; by: string; w: string; n: string; bn: string; boss: boolean }) {
@@ -620,15 +659,15 @@ export class Game {
       a.lastSeen = performance.now();
     }
     const wname = d.w ? def(d.w).name : "";
-    const killer = d.by === this.me.id ? `<b style="color:#fbf000">You</b>` : d.bn;
-    const victim = d.t === this.me.id ? `<b style="color:#fbf000">you</b>` : d.n;
+    const killer = d.by === this.me.id ? `<b style="color:#ffb21c">You</b>` : d.bn;
+    const victim = d.t === this.me.id ? `<b style="color:#ffb21c">you</b>` : d.n;
     this.hud.feed(`${killer} ${d.boss ? "slew" : "eliminated"} ${victim}${wname ? ` <span style="opacity:.7">· ${wname}</span>` : ""}`);
     if (d.by === this.me.id && d.t !== this.me.id) {
       this.me.kills++;
       if (d.boss) {
         this.bossKills++;
         this.gainXp(XP.bossKill);
-        this.hud.toast(`<div style="color:#fbf000">Boss slain</div><div style="font-size:16px">${d.n} dropped a keycard and mythic loot</div>`, 4);
+        this.hud.toast(`<div style="color:#ffb21c">Boss slain</div><div style="font-size:16px">${d.n} dropped a keycard and mythic loot</div>`, 4);
       } else {
         const human = a?.kind === "remote";
         this.gainXp(human ? XP.kill : XP.botKill);
@@ -687,10 +726,10 @@ export class Game {
     const after = levelFromXp(this.profile.xp).level;
     if (after > before) {
       this.audio.levelUp();
-      this.hud.toast(`<div style="color:#fbf000">Level ${after}</div><div style="font-size:18px">${levelName(after)}</div>`, 3.5);
+      this.hud.toast(`<div style="color:#ffb21c">Level ${after}</div><div style="font-size:18px">${levelName(after)}</div>`, 3.5);
       saveProfile(this.profile);
     } else if (toastIt && n >= 50) {
-      this.hud.feed(`<span style="color:#fbf000">+${Math.round(n)} XP</span>`);
+      this.hud.feed(`<span style="color:#ffb21c">+${Math.round(n)} XP</span>`);
     }
   }
 
@@ -750,7 +789,7 @@ export class Game {
       if (d.projectile.homing) homing = this.lockTarget(shooter, origin, dir);
       const k = d.cls === "sniper" ? "bullet" : "rocket";
       this.spawnProjectile({ pos: origin.clone(), vel: v, gravity: d.projectile.gravity, radius: d.projectile.radius, damage: w.damage * (shooter.kind === "bot" ? 0.75 : 1), owner: shooter.id, weapon: w.def, homing, authority: true, kind: k, head: w.head });
-      if (isMe || shooter.kind !== "remote") this.net.send("proj", { o: origin.toArray().map(r2), v: v.toArray().map(r2), g: d.projectile.gravity, r: d.projectile.radius, d: 0, by: shooter.id, w: w.def, k }, "others");
+      if (isMe || shooter.kind !== "remote") this.net.send("proj", { o: this.toNet(origin), v: this.dirToNet(v), g: d.projectile.gravity, r: d.projectile.radius, d: 0, by: shooter.id, w: w.def, k }, "others");
       this.audio.shot(d.cls, origin.distanceTo(this.camera.position));
       return;
     }
@@ -768,7 +807,7 @@ export class Game {
     }
     this.effects.muzzle(muzzle, dir, d.cls);
     this.audio.shot(d.cls, origin.distanceTo(this.camera.position));
-    if (isMe) this.net.send("fx", { o: muzzle.toArray().map(r2), v: vels, c: d.cls }, "others");
+    if (isMe) this.net.send("fx", { o: this.toNet(muzzle), v: this.dirsToNet(vels), c: d.cls }, "others");
     void vsHuman;
   }
 
@@ -833,12 +872,12 @@ export class Game {
       const step = p.vel.length() * dt;
       const dir = tmp.copy(p.vel).normalize();
       const hit = this.col.raycast(p.pos.x, p.pos.y, p.pos.z, dir.x, dir.y, dir.z, step, true);
-      let actorHit: { a: Actor; t: number; head: boolean } | null = null;
+      let actorHit: { a: Actor; t: number; head: boolean; mult: number } | null = null;
       for (const a of this.actors.values()) {
         if (a.id === p.owner || !a.alive) continue;
         if (a.pos.distanceToSquared(p.pos) > (step + 6) ** 2) continue;
         const h = a.rayHit(p.pos, dir, hit.dist);
-        if (h && (!actorHit || h.t < actorHit.t)) actorHit = { a, t: h.t, head: h.head };
+        if (h && (!actorHit || h.t < actorHit.t)) actorHit = { a, t: h.t, head: h.head, mult: h.mult ?? 1 };
       }
       let vehHit: Vehicle | null = null;
       if (!actorHit) {
@@ -863,7 +902,8 @@ export class Game {
             const owner = this.actors.get(p.owner) ?? null;
             const t = actorHit.a;
             const fall = p.range && flown > p.range ? Math.max(0.35, 1 - (flown - p.range) / (p.range * 3)) : 1;
-            let dmg = p.damage * fall * (actorHit.head ? p.head : 1);
+            // head: the weapon's headshot multiplier; arms and legs take a little less than the body
+            let dmg = p.damage * fall * (actorHit.head ? p.head : actorHit.mult);
             if (owner?.kind === "bot" && (t.kind === "local" || t.kind === "remote")) dmg *= 0.75;
             if (t.kind === "boss" && actorHit.head) dmg *= 0.8;
             if (p.trail && t.shield > 0) dmg *= 1.3;
@@ -929,7 +969,7 @@ export class Game {
       v.x += (Math.random() - 0.5) * 3;
       v.z += (Math.random() - 0.5) * 3;
       this.spawnProjectile({ pos: o.clone(), vel: v, gravity: grav, radius: r, damage: dmg, owner: b.id, weapon: "rocket", homing: null, authority: true, kind: k });
-      this.net.send("proj", { o: o.toArray().map(r2), v: v.toArray().map(r2), g: grav, r, d: 0, by: b.id, w: "rocket", k }, "others");
+      this.net.send("proj", { o: this.toNet(o), v: this.dirToNet(v), g: grav, r, d: 0, by: b.id, w: "rocket", k }, "others");
     };
     const dir = tp.clone().sub(o).normalize();
     switch (kind) {
@@ -938,7 +978,7 @@ export class Game {
       case "rockets": for (let i = 0; i < 3; i++) lob(30 + i * 4, 4, 5, 16, "rocket"); break;
       case "slam": {
         this.explosionFx(b.pos.clone(), 8);
-        this.net.send("boom", { p: b.pos.toArray().map(r2), r: 8 }, "others");
+        this.net.send("boom", { p: this.toNet(b.pos), r: 8 }, "others");
         this.explode(b.pos.clone(), 8, 30, b.id, "rocket");
         break;
       }
@@ -961,15 +1001,15 @@ export class Game {
     if (d.a === "exit") {
       v.driver = null;
       if (d.s) {
-        v.pos.set(d.s[0], d.s[1], d.s[2]);
-        v.yaw = d.s[3];
+        this.fromNet(d.s, v.pos);
+        v.yaw = this.yawFromNet(d.s[3], v.pos);
       }
       v.speed = 0;
       v.vel.set(0, 0, 0);
     }
     if (d.a === "unlock") {
       v.locked = false;
-      this.hud.feed(`<span style="color:#fbf000">A keycard unlocked the ${v.cfg.name}</span>`);
+      this.hud.feed(`<span style="color:#ffb21c">A keycard unlocked the ${v.cfg.name}</span>`);
     }
     if (d.a === "boom") {
       v.destroyed = true;
@@ -990,7 +1030,7 @@ export class Game {
         this.audio.keycard();
         this.gainXp(XP.keycardUse);
       } else {
-        this.hud.toast("Needs a Rarible Keycard · defeat a world boss", 2.5);
+        this.hud.toast("Needs a Primal Keycard · defeat a world boss", 2.5);
         return;
       }
     }
@@ -1016,7 +1056,7 @@ export class Game {
     }
     if (v.cfg.kind === "boat") this.me.pos.y = Math.max(this.me.pos.y, -1.05);
     this.me.vel.set(0, 0, 0);
-    this.net.send("veh", { a: "exit", v: v.id, s: [r2(v.pos.x), r2(v.pos.y), r2(v.pos.z), r3(v.yaw)] }, "all");
+    this.net.send("veh", { a: "exit", v: v.id, s: [...this.toNet(v.pos), r3(this.yawToNet(v.yaw, v.pos))] }, "all");
   }
 
   /** what the player can interact with right now */
@@ -1071,8 +1111,8 @@ export class Game {
         if (this.net.isHost()) this.net.setGlobal("doors", [...((this.net.getGlobal("doors") as number[]) ?? []), it.box], true);
         this.audio.keycard();
         this.gainXp(XP.keycardUse);
-        this.hud.toast(`<div style="color:#fbf000">Bunker open</div><div style="font-size:16px">A tank waits inside</div>`, 3);
-      } else this.hud.toast("The bunker needs a Rarible Keycard", 2.5);
+        this.hud.toast(`<div style="color:#ffb21c">Bunker open</div><div style="font-size:16px">A tank waits inside</div>`, 3);
+      } else this.hud.toast("The bunker needs a Primal Keycard", 2.5);
       return;
     }
     if (it.kind === "chest") {
@@ -1095,7 +1135,7 @@ export class Game {
       const max = CONSUMABLES[it.c].max;
       if (this.cons[it.c] >= max) return false;
       this.cons[it.c] = Math.min(max, this.cons[it.c] + it.n);
-      if (it.c === "keycard") this.hud.toast(`<div style="color:#fbf000">Rarible Keycard</div><div style="font-size:16px">Unlocks the bunker, the Apache and the tanks</div>`, 4);
+      if (it.c === "keycard") this.hud.toast(`<div style="color:#ffb21c">Primal Keycard</div><div style="font-size:16px">Unlocks the bunker, the Apache and the tanks</div>`, 4);
     } else {
       if (!explicit) return false;
       let idx = this.slots.findIndex((s) => !s);
@@ -1103,7 +1143,7 @@ export class Game {
         idx = this.slot;
         const old = this.slots[idx]!;
         const drop: GroundItem = { id: this.loot.newDropId(this.me.id), x: this.me.pos.x, y: this.me.pos.y + 0.05, z: this.me.pos.z, item: { t: "w", w: old } };
-        this.net.send("drop", { items: [drop] }, "all");
+        this.net.send("drop", { items: [this.itemToNet(drop)] }, "all");
       }
       this.slots[idx] = { ...it.w };
       this.slot = idx;
@@ -1164,7 +1204,7 @@ export class Game {
     const g = 22;
     const v = new THREE.Vector3(d.x / T, (d.y + 0.5 * g * T * T) / T, d.z / T);
     this.spawnProjectile({ pos: o, vel: v, gravity: g, radius: 6, damage: 85, owner: this.me.id, weapon: "grenadel", homing: null, authority: true, kind: "cannon" });
-    this.net.send("proj", { o: o.toArray().map(r2), v: v.toArray().map(r2), g, r: 6, d: 0, by: this.me.id, w: "grenadel", k: "cannon" }, "others");
+    this.net.send("proj", { o: this.toNet(o), v: this.dirToNet(v), g, r: 6, d: 0, by: this.me.id, w: "grenadel", k: "cannon" }, "others");
   }
 
   bindInput() {
@@ -1319,7 +1359,7 @@ export class Game {
 
   fpForward(out = new THREE.Vector3(), pitch = this.fpPitch + this.fpKick) {
     const cp = Math.cos(pitch);
-    return out.set(-Math.sin(this.fpYaw) * cp, Math.sin(pitch), -Math.cos(this.fpYaw) * cp);
+    return out.set(-Math.sin(this.fpYaw) * cp, Math.sin(pitch), -Math.cos(this.fpYaw) * cp).applyQuaternion(this.tiltQ.setFromUnitVectors(_Yup, this.upLocal));
   }
 
   scoped() {
@@ -1502,12 +1542,90 @@ export class Game {
     this.composer.render(dt);
   }
 
+  /** positions travel the network in a shared space (the planet overrides these: its frames differ per client) */
+  toNet(p: THREE.Vector3): number[] {
+    return [r2(p.x), r2(p.y), r2(p.z)];
+  }
+  fromNet(a: number[], out = new THREE.Vector3()) {
+    return out.set(a[0], a[1], a[2]);
+  }
+  dirToNet(v: THREE.Vector3): number[] {
+    return [r2(v.x), r2(v.y), r2(v.z)];
+  }
+  dirFromNet(a: number[], out = new THREE.Vector3()) {
+    return out.set(a[0], a[1], a[2]);
+  }
+  dirsToNet(a: number[]) {
+    const out: number[] = [];
+    for (let i = 0; i + 2 < a.length; i += 3) out.push(...this.dirToNet(_tmpV.set(a[i], a[i + 1], a[i + 2])));
+    return out;
+  }
+  itemToNet(it: GroundItem): GroundItem {
+    const n = this.toNet(_tmpV.set(it.x, it.y, it.z));
+    return { ...it, x: n[0], y: n[1], z: n[2] };
+  }
+  /**
+   * Buffered interpolation: render remotes ~110 ms in the past between two received snapshots
+   * (extrapolating up to 200 ms when packets are late). Writes a.target / a.targetYaw / a.vel.
+   */
+  interpSnaps(a: Actor) {
+    const S = a.snaps;
+    if (S.length === 0 || Number.isNaN(a.clockOff)) return false;
+    const rt = performance.now() - a.clockOff - 110;
+    let i = S.length - 1;
+    while (i > 0 && S[i - 1].t > rt) i--;
+    // S[i] is the first snapshot at/after rt (or the newest)
+    let p0 = S[Math.max(0, i - 1)], p1 = S[i];
+    if (rt > S[S.length - 1].t) {
+      p0 = S[Math.max(0, S.length - 2)];
+      p1 = S[S.length - 1];
+    }
+    const span = Math.max(1, p1.t - p0.t);
+    let k = p0 === p1 ? 1 : (rt - p0.t) / span;
+    k = Math.max(0, Math.min(1 + 200 / span, k));
+    if (p0 === p1 || span > 600) k = 1;
+    _tmpV.set(p0.p[0] + (p1.p[0] - p0.p[0]) * k, p0.p[1] + (p1.p[1] - p0.p[1]) * k, p0.p[2] + (p1.p[2] - p0.p[2]) * k);
+    this.fromNet([_tmpV.x, _tmpV.y, _tmpV.z], a.target);
+    let dy = p1.y - p0.y;
+    dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    a.targetYaw = this.yawFromNet(p0.y + dy * Math.min(1, k), a.target);
+    if (p0 !== p1 && span < 600) {
+      const q0 = this.fromNet(p0.p, _tmpV2);
+      const q1 = this.fromNet(p1.p, _tmpV);
+      a.vel.subVectors(q1, q0).multiplyScalar(1000 / span);
+      a.vel.y = 0;
+    } else a.vel.set(0, 0, 0);
+    // drop snapshots that are well behind the render time
+    while (S.length > 3 && S[1].t < rt - 300) S.shift();
+    return true;
+  }
+  /** headings travel as world-space yaw on the planet */
+  yawToNet(yaw: number, _at: THREE.Vector3) {
+    return yaw;
+  }
+  yawFromNet(yaw: number, _at: THREE.Vector3) {
+    return yaw;
+  }
+
+  /** a weapon item (used by the test harness and the practice range) */
+  makeItem(id: string, rarity = 3) {
+    const w = makeWeapon(id, Math.max(0, Math.min(5, rarity)) as 0 | 1 | 2 | 3 | 4 | 5, rng(id.length * 7 + rarity));
+    w.ammoIn = w.mag;
+    return w;
+  }
+
   updatePlayer(dt: number) {
     const me = this.me;
     if (!me.alive) return;
     const k = this.keys;
     const crouching = this.crouchOn;
     this.ads = this.mouse.r && !me.vehicle && !me.sky && !!this.slots[this.slot];
+    me.ads = this.ads;
+    me.sprint = inpSprint(k);
+    {
+      const w = this.slots[this.slot];
+      me.reload = this.reloadT > 0 && w ? Math.min(1, 1 - this.reloadT / w.reload) : 0;
+    }
     // ---- vehicle ----
     if (me.vehicle) {
       const v = this.vehicles.get(me.vehicle);
@@ -1535,6 +1653,7 @@ export class Game {
         wz: fwdK && tl > 6 ? tz / tl : back && tl > 6 ? -tz / tl * 0.5 : 0,
       };
       v.drive(this.col, inp, dt);
+      this.vehicleCollisions(v);
       // armed vehicles
       v.fireCd -= dt;
       v.altCd -= dt;
@@ -1545,7 +1664,7 @@ export class Game {
           const dir = new THREE.Vector3(0, 0, -1).applyEuler(new THREE.Euler(v.barrelPitch, v.turretYaw, 0, "YXZ"));
           const o = v.pos.clone().add(new THREE.Vector3(0, 2.1, 0)).addScaledVector(dir, 6);
           this.spawnProjectile({ pos: o, vel: dir.clone().multiplyScalar(140), gravity: 5, radius: 8, damage: 200, owner: me.id, weapon: "rocket", homing: null, authority: true, kind: "cannon" });
-          this.net.send("proj", { o: o.toArray().map(r2), v: dir.multiplyScalar(140).toArray().map(r2), g: 5, r: 8, d: 0, by: me.id, w: "rocket", k: "cannon" }, "others");
+          this.net.send("proj", { o: this.toNet(o), v: this.dirToNet(dir.multiplyScalar(140)), g: 5, r: 8, d: 0, by: me.id, w: "rocket", k: "cannon" }, "others");
           this.audio.explosion(5);
         }
         if (v.type === "tank" && this.mouse.r && v.altCd <= 0) {
@@ -1562,7 +1681,7 @@ export class Game {
           if (this.mouse.r && v.altCd <= 0) {
             v.altCd = 0.7;
             this.spawnProjectile({ pos: o.clone(), vel: aim.clone().multiplyScalar(110), gravity: 0, radius: 7, damage: 130, owner: me.id, weapon: "rocket", homing: null, authority: true, kind: "rocket" });
-            this.net.send("proj", { o: o.toArray().map(r2), v: aim.clone().multiplyScalar(110).toArray().map(r2), g: 0, r: 7, d: 0, by: me.id, w: "rocket", k: "rocket" }, "others");
+            this.net.send("proj", { o: this.toNet(o), v: this.dirToNet(aim.clone().multiplyScalar(110)), g: 0, r: 7, d: 0, by: me.id, w: "rocket", k: "rocket" }, "others");
           }
         }
       }
@@ -1773,13 +1892,20 @@ export class Game {
   }
 
   updateActors(dt: number) {
+    ApeRig.camPos.copy(this.camera.position);
     for (const a of this.actors.values()) {
       if (a.kind === "remote" || ((a.kind === "bot" || a.kind === "boss") && !this.net.isHost())) {
+        if (a.reload > 0) {
+          const wid = a.weapon?.def ?? a.rig.weaponId.slice(0, -1);
+          if (wid) a.reload = Math.min(0.999, a.reload + dt / Math.max(0.5, def(wid).reload));
+        }
+        const buffered = this.interpSnaps(a);
         const d = a.pos.distanceTo(a.target);
         if (d > 30) a.pos.copy(a.target);
+        else if (buffered) a.pos.lerp(a.target, Math.min(1, dt * 30));
         else a.pos.lerp(a.target, Math.min(1, dt * 12));
-        a.vel.set((a.target.x - a.pos.x) * 4, 0, (a.target.z - a.pos.z) * 4);
-        a.yaw = approach(a.yaw, a.targetYaw, dt * 12);
+        if (!buffered) a.vel.set((a.target.x - a.pos.x) * 4, 0, (a.target.z - a.pos.z) * 4);
+        a.yaw = approach(a.yaw, a.targetYaw, dt * (buffered ? 30 : 12));
         if (a.firing && a.alive && a.kind !== "remote") {
           this.remoteFxT -= dt;
           if (this.remoteFxT <= 0) {
@@ -1818,8 +1944,74 @@ export class Game {
     }
   }
 
+  /** the car I drive against every other vehicle: push apart, bounce, share the damage, shove parked ones */
+  vehicleCollisions(me: Vehicle) {
+    if (me.cfg.kind === "boat") return;
+    const fwd = me.forward(_tmpV2);
+    for (const o of this.vehicles.values()) {
+      if (o === me || o.destroyed || o.cfg.kind === "boat") continue;
+      const hit = overlap(me, o);
+      if (!hit) continue;
+      const nx = hit.x / hit.depth, nz = hit.z / hit.depth;
+      // my velocity along the contact normal (negative = driving into it)
+      const vn = (fwd.x * nx + fwd.z * nz) * me.speed;
+      const parked = !o.driver;
+      // a parked car takes part of the push; heavier vehicles barely move
+      const share = parked ? Math.min(0.6, VCFG[me.type].hp / (VCFG[me.type].hp + o.cfg.hp)) : 0;
+      me.pos.x += hit.x * (1 - share);
+      me.pos.z += hit.z * (1 - share);
+      if (parked && share > 0) {
+        o.pos.x -= hit.x * share;
+        o.pos.z -= hit.z * share;
+        o.push.x -= nx * Math.max(0, -vn) * 0.55;
+        o.push.z -= nz * Math.max(0, -vn) * 0.55;
+        o.rested = false;
+        this.netVehiclePos(o);
+      }
+      if (vn < -1) {
+        const impact = -vn;
+        me.speed *= impact > 8 ? -0.25 : 0.35;
+        if (impact > 9) {
+          const dmg = (impact - 9) * 9;
+          me.hp -= dmg;
+          this.damageVehicle(o, dmg);
+          this.effects.shake = Math.max(this.effects.shake, Math.min(1.2, impact / 30));
+          this.audio.explosion(Math.max(30, 140 - impact * 2));
+        }
+      }
+    }
+  }
+
+  /** tell everyone where a shoved car ended up */
+  netVehiclePos(v: Vehicle) {
+    this.vposT ??= new Map();
+    const t = performance.now();
+    if (t - (this.vposT.get(v.id) ?? 0) < 120) return;
+    this.vposT.set(v.id, t);
+    this.net.send("vpos", { v: v.id, s: [...this.toNet(v.pos), r3(this.yawToNet(v.yaw, v.pos))] }, "others");
+  }
+  private vposT?: Map<string, number>;
+
   updateVehicles(dt: number) {
     for (const v of this.vehicles.values()) {
+      // shoved parked cars slide to a stop
+      if (!v.driver && (v.push.x || v.push.z)) {
+        v.pos.x += v.push.x * dt;
+        v.pos.z += v.push.z * dt;
+        const k = Math.exp(-dt * 3);
+        v.push.multiplyScalar(k);
+        if (v.push.lengthSq() < 0.01) v.push.set(0, 0, 0);
+        v.rest(this.col);
+        for (const o of this.vehicles.values()) {
+          if (o === v || o.destroyed) continue;
+          const hit = overlap(v, o);
+          if (hit) {
+            v.pos.x += hit.x;
+            v.pos.z += hit.z;
+            v.push.multiplyScalar(0.3);
+          }
+        }
+      }
       if (!v.model) continue;
       if (v.driver && v.driver !== this.me.id && !this.actors.has(v.driver)) v.driver = null;
       v.syncModel(dt);
@@ -1860,12 +2052,21 @@ export class Game {
     const ll = Math.hypot(lx, lz) || 1;
     const reach = me.inPlane || me.sky ? 0 : this.ads ? (cls === "sniper" ? 45 : 16) : 5;
     const k = Math.min(ll * (this.ads ? 0.45 : 0.18), reach) / ll;
-    const tx = base.x + lx * k, tz = base.z + lz * k, ty = base.y + 1;
-    if (this.camTarget.distanceToSquared(base) > 400 * 400 || (me.sky && !me.glide)) this.camTarget.set(tx, ty, tz);
-    else this.camTarget.lerp(new THREE.Vector3(tx, ty, tz), Math.min(1, dt * 9));
+    // follow the player exactly (no lag that changes with the frame rate, so no shimmer when running);
+    // only the look-ahead toward the cursor and the height over steps are smoothed
+    const e = 1 - Math.exp(-dt * 6);
+    if (me.sky && !me.glide) this.lookOff.set(0, 0, 0);
+    else this.lookOff.lerp(_tmpV.set(lx * k, 0, lz * k), e);
+    const by = base.y + 1;
+    if (!Number.isFinite(this.camPivotY) || Math.abs(by - this.camPivotY) > 4 || (me.sky && !me.glide)) this.camPivotY = by;
+    else this.camPivotY += (by - this.camPivotY) * (1 - Math.exp(-dt * 10));
+    this.camTarget.set(base.x + this.lookOff.x, this.camPivotY, base.z + this.lookOff.z);
     if (me.sky && !me.glide) this.camDist = dist;
     const pitch = 1.1; // ~63 degrees down, north-up
-    cam.position.set(this.camTarget.x, this.camTarget.y + Math.sin(pitch) * this.camDist, this.camTarget.z + Math.cos(pitch) * this.camDist);
+    const tq = this.tiltQ.setFromUnitVectors(_Yup, this.upLocal);
+    const off = _tmpV.set(0, Math.sin(pitch) * this.camDist, Math.cos(pitch) * this.camDist).applyQuaternion(tq);
+    cam.position.copy(this.camTarget).add(off);
+    cam.up.copy(this.upLocal);
     cam.lookAt(this.camTarget);
     // camera shake from nearby explosions
     const sh = this.effects.shake;
@@ -1885,16 +2086,24 @@ export class Game {
     const w = this.slots[this.slot];
     this.fpKick += (0 - this.fpKick) * Math.min(1, dt * 9);
     const eye = this.fpEye();
-    const vm = (this.viewModel ??= new ViewModel(this.viewCamera(), me.color));
+    const vm = (this.viewModel ??= new ViewModel(this.viewCamera(), me.ape));
     if (eye) {
       const d = w ? def(w.def) : null;
       const want = 78 * (this.ads && d ? Math.max(0.2, d.zoom) : 1) * (inpSprint(this.keys) && !this.ads ? 1.06 : 1);
       this.fpFov += (want - this.fpFov) * Math.min(1, dt * 12);
       cam.fov = this.fpFov;
       const speed = Math.hypot(me.vel.x, me.vel.z);
-      const bob = me.onGround ? Math.sin(this.t * (speed > 6 ? 13 : 9)) * Math.min(1, speed / 6) * 0.035 : 0;
-      cam.position.set(me.pos.x, me.pos.y + (me.crouch ? 1.12 : 1.62) + bob, me.pos.z);
-      cam.rotation.set(this.fpPitch + this.fpKick, this.fpYaw, 0, "YXZ");
+      // head bob: the phase keeps running (switching walk/run rate never jumps), the amplitude eases
+      this.bobPhase += dt * (speed > 6 ? 13 : 9);
+      this.bobAmp += ((me.onGround ? Math.min(1, speed / 6) * 0.035 : 0) - this.bobAmp) * (1 - Math.exp(-dt * 8));
+      const bob = Math.sin(this.bobPhase) * this.bobAmp;
+      const ey = me.pos.y + (me.crouch ? 1.12 : 1.62);
+      // steps and stairs: ease the eye up and down instead of popping (falls and jumps stay exact)
+      if (!Number.isFinite(this.eyeY) || Math.abs(ey - this.eyeY) > 1.2 || !me.onGround) this.eyeY = ey;
+      else this.eyeY += (ey - this.eyeY) * (1 - Math.exp(-dt * 18));
+      cam.position.set(me.pos.x, this.eyeY + bob, me.pos.z);
+      cam.up.copy(this.upLocal);
+      cam.quaternion.setFromEuler(_eul.set(this.fpPitch + this.fpKick, this.fpYaw, 0, "YXZ")).premultiply(this.tiltQ.setFromUnitVectors(_Yup, this.upLocal));
       cam.near = 0.15;
       me.rig.root.visible = false;
       vm.set(w ? w.def : "", w ? w.rarity : 0);
@@ -1915,11 +2124,21 @@ export class Game {
       this.camDist += (dist - this.camDist) * Math.min(1, dt * 4);
       const p = Math.max(-1.25, Math.min(0.35, this.fpPitch - 0.22));
       const d = this.fpForward(_fd, p);
-      const ty = base.y + (v ? 2.2 : 1.7);
-      cam.position.set(base.x - d.x * this.camDist, ty - d.y * this.camDist, base.z - d.z * this.camDist);
-      const floor = this.col.terrain(cam.position.x, cam.position.z) + 0.8;
-      if (cam.position.y < floor) cam.position.y = floor;
-      cam.lookAt(base.x, ty, base.z);
+      const ty0 = base.y + (v ? 2.2 : 1.7);
+      if (!Number.isFinite(this.camPivotY) || Math.abs(ty0 - this.camPivotY) > 3 || me.sky || !me.onGround) this.camPivotY = ty0;
+      else this.camPivotY += (ty0 - this.camPivotY) * (1 - Math.exp(-dt * 14));
+      const ty = this.camPivotY;
+      // over the right shoulder in third person, so the crosshair is not blocked by your own ape
+      const sideK = this.third && !v && !me.sky ? 0.55 : 0;
+      const rx = -d.z, rz = d.x;
+      const rl = Math.hypot(rx, rz) || 1;
+      cam.position.set(base.x - d.x * this.camDist + (rx / rl) * sideK, ty - d.y * this.camDist, base.z - d.z * this.camDist + (rz / rl) * sideK);
+      const floor0 = this.col.terrain(cam.position.x, cam.position.z) + 0.8;
+      if (!Number.isFinite(this.camFloor) || Math.abs(floor0 - this.camFloor) > 6) this.camFloor = floor0;
+      else this.camFloor += (floor0 - this.camFloor) * (1 - Math.exp(-dt * 8));
+      if (cam.position.y < this.camFloor) cam.position.y = this.camFloor;
+      cam.up.copy(this.upLocal);
+      cam.lookAt(base.x + (rx / rl) * sideK, ty, base.z + (rz / rl) * sideK);
       this.fpFov += (62 - this.fpFov) * Math.min(1, dt * 8);
       cam.fov = this.fpFov;
       cam.near = 0.4;
@@ -2072,7 +2291,7 @@ export class Game {
           card = it.g.item;
           prompt = `${key("E")} Pick up <b style="color:${it.g.item.t === "w" ? RARITY[it.g.item.w.rarity].color : "#fff"}">${itemName(it.g.item)}</b>`;
         } else if (it?.kind === "chest") prompt = `${key("E")} Open ${this.loot.chests[it.i].ammo ? "ammo box" : "chest"}`;
-        else if (it?.kind === "vehicle") prompt = it.v.locked ? `${key("F")} ${it.v.cfg.name} · <b style="color:#fbf000">${this.cons.keycard > 0 ? "use keycard" : "keycard required"}</b>` : `${key("F")} Drive ${it.v.cfg.name}`;
+        else if (it?.kind === "vehicle") prompt = it.v.locked ? `${key("F")} ${it.v.cfg.name} · <b style="color:#ffb21c">${this.cons.keycard > 0 ? "use keycard" : "keycard required"}</b>` : `${key("F")} Drive ${it.v.cfg.name}`;
         else if (it?.kind === "door") prompt = `${key("E")} ${this.cons.keycard > 0 ? "Swipe keycard" : "Keycard required"} · Gorge Bunker`;
       }
     }
@@ -2103,9 +2322,14 @@ export class Game {
 
 // ------------------------------------------------------------------------------------------------
 function flags(a: Actor) {
-  return (a.crouch ? 1 : 0) | (a.swim ? 2 : 0) | (a.sky ? 4 : 0) | (a.glide ? 8 : 0) | (a.firing ? 16 : 0) | (a.alive ? 0 : 32) | (a.onGround ? 64 : 0) | (a.inPlane ? 128 : 0);
+  return (a.crouch ? 1 : 0) | (a.swim ? 2 : 0) | (a.sky ? 4 : 0) | (a.glide ? 8 : 0) | (a.firing ? 16 : 0) | (a.alive ? 0 : 32) | (a.onGround ? 64 : 0) | (a.inPlane ? 128 : 0) |
+    (a.reload > 0 ? 256 : 0) | (a.ads ? 512 : 0) | (a.sprint ? 1024 : 0);
 }
 const r2 = (n: number) => Math.round(n * 100) / 100;
+const _Yup = new THREE.Vector3(0, 1, 0);
+const _tmpV2 = new THREE.Vector3();
+const _tmpV = new THREE.Vector3();
+const _eul = new THREE.Euler();
 const r3 = (n: number) => Math.round(n * 1000) / 1000;
 const tick = () => new Promise((r) => setTimeout(r, 0));
 

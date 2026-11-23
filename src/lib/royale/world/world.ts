@@ -8,7 +8,7 @@ export type Building = {
   floors: number; fh: number; base: number; top: number; b0: number; b1: number; r0: number; r1: number;
 };
 export type VehicleSpawn = { type: VehicleType; x: number; y: number; z: number; rot: number; locked: boolean };
-export type VehicleType = "car" | "sports" | "maserati" | "jeep" | "truck" | "moto" | "boat" | "heli" | "apache" | "tank";
+export type VehicleType = "car" | "sports" | "maserati" | "primaltador" | "jeep" | "truck" | "moto" | "boat" | "heli" | "apache" | "tank";
 export type BossSpawn = { id: string; name: string; x: number; y: number; z: number; hp: number; poi: string; style: "magma" | "pirate" | "mech" };
 export type Feature =
   | { type: "fire"; x: number; y: number; z: number; s: number }

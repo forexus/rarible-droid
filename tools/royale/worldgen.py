@@ -237,7 +237,7 @@ def poi(pid, name, x, z, r, tier, pad=None, desc="", blend=1.6):
     return POIS[-1]
 
 
-CITY = poi("city", "Rarible City", -1500, 220, 560, 2, 7.5, "Neon towers along the canal. Rooftops hold legendary drops.", 1.45)
+CITY = poi("city", "Primal City", -1500, 220, 560, 2, 7.5, "Neon towers along the canal. Rooftops hold legendary drops.", 1.45)
 poi("port", "Port Town", -1650, 1500, 330, 1, 5.5, "Brick warehouses, gabled houses and the harbour.")
 poi("farms", "Floor Price Farms", -560, 1450, 420, 1, 24, "Barns, silos and open fields. Long sightlines.")
 poi("ridge", "Ridgeview", -620, -330, 270, 2, None, "Hill village with a church tower over the valley.")

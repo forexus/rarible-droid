@@ -142,7 +142,7 @@ export class PlanetGame {
     ui.style.cssText = "position:absolute;inset:0;pointer-events:none;font-family:Nunito,system-ui,sans-serif;color:#f3f7f5";
     ui.innerHTML = `
       <div style="position:absolute;left:max(18px,env(safe-area-inset-left));top:calc(16px + env(safe-area-inset-top));display:grid;gap:6px">
-        <div style="font:800 13px/1 Nunito,sans-serif;letter-spacing:.2em;text-transform:uppercase;color:#fbf000">Rarible Planet · preview</div>
+        <div style="font:800 13px/1 Nunito,sans-serif;letter-spacing:.2em;text-transform:uppercase;color:#ffb21c">Primal Planet · preview</div>
         <div data-k="place" style="font:800 28px/1 'Barlow Condensed',Impact,sans-serif;text-transform:uppercase;text-shadow:0 2px 0 #000"></div>
         <div data-k="lap" style="font-weight:700;font-size:13px;opacity:.85"></div>
       </div>
@@ -402,7 +402,7 @@ export class PlanetGame {
     } else if (this.toastT > 0) {
       this.toastT -= 0.016;
       banner.style.display = "block";
-      this.el("bt").textContent = "Rarible Planet";
+      this.el("bt").textContent = "Primal Planet";
     } else banner.style.display = "none";
   }
 
