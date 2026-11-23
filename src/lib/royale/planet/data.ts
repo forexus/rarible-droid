@@ -53,6 +53,11 @@ export type PlanetData = {
   heights: Float32Array; // 6 * M * M
 };
 
+const CARVE = 24;
+const cellKey = (x: number, y: number, z: number) => ((x + 512) * 1024 + (y + 512)) * 1024 + (z + 512);
+const carveKey = (x: number, y: number, z: number) => cellKey(Math.floor(x / CARVE), Math.floor(y / CARVE), Math.floor(z / CARVE));
+const _c = new THREE.Vector3();
+
 export class Planet {
   readonly R: number;
   readonly N: number;
@@ -94,6 +99,56 @@ export class Planet {
     const a = h[o + i * M + j], b = h[o + i * M + j2], c = h[o + i2 * M + j], e = h[o + i2 * M + j2];
     const lo = Math.min(a, b, c, e), hi = Math.max(a, b, c, e), m = (hi - lo) * 0.12;
     return hv < lo - m ? lo - m : hv > hi + m ? hi + m : hv;
+  }
+
+  /**
+   * Height of the drawn terrain: the terrain, pressed down under every building floor. On a slope the
+   * hillside would otherwise rise through the ground floor of a house built into it.
+   */
+  terrainHeight(d: THREE.Vector3): number {
+    const h = this.height(d);
+    if (!this.carve) this.buildCarve();
+    const q = _c.copy(d).normalize();
+    const R = this.R;
+    const list = this.carve!.get(carveKey(q.x * R, q.y * R, q.z * R));
+    if (!list) return h;
+    let out = h;
+    const C = this.carveData;
+    for (const o of list) {
+      if (q.x * C[o] + q.y * C[o + 1] + q.z * C[o + 2] < 0.9) continue;
+      const px = R * (q.x * C[o + 3] + q.y * C[o + 4] + q.z * C[o + 5]) - C[o + 9];
+      const pz = R * (q.x * C[o + 6] + q.y * C[o + 7] + q.z * C[o + 8]) - C[o + 10];
+      if (Math.abs(px) < C[o + 11] && Math.abs(pz) < C[o + 12] && C[o + 13] < out) out = C[o + 13];
+    }
+    return out;
+  }
+  private carve: Map<number, number[]> | null = null;
+  private carveData: number[] = [];
+  private buildCarve() {
+    this.carve = new Map();
+    const C = this.carveData;
+    const f = new Frame();
+    const w = new THREE.Vector3();
+    for (const p of this.data.parts) {
+      if (!p.boxes?.length || !p.d) continue;
+      f.set(new THREE.Vector3(p.d[0], p.d[1], p.d[2]), this.R, p.yaw ?? 0);
+      for (const b of p.boxes) {
+        // floor slabs: thin, at least a room wide
+        if (b[4] > 0.35 || Math.min(b[3], b[5]) < 1.6) continue;
+        const o = C.length;
+        C.push(f.u.x, f.u.y, f.u.z, f.e.x, f.e.y, f.e.z, f.s.x, f.s.y, f.s.z, b[0], b[2], b[3] / 2 - 0.12, b[5] / 2 - 0.12, b[1] - b[4] / 2 - 0.35);
+        f.toWorld(b[0], 0, b[2], w);
+        const r = Math.hypot(b[3], b[5]) / 2 + 1;
+        for (let x = Math.floor((w.x - r) / CARVE); x <= Math.floor((w.x + r) / CARVE); x++)
+          for (let y = Math.floor((w.y - r) / CARVE); y <= Math.floor((w.y + r) / CARVE); y++)
+            for (let z = Math.floor((w.z - r) / CARVE); z <= Math.floor((w.z + r) / CARVE); z++) {
+              const k = cellKey(x, y, z);
+              let l = this.carve.get(k);
+              if (!l) this.carve.set(k, (l = []));
+              l.push(o);
+            }
+      }
+    }
   }
 
   /** the ground you stand on: the terrain, or the paved surface lying just above it */

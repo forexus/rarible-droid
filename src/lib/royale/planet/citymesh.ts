@@ -422,9 +422,91 @@ export class CityMeshes {
     };
   }
 
+  /**
+   * Curb skirts: where the outer edge of a paved or lawn surface stands above the terrain (the city pad
+   * ends, a sidewalk runs along a slope) a wall drops from the edge into the ground, so you never see
+   * under the street. Edges are found across every walkable surface of the chart together, so seams
+   * between road, kerb and sidewalk inside the city are not skirted. Geometry in chart coordinates.
+   */
+  private skirts(geos: THREE.BufferGeometry[], B: ReturnType<CityMeshes["bender"]>) {
+    const P = this.P;
+    const kq = (x: number, y: number, z: number) => `${Math.round(x * 50)},${Math.round(y * 50)},${Math.round(z * 50)}`;
+    const edges = new Map<string, { a: number[]; b: number[]; c: number[]; n: number }>();
+    for (const g of geos) {
+      const pos = g.getAttribute("position");
+      const ix = g.getIndex();
+      const n = ix ? ix.count : pos.count;
+      for (let t = 0; t + 2 < n; t += 3) {
+        const vi = [0, 1, 2].map((k) => (ix ? ix.getX(t + k) : t + k));
+        const v = vi.map((i) => [pos.getX(i), pos.getY(i), pos.getZ(i)]);
+        const ux = v[1][0] - v[0][0], uy = v[1][1] - v[0][1], uz = v[1][2] - v[0][2];
+        const wx = v[2][0] - v[0][0], wy = v[2][1] - v[0][1], wz = v[2][2] - v[0][2];
+        const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx;
+        const nl = Math.hypot(nx, ny, nz);
+        if (nl < 1e-9 || Math.abs(ny) / nl < 0.6) continue;
+        for (let e = 0; e < 3; e++) {
+          const a = v[e], b = v[(e + 1) % 3], c = v[(e + 2) % 3];
+          const ka = kq(a[0], a[1], a[2]), kb = kq(b[0], b[1], b[2]);
+          const key = ka < kb ? ka + "|" + kb : kb + "|" + ka;
+          const ex = edges.get(key);
+          if (ex) ex.n++;
+          else edges.set(key, { a, b, c, n: 1 });
+        }
+      }
+    }
+    const pos: number[] = [], nor: number[] = [], uv: number[] = [];
+    const d = new THREE.Vector3();
+    const groundAt = (x: number, z: number) => P.terrainHeight(B.dir(x, z, d));
+    for (const { a, b, c, n } of edges.values()) {
+      if (n !== 1) continue;
+      const ex = b[0] - a[0], ez = b[2] - a[2];
+      const L = Math.hypot(ex, ez);
+      if (L < 0.02) continue;
+      // outward: away from the triangle's third corner
+      let ox = -ez / L, oz = ex / L;
+      const mx = (a[0] + b[0]) / 2, mz = (a[2] + b[2]) / 2, my = (a[1] + b[1]) / 2;
+      if ((c[0] - mx) * ox + (c[2] - mz) * oz > 0) { ox = -ox; oz = -oz; }
+      // another surface carries on past this edge: an inner seam, nothing to hide
+      const ph = this.paved.height(B.dir(mx + ox * 0.35, mz + oz * 0.35, d));
+      if (ph > my - 0.6) continue;
+      const ga = groundAt(a[0], a[2]), gb = groundAt(b[0], b[2]), gm = groundAt(mx + ox * 0.3, mz + oz * 0.3);
+      const gap = my - Math.min(ga, gb, gm);
+      // flush with the ground, or a bridge / overpass high above it: no skirt
+      if (gap < 0.04 || gap > 4) continue;
+      const ya = Math.min(ga, gm) - 0.35, yb = Math.min(gb, gm) - 0.35;
+      const quad = [a[0], a[1], a[2], b[0], b[1], b[2], b[0], yb, b[2], a[0], ya, a[2]];
+      // wind it to face outward
+      const flip = ex * oz - ez * ox > 0;
+      const order = flip ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2];
+      for (const k of order) {
+        pos.push(quad[k * 3], quad[k * 3 + 1], quad[k * 3 + 2]);
+        nor.push(ox, 0, oz);
+        uv.push(k === 1 || k === 2 ? L / 1.5 : 0, k >= 2 ? (a[1] - (k === 2 ? yb : ya)) / 1.5 : 0);
+      }
+    }
+    if (!pos.length) return null;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.Float32BufferAttribute(pos, 3));
+    g.setAttribute("normal", new THREE.Float32BufferAttribute(nor, 3));
+    g.setAttribute("uv", new THREE.Float32BufferAttribute(uv, 2));
+    return g;
+  }
+
+  private _skirt: THREE.Material | null = null;
+  /** the kerb stone, kept as its own material so skirts merge separately from the street meshes */
+  private skirtMat() {
+    if (!this._skirt) {
+      const m = (this.mats.curb as THREE.MeshStandardMaterial).clone();
+      Object.assign(m, { polygonOffset: false });
+      this._skirt = m;
+    }
+    return this._skirt;
+  }
+
   private addStreets(root: THREE.Object3D, cm: { d: number[]; R: number }) {
     const B = this.bender(cm);
     const chart = this.paved.chart(B.up, B.f.e, B.f.s, cm.R);
+    const flat: THREE.BufferGeometry[] = [];
     // group the 120 m tiles into ~4 chunks by quadrant so distant ones can be hidden
     const quads = new Map<string, Map<THREE.Material, THREE.BufferGeometry[]>>();
     root.traverse((o) => {
@@ -435,7 +517,10 @@ export class CityMeshes {
       g.applyMatrix4(me.matrixWorld);
       g.computeBoundingBox();
       const c = g.boundingBox!.getCenter(new THREE.Vector3());
-      if (WALKABLE.has((me.material as THREE.Material).name)) this.paved.add(chart, g, (me.material as THREE.Material).name === "grass");
+      if (WALKABLE.has((me.material as THREE.Material).name)) {
+        this.paved.add(chart, g, (me.material as THREE.Material).name === "grass");
+        flat.push(g.clone());
+      }
       B.bend(g);
       const key = `${c.x > 0 ? 1 : 0}${c.z > 0 ? 1 : 0}`;
       let byMat = quads.get(key);
@@ -445,6 +530,12 @@ export class CityMeshes {
       if (!l) byMat.set(mat, (l = []));
       l.push(g);
     });
+    const sk = this.skirts(flat, B);
+    flat.forEach((g) => g.dispose());
+    if (sk) {
+      B.bend(sk);
+      this.emit(new Map([[this.skirtMat(), [sk]]]), B.up.clone().multiplyScalar(this.P.R), cm.R + 100, false);
+    }
     for (const [key, byMat] of quads) {
       const qx = key[0] === "1" ? 1 : -1, qz = key[1] === "1" ? 1 : -1;
       const c = B.dir(qx * cm.R * 0.5, qz * cm.R * 0.5, new THREE.Vector3()).multiplyScalar(this.P.R);
@@ -472,16 +563,26 @@ export class CityMeshes {
       const B = this.bender(rm);
       const chart = this.paved.chart(B.up, B.f.e, B.f.s, rm.R);
       const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>();
+      const flat: THREE.BufferGeometry[] = [];
       for (const me of meshes) {
         const g = me.geometry.clone();
         me.updateWorldMatrix(true, false);
         g.applyMatrix4(me.matrixWorld);
-        if (WALKABLE.has((me.material as THREE.Material).name)) this.paved.add(chart, g, (me.material as THREE.Material).name === "grass");
+        if (WALKABLE.has((me.material as THREE.Material).name)) {
+          this.paved.add(chart, g, (me.material as THREE.Material).name === "grass");
+          flat.push(g.clone());
+        }
         B.bend(g);
         const mat = this.matFor(me.material);
         let l = byMat.get(mat);
         if (!l) byMat.set(mat, (l = []));
         l.push(g);
+      }
+      const sk = this.skirts(flat, B);
+      flat.forEach((g) => g.dispose());
+      if (sk) {
+        B.bend(sk);
+        byMat.set(this.skirtMat(), [sk]);
       }
       this.emit(byMat, B.up.clone().multiplyScalar(this.P.R), rm.R + 60, false);
     }

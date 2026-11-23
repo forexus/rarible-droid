@@ -163,13 +163,13 @@ export class PlanetTerrain {
       for (let b = 0; b < n; b++) {
         const i = ch.ci * CH + a * step, j = ch.cj * CH + b * step;
         this.dirAt(ch.f, i, j, d);
-        const h = P.height(d);
+        const h = P.terrainHeight(d);
         p.copy(d).multiplyScalar(P.R + h);
         // normal from neighbouring samples (half a cell away)
         this.dirAt(ch.f, i + eps, j, q);
-        q.multiplyScalar(P.R + P.height(q));
+        q.multiplyScalar(P.R + P.terrainHeight(q));
         this.dirAt(ch.f, i, j + eps, r);
-        r.multiplyScalar(P.R + P.height(r));
+        r.multiplyScalar(P.R + P.terrainHeight(r));
         nn.copy(r).sub(p).cross(q.clone().sub(p)).normalize();
         if (nn.dot(d) < 0) nn.negate();
         pos.push(p.x, p.y, p.z);
