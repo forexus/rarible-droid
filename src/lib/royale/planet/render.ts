@@ -5,7 +5,7 @@ import { architectureMaterial, cut, NOISE_GLSL, stylized } from "../world/materi
 import { roadTexture, Writer } from "../world/architecture";
 import { boulder, broadleafTree, foliageMaterial, jungleTree, leafyPlant, palm, swayShader, type Kind } from "../world/vegetation";
 import { barkTex, canopyTex, frondTex, leafTex, rockTex } from "../world/textures";
-import { SUN_DIR } from "../world/environment";
+import { NIGHT, SKY, SUN_DIR } from "../world/environment";
 import { shared } from "../world/materials";
 import { Frame, type Planet } from "./data";
 import { asset } from "../assets";
@@ -263,6 +263,7 @@ export function waterSphere(P: Planet) {
     transparent: true,
     uniforms: {
       uTime: shared.time, uSun: { value: new THREE.Vector3().copy(SUN_DIR) }, tH: { value: heightTexture(P) }, uN: { value: P.N },
+      uHor: { value: SKY.horizon }, uZen: { value: SKY.zenith }, uGlint: { value: NIGHT.on ? new THREE.Color(0.55, 0.62, 0.8) : new THREE.Color(1.0, 0.86, 0.62) }, uLight: { value: NIGHT.on ? 0.22 : 1 },
       uFn: { value: P.faces.map((f) => f.n) }, uFu: { value: P.faces.map((f) => f.u) }, uFv: { value: P.faces.map((f) => f.v) },
     },
     vertexShader: /* glsl */ `
@@ -270,6 +271,7 @@ export function waterSphere(P: Planet) {
       void main(){ vec4 w = modelMatrix * vec4(position, 1.0); vW = w.xyz; vN = normalize(w.xyz); gl_Position = projectionMatrix * viewMatrix * w; }`,
     fragmentShader: /* glsl */ `
       uniform float uTime; uniform vec3 uSun; uniform sampler2D tH; uniform float uN; uniform vec3 uFn[6]; uniform vec3 uFu[6]; uniform vec3 uFv[6];
+      uniform vec3 uHor; uniform vec3 uZen; uniform vec3 uGlint; uniform float uLight;
       varying vec3 vW; varying vec3 vN;
       float h3(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
       float n3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
@@ -284,44 +286,61 @@ export function waterSphere(P: Planet) {
         float M = uN + 1.0;
         return texture2D(tH, (q + vec2(float(f - (f / 3) * 3), float(f / 3)) * M) / vec2(M * 3.0, M * 2.0)).r;
       }
+      vec3 grad(vec3 p){ float e = 0.35; float a = n3(p);
+        return vec3(n3(p + vec3(e,0,0)) - a, n3(p + vec3(0,e,0)) - a, n3(p + vec3(0,0,e)) - a) / e; }
       void main(){
         vec3 up = normalize(vN);
-        float fn = n3(vW * 0.7 + uTime * 0.3);
-        float fn2 = n3(vW * 0.09 + vec3(0.0, uTime * 0.05, 0.0));
-        // the sea breathes: the waterline runs up the sand and drains back
-        float surge = 0.07 + 0.11 * sin(uTime * 0.9 + fn2 * 9.0) + 0.05 * (fn - 0.5);
+        float t = uTime;
+        float fn = n3(vW * 0.7 + t * 0.3);
+        float fn2 = n3(vW * 0.09 + vec3(0.0, t * 0.05, 0.0));
+        // the waterline runs a hand's width up the sand and drains back
+        float surge = 0.05 + 0.07 * sin(t * 0.8 + fn2 * 9.0) + 0.03 * (fn - 0.5);
         float depth = surge - ground(up);
         if (depth < 0.0) discard;
-        vec3 p = vW * 0.12 + vec3(uTime * 0.25, uTime * 0.1, -uTime * 0.2);
-        float e = 0.6;
-        float a0 = n3(p), ax = n3(p + vec3(e,0,0)), ay = n3(p + vec3(0,e,0)), az = n3(p + vec3(0,0,e));
-        vec3 g = vec3(ax - a0, ay - a0, az - a0);
-        vec3 p2 = vW * 0.5 - vec3(uTime * 0.6, 0.0, uTime * 0.45);
-        float b0 = n3(p2);
-        vec3 g2 = vec3(n3(p2 + vec3(e,0,0)) - b0, n3(p2 + vec3(0,e,0)) - b0, n3(p2 + vec3(0,0,e)) - b0);
-        float calm = smoothstep(0.0, 2.5, depth);
-        vec3 n = normalize(up - ((g - up * dot(g, up)) * 1.2 + (g2 - up * dot(g2, up)) * 0.5) * mix(0.25, 1.0, calm));
+        float dist = length(cameraPosition - vW);
+        float near = 1.0 - smoothstep(25.0, 180.0, dist), close = 1.0 - smoothstep(5.0, 45.0, dist);
+        // swell, chop, and close to the eye wind ripples and capillary waves
+        vec3 g = grad(vW * 0.10 + t * vec3(0.20, 0.08, -0.16));
+        g += grad(vW * 0.37 + t * vec3(-0.50, 0.10, 0.38)) * 0.45;
+        g += grad(vW * 1.30 + t * vec3(0.90, 0.20, -0.70)) * 0.22 * near;
+        g += grad(vW * 4.10 + t * vec3(-1.60, 0.30, 1.30)) * 0.11 * close;
+        g += grad(vW * 11.0 + t * vec3(2.40, -0.50, 2.00)) * 0.05 * close * close;
+        g -= up * dot(g, up);
+        float calm = smoothstep(0.0, 2.0, depth);
+        vec3 n = normalize(up - g * 0.5 * mix(0.35, 1.0, calm));
         vec3 v = normalize(cameraPosition - vW);
-        vec3 shallow = vec3(0.10, 0.56, 0.55), mid = vec3(0.02, 0.27, 0.37), deep = vec3(0.008, 0.075, 0.13);
-        vec3 body = mix(shallow, mid, smoothstep(1.2, 9.0, depth));
-        body = mix(body, deep, smoothstep(8.0, 30.0, depth));
-        body *= 0.75 + 0.4 * max(dot(n, normalize(uSun + up * 1.2)), 0.0);
+        vec3 sun = normalize(uSun);
+        // the body of the water: clear over the sand, green-blue, then dark
+        vec3 shallow = vec3(0.13, 0.36, 0.35), mid = vec3(0.025, 0.17, 0.24), deep = vec3(0.006, 0.05, 0.10);
+        vec3 body = mix(shallow, mid, smoothstep(0.8, 7.0, depth));
+        body = mix(body, deep, smoothstep(6.0, 28.0, depth));
+        body *= 0.55 + 0.55 * max(dot(n, normalize(sun + up * 1.4)), 0.0);
+        // light through the backs of the waves
+        body += vec3(0.02, 0.10, 0.09) * pow(max(dot(v, -sun), 0.0), 3.0) * clamp(length(g) * 1.5, 0.0, 1.0);
+        // caustics dancing on the bed of the shallows
+        float c1 = n3(vW * 1.7 + t * vec3(0.35, 0.1, -0.3)), c2 = n3(vW * 2.9 - t * vec3(0.25, 0.05, 0.3));
+        float caus = pow(1.0 - abs(sin((c1 + c2) * 6.2832)), 7.0);
+        body += vec3(0.30, 0.34, 0.26) * caus * (1.0 - smoothstep(0.15, 2.6, depth)) * near;
+        body *= uLight;
+        // the sky in it: warm at the horizon, blue overhead, by Fresnel
         float fres = 0.02 + 0.98 * pow(1.0 - max(dot(n, v), 0.0), 5.0);
-        vec3 sky = mix(vec3(0.9, 0.82, 0.72), vec3(0.3, 0.55, 0.7), max(dot(reflect(-v, n), up), 0.0));
-        vec3 col = mix(body, sky, clamp(fres * 1.1, 0.0, 0.9));
-        vec3 hv = normalize(uSun + v);
-        col += vec3(1.0, 0.86, 0.62) * pow(max(dot(n, hv), 0.0), 400.0) * 5.0;
-        // surf: rollers that break as the water shoals, the wash they leave, and a lace edge at the waterline
-        float lace = n3(vW * 2.3 + vec3(uTime * 0.2, 0.0, -uTime * 0.15));
-        float band = sin(depth * 3.4 + uTime * 1.5 + fn * 2.4) * 0.5 + 0.5;
-        float foam = smoothstep(0.72, 0.97, band) * (1.0 - smoothstep(0.25, 2.6, depth)) * smoothstep(0.25, 0.55, fn);
-        foam = max(foam, (1.0 - smoothstep(0.0, 1.3, depth)) * smoothstep(0.42, 0.72, lace * (0.6 + 0.4 * fn)) * 0.8);
-        foam = max(foam, (1.0 - smoothstep(0.02, 0.16, depth)) * smoothstep(0.2, 0.5, lace));
-        col = mix(col, vec3(0.95, 0.97, 0.96), foam);
-        // clear over the sand at the edge, opaque where it is deep
-        float alpha = mix(0.0, 0.96, smoothstep(0.0, 5.5, depth) * 0.72 + smoothstep(0.0, 0.5, depth) * 0.28);
-        alpha = max(alpha, max(foam * 0.92, fres * 0.9 * smoothstep(0.0, 0.3, depth)));
-        gl_FragColor = vec4(col, alpha);
+        vec3 r = reflect(-v, n);
+        vec3 sky = mix(uHor, uZen, pow(clamp(dot(r, up), 0.0, 1.0), 0.55));
+        vec3 col = mix(body, sky, clamp(fres, 0.0, 0.92));
+        // sun (or moon) glitter: a tight core and the wide sparkle path
+        vec3 hv = normalize(sun + v);
+        float nh = max(dot(n, hv), 0.0);
+        col += uGlint * (pow(nh, 520.0) * 6.0 + pow(nh, 60.0) * 0.22 * smoothstep(0.0, 0.35, fres + 0.2));
+        // a thin lace of foam where the water meets the land, and the wash of each small wave
+        float lace = n3(vW * 5.0 + vec3(t * 0.25, 0.0, -t * 0.2)) * 0.6 + n3(vW * 1.6 - vec3(t * 0.1)) * 0.4;
+        float edge = (1.0 - smoothstep(0.0, 0.32, depth)) * smoothstep(0.34, 0.6, lace);
+        float band = sin(depth * 5.0 - t * 1.2 + fn * 3.0) * 0.5 + 0.5;
+        float wash = smoothstep(0.9, 1.0, band) * (1.0 - smoothstep(0.15, 1.3, depth)) * smoothstep(0.42, 0.68, lace) * 0.75;
+        float foam = max(edge, wash);
+        col = mix(col, vec3(0.93, 0.95, 0.94) * (0.25 + 0.75 * uLight), foam);
+        float alpha = smoothstep(0.0, 3.2, depth) * 0.72 + smoothstep(0.0, 0.22, depth) * 0.2;
+        alpha = max(alpha, max(foam * 0.9, fres * smoothstep(0.0, 0.2, depth)));
+        gl_FragColor = vec4(col, min(alpha, 0.97));
       }`,
   });
   const m = new THREE.Mesh(g, mat);

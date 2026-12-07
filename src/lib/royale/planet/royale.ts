@@ -14,7 +14,7 @@ import { bananaPlant, loadCarModels, loadWeaponModels } from "../game/models";
 import { loadApes, setPlayerApe } from "../game/apes";
 import { Vehicle } from "../game/vehicles";
 import { def, hashSeed, randomWeapon, rng } from "../game/weapons";
-import { Sky, SKY, SUN_DIR } from "../world/environment";
+import { setNight, Sky, SKY, SUN_DIR } from "../world/environment";
 import { uninstallCurvature } from "../world/curve";
 import { cut, greySweep, shared } from "../world/materials";
 import type { VehicleType } from "../world/world";
@@ -60,6 +60,7 @@ export class PlanetRoyale extends Game {
   private greyT = 0;
   skyline!: Skyline;
   ta: Annihilation | null = null;
+  private torch: THREE.PointLight | null = null;
   ride: Ride | null = null;
   /** the render camera eases out of the small jump a re-centre of the bubble leaves */
   private reanchored = false;
@@ -99,6 +100,7 @@ export class PlanetRoyale extends Game {
     this.scene.background = SKY.fog;
     prog(0.45, "Shaping the globe");
     await tick();
+    setNight(!!this.opts.night);
     this.pterrain = new PlanetTerrain(P);
     this.pterrain.prebuild();
     this.pwater = waterSphere(P);
@@ -564,10 +566,10 @@ export class PlanetRoyale extends Game {
     if (a.sky) a.sky = a.glide = false;
     if (!a.weapon && this.t >= far.armAt) a.weapon = randomWeapon(Math.random, 1 + Math.floor(Math.random() * 3));
     const ang = d.angleTo(far.goal);
-    const step = (5 * dt) / R;
-    if (this.ta) {
-      if (ang < step * 2) far.goal = this.ta.goalDir(a);
-    } else if (ang < step * 2 || (this.phase === "live" && Math.random() < dt * 0.01)) far.goal = this.farGoal(d);
+    // in the war the far squads move at a run (and by truck): the front has to keep shifting
+    const step = ((this.ta ? 8.5 : 5) * dt) / R;
+    const arrived = ang < step * 2;
+    if (this.ta ? arrived : arrived || (this.phase === "live" && Math.random() < dt * 0.01)) far.goal = this.ta ? this.ta.goalDir(a) : this.farGoal(d);
     else {
       const axis = _f.copy(d).cross(far.goal).normalize();
       d.applyAxisAngle(axis, step);
@@ -675,6 +677,14 @@ export class PlanetRoyale extends Game {
     this.F.dirToLocal(_s.copy(pivW).normalize(), this.upLocal);
     this.updateRide(dt);
     super.updateCamera(dt);
+    if (this.opts.night) {
+      // a torch on the fighter: enough to see the street they stand in
+      if (!this.torch) {
+        this.torch = new THREE.PointLight("#dfe8ff", 60, 46, 1.7);
+        this.root.add(this.torch);
+      }
+      this.torch.position.set(this.me.pos.x, this.me.pos.y + 2.4, this.me.pos.z);
+    }
     // greyscale city: everything of the world but the streets, the water and the sky (new chunks stream in, so sweep again)
     this.greyT -= dt;
     if (this.greyT <= 0) {

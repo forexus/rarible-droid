@@ -54,6 +54,8 @@ export type RoyaleOptions = {
   ape?: number;
   /** "annihilation": five teams of fifty fight for the districts (planet only) */
   mode?: "royale" | "annihilation";
+  /** play at night: moonlight, stars, lit windows and lamps */
+  night?: boolean;
 };
 export type RoyaleHandle = { dispose(): void; roomCode(): string };
 
@@ -1407,7 +1409,14 @@ export class Game {
       if (this.fpEye() || (this.third && onFoot)) {
         // straight through the crosshair: the first wall, the ground or an enemy
         const o = _fo.copy(this.camera.position);
+        if (this.third) {
+          // the chase camera sits behind the fighter: start the aim ray level with them, so nothing between
+          // the camera and their back (a wall, a branch, the ground) can pull the shot off the crosshair
+          const t0 = Math.max(0, (me.pos.x - o.x) * d.x + (me.pos.y + 1.4 - o.y) * d.y + (me.pos.z - o.z) * d.z) + 0.6;
+          o.addScaledVector(d, t0);
+        }
         let best = Math.min(450, this.col.raycast(o.x, o.y, o.z, d.x, d.y, d.z, 450).dist);
+        if (this.third && best < 2.5) best = 60;
         this.aimActor = null;
         for (const a of this.actors.values()) {
           if (a === me || !a.alive || a.inPlane) continue;

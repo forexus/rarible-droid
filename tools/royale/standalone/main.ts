@@ -46,7 +46,9 @@ botsIn.addEventListener("input", () => (botsOut.textContent = botsIn.value));
 const tips = [
   ["Keycards", "Warhead, the mech, guards a different district every match. Its Primal Keycard opens the Command Bunker, the Apache or a tank."],
   ["Hoists and ziplines", "Every tower has a hoist on its front. From the roof, cables run down to the lower roofs."],
-  ["Total Annihilation", "Hold more districts than your rivals and they bleed tickets. A team at zero is out."],
+  ["Total Annihilation", "Hold more control points than your rivals and they bleed tickets. A team at zero is out."],
+  ["Your squad", "You lead a squad of ten. T switches their order: follow me, attack the objective, hold here. Park a truck next to them and they climb in."],
+  ["Air defence", "Every enemy-held point has a flak gun. Fly low or stay out of its range."],
   ["Weapon crates", "Carved crates lashed with rope and bone hold the loot. A golden glow means nobody has opened it yet."],
   ["Headshots count", "Hits land where they land: heads take the full multiplier, arms and legs take less."],
   ["Primaltador", "The fastest car on the planet. Look for it parked in City Center."],
@@ -80,6 +82,7 @@ async function play(mode: "royale" | "annihilation" = "royale") {
       ape,
       bots: mode === "annihilation" ? 249 : +botsIn.value,
       mode,
+      night: ($("night") as HTMLInputElement).checked,
       onProgress: (v, l) => {
         bar.style.width = `${Math.max(3, v * 100)}%`;
         pct.textContent = `${Math.round(v * 100)}%`;

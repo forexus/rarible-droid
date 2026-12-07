@@ -11,6 +11,16 @@ export const SKY = {
   warm: new THREE.Color("#f2a77a"),
   fog: new THREE.Color("#b9c3bb"),
 };
+/** night matches: call setNight() before the sky and the water are built */
+export const NIGHT = { on: false };
+export function setNight(on: boolean) {
+  NIGHT.on = on;
+  if (on) {
+    SKY.horizon.set("#131c2b"); SKY.zenith.set("#03060d"); SKY.warm.set("#27324a"); SKY.fog.set("#0b111a");
+  } else {
+    SKY.horizon.set("#e9cdb2"); SKY.zenith.set("#3f7f9c"); SKY.warm.set("#f2a77a"); SKY.fog.set("#b9c3bb");
+  }
+}
 export const SUN_DIR = new THREE.Vector3(-0.62, 0.36, 0.55).normalize();
 
 function depthTexture(world: World) {
@@ -213,9 +223,9 @@ export class Sky {
     const skyMat = new THREE.ShaderMaterial({
       side: THREE.BackSide,
       depthWrite: false,
-      uniforms: { uH: { value: SKY.horizon }, uZ: { value: SKY.zenith }, uSun: { value: SUN_DIR }, uWarm: { value: SKY.warm }, uSpace: { value: 0 } },
+      uniforms: { uH: { value: SKY.horizon }, uZ: { value: SKY.zenith }, uSun: { value: SUN_DIR }, uWarm: { value: SKY.warm }, uSpace: { value: 0 }, uNight: { value: NIGHT.on ? 1 : 0 } },
       vertexShader: "varying vec3 vD; void main(){ vD = normalize(position); vec4 p = modelViewMatrix*vec4(position,1.0); gl_Position = projectionMatrix*p; gl_Position.z = gl_Position.w*0.99999; }",
-      fragmentShader: `uniform vec3 uH; uniform vec3 uZ; uniform vec3 uSun; uniform vec3 uWarm; uniform float uSpace; varying vec3 vD;
+      fragmentShader: `uniform vec3 uH; uniform vec3 uZ; uniform vec3 uSun; uniform vec3 uWarm; uniform float uSpace; uniform float uNight; varying vec3 vD;
         float starHash(vec3 p){ return fract(sin(dot(p, vec3(127.1, 311.7, 74.7))) * 43758.5453); }
         void main(){
           vec3 d = normalize(vD);
@@ -226,8 +236,14 @@ export class Sky {
           vec2 dh = d.xz / max(length(d.xz), 1e-4); vec2 sh = uSun.xz / max(length(uSun.xz), 1e-4);
           float towardSun = pow(max(dot(dh, sh), 0.0), 3.0);
           c = mix(c, uWarm, (1.0 - smoothstep(0.0, 0.35, h)) * (0.35 + 0.55 * towardSun));
-          c += vec3(1.0, 0.82, 0.55) * (pow(s, 1200.0) * 6.0 + pow(s, 40.0) * 0.35 + pow(s, 6.0) * 0.12);
-          if (d.y < 0.0) c = mix(uH, vec3(0.16, 0.32, 0.36), smoothstep(0.0, -0.15, d.y));
+          c += vec3(1.0, 0.82, 0.55) * (pow(s, 1200.0) * 6.0 + pow(s, 40.0) * 0.35 + pow(s, 6.0) * 0.12) * (1.0 - uNight);
+          if (uNight > 0.0) {
+            // night: a moon where the sun was, and stars
+            c += vec3(0.82, 0.88, 1.0) * (smoothstep(0.9993, 0.9996, s) * 1.6 + pow(s, 90.0) * 0.12);
+            vec3 nc = floor(d * 380.0);
+            c += vec3(step(0.9972, starHash(nc)) * (0.35 + 0.65 * starHash(nc + 3.1))) * smoothstep(0.02, 0.3, h);
+          }
+          if (d.y < 0.0) c = mix(uH, vec3(0.16, 0.32, 0.36) * (1.0 - 0.9 * uNight), smoothstep(0.0, -0.15, d.y));
           if (uSpace > 0.0) {
             // orbit: black sky, stars, a hard sun
             vec3 cell = floor(d * 420.0);
@@ -259,9 +275,9 @@ export class Sky {
       pm.dispose();
     }
 
-    this.hemi = new THREE.HemisphereLight("#bfe0ff", "#4d5b33", 0.55);
+    this.hemi = new THREE.HemisphereLight(NIGHT.on ? "#6f86b8" : "#bfe0ff", NIGHT.on ? "#161a22" : "#4d5b33", NIGHT.on ? 0.32 : 0.55);
     this.group.add(this.hemi);
-    this.sun = new THREE.DirectionalLight("#ffd3a1", 3.1);
+    this.sun = new THREE.DirectionalLight(NIGHT.on ? "#9db4ff" : "#ffd3a1", NIGHT.on ? 0.55 : 3.1);
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     const sc = this.sun.shadow.camera;
