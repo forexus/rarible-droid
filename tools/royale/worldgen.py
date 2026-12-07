@@ -636,9 +636,12 @@ def building(kind, x, z, w, d, floors, rot, tier, poi_id, wall, slab=C["floor"],
     base = max(fp) + 0.25
     b = B(x, z, base, rot)
     top = floors * fh
-    sw = 1.6
-    L = fh * 1.55
-    x0 = -w / 2 + T + 1.7
+    # the stair always fits the house: in a narrow one the flights get steeper and the landing shorter, in a shallow one
+    # the lanes get narrower, so no flight ever runs into a wall
+    sw = max(0.9, min(1.6, (d - 2 * T - 2.2) / 2))
+    land = 1.7 if w >= 2 * T + 1.7 + fh * 1.55 + 1.25 else max(0.95, min(1.7, (w - 2 * T - fh * 1.0) / 2))
+    L = max(1.8, min(fh * 1.55, w - 2 * T - land - max(1.05, min(1.25, land))))
+    x0 = -w / 2 + T + land
     zA1 = d / 2 - T
     zA0 = zA1 - sw
     zB0 = zA0 - sw
@@ -657,6 +660,42 @@ def building(kind, x, z, w, d, floors, rot, tier, poi_id, wall, slab=C["floor"],
         else:
             b.ramp(x0 + L, y0, (zB0 + zA0) / 2, x0, y1, (zB0 + zA0) / 2, sw, C["concrete"])
     H_ = top + (0.3 if gable is not None else 1.1)
+    # the stair core: a wall between the stair and the rooms, a spine between the two lanes, and a guard rail across
+    # the closed end of the well on every floor. You enter and leave the stair at its ends and cannot fall into it.
+    RAIL, WT = 1.1, 0.12
+    core_top = top + (RAIL if gable is None else 0.25)
+    b.box(x0, 0, zB0 - WT, x0 + L, core_top, zB0, wall)
+    b.box(x0, 0, zA0 - WT / 2, x0 + L, core_top, zA0 + WT / 2, wall)
+    for k in range(1, floors + 1):
+        y = k * fh
+        open_end = x0 + L if (k - 1) % 2 == 0 else x0
+        closed = x0 if (k - 1) % 2 == 0 else x0 + L
+        b.box(closed - WT / 2, y, zB0, closed + WT / 2, y + RAIL, zA1, C["steel"])
+        if k == floors:
+            # top landing: the lane the last flight does not use is an open shaft: rail its end too
+            za, zb = (zB0, zA0) if (k - 1) % 2 == 0 else (zA0, zA1)
+            b.box(open_end - WT / 2, y, za, open_end + WT / 2, y + RAIL, zb, C["steel"])
+    # rooms: partition walls with a doorway on every floor (not in halls, and not across the front door)
+    if kind not in ("barn", "warehouse", "hangar", "factory", "church", "watch", "shack", "hut", "lighthouse", "observatory", "bunker") and w >= 13:
+        lr = type(rng)(int(abs(x) * 131 + abs(z) * 71 + w * 977 + d * 311))
+        xs = []
+        xx = x0 + L + lr.uniform(3.2, 4.6)
+        while xx < w / 2 - T - 3.0:
+            xs.append((xx, -d / 2 + T, d / 2 - T))
+            xx += lr.uniform(5.5, 8.0)
+        if L > 5.0 and zB0 - WT - (-d / 2 + T) >= 3.6:
+            xs.append((x0 + L * lr.uniform(0.35, 0.65), -d / 2 + T, zB0 - WT))
+        door_w, door_h = 1.3, min(2.3, fh - 0.5)
+        front_dx = 0.0
+        for k in range(min(floors, 12)):
+            y0_ = k * fh
+            for px, z0_, z1_ in xs:
+                if z1_ - z0_ < door_w + 1.2:
+                    continue
+                gz = lr.uniform(z0_ + 0.5, z1_ - 0.5 - door_w)
+                b.box(px - WT / 2, y0_, z0_, px + WT / 2, y0_ + fh - SLAB, gz, wall)
+                b.box(px - WT / 2, y0_, gz + door_w, px + WT / 2, y0_ + fh - SLAB, z1_, wall)
+                b.box(px - WT / 2, y0_ + door_h, gz, px + WT / 2, y0_ + fh - SLAB, gz + door_w, wall)
     dw = 1.8
     dh = min(2.6, fh - 0.4)
     b.box(-w / 2, 0, d / 2 - T, w / 2, H_, d / 2, wall)

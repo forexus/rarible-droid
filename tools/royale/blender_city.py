@@ -24,7 +24,7 @@ PUB = os.path.normpath(os.path.join(ROOT, "..", "..", "public", "royale", "plane
 P = json.load(open(os.path.join(PUB, "planet.json")))
 PAL = [p["c"] for p in P["palette"]]
 
-MATS = ["facade", "trim", "metal", "gravel", "tile", "roofmetal", "awning", "sign", "glass", "asphalt", "paver", "curb", "grass", "paint", "glow", "wood", "plaster", "plank", "path", "water"]
+MATS = ["facade", "trim", "metal", "gravel", "tile", "roofmetal", "awning", "sign", "glass", "asphalt", "paver", "curb", "grass", "paint", "glow", "wood", "plaster", "plank", "path", "water", "block"]
 MI = {m: i for i, m in enumerate(MATS)}
 T = 0.3       # wall thickness of the collision walls
 OFF = 0.04    # facade skin sits this far outside them
@@ -1175,6 +1175,32 @@ def build_group(g, ids, coll):
     tris = 0
     for i in ids:
         p = P["parts"][i]
+        if BLOCKS:
+            # plain grey blocks: the drawn building is exactly its collision model - every wall, floor, stair, rail and
+            # partition once, shaded by which way the face looks (so faces that share a plane can never flicker)
+            mb = MB()
+            tint = 0.86 + 0.14 * random.Random(p.get("seed", i)).random()
+            up_, dn_, sx_, sz_ = (0.56, 0.56, 0.57, 1.0), (0.84, 0.84, 0.84, 1.0), (0.74, 0.74, 0.75, 1.0), (0.66, 0.66, 0.67, 1.0)
+            for bx in p.get("boxes", []):
+                c3 = (bx[0], bx[1], bx[2])
+                thin = min(bx[3], bx[5]) < 0.2 and bx[4] <= 1.2
+                k_ = 0.55 if thin else tint
+                for faces, col in ((("+y",), up_), (("-y",), dn_), (("+x", "-x"), sx_), (("+z", "-z"), sz_)):
+                    skip = tuple(f for f in ("+x", "-x", "+y", "-y", "+z", "-z") if f not in faces)
+                    mb.box(c3, (1, 0, 0), (0, 1, 0), (0, 0, 1), bx[3], bx[4], bx[5], "block", (col[0] * k_, col[1] * k_, col[2] * k_, 1.0), 3.0, skip=skip)
+            for ri, rp in enumerate(p.get("ramps", [])):
+                ax_, ay_, az_, bx_, by_, bz_, wd = rp[:7]
+                dx_, dy_, dz_ = bx_ - ax_, by_ - ay_, bz_ - az_
+                Lr = math.sqrt(dx_ * dx_ + dy_ * dy_ + dz_ * dz_)
+                Lh = math.hypot(dx_, dz_)
+                if Lr < 0.3 or Lh < 0.05:
+                    continue
+                mb.box(((ax_ + bx_) / 2, (ay_ + by_) / 2 - 0.09, (az_ + bz_) / 2), (dx_ / Lr, dy_ / Lr, dz_ / Lr), (0, 1, 0), (-dz_ / Lh, 0, dx_ / Lh), Lr, 0.18, wd, "block", (0.5, 0.5, 0.51, 1.0), 3.0)
+            tris += sum(len(f) - 2 for f in mb.f)
+            to_blender(mb, f"b{i}", coll)
+            p["model"] = f"bld_{g}.glb"
+            p["deco"] = []
+            continue
         b = Building(i, p)
         mb = b.build()
         b.interior()
@@ -1228,6 +1254,7 @@ def build_group(g, ids, coll):
     return f"{g}: {len(ids)} buildings -> {os.path.getsize(path) / 1e6:.2f} MB"
 
 
+BLOCKS = not os.environ.get("CITY_DETAILED")
 MESH_CACHE = os.path.join(ROOT, "out", "mesh")
 
 
@@ -1253,6 +1280,9 @@ def street_tiles(js, key):
 def steps(only=()):
     only = set(only)
     out = []
+    if "bld" in only:
+        # only the buildings (streets, roads and props are untouched)
+        return [("bld", g, ids) for g, ids in part_groups().items()] + [("write",)]
     for g, ids in part_groups().items():
         if only and g not in only and "all" not in only:
             continue

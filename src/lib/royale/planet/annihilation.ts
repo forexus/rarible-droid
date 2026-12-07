@@ -553,9 +553,12 @@ export class Annihilation {
     }
     this.updateRiders();
     this.updateAA(dt);
+    const meUp = g.worldDir(g.me.pos, new THREE.Vector3());
     for (let i = 0; i < this.flags.length; i++) {
       const f = this.flags[i];
       this.fx[i].set(f.owner >= 0 ? TEAMS[f.owner].color : "#e8e8e8", f.contested || (f.cap >= 0 && f.cap !== f.owner), g.t);
+      // letters only for points this side of the horizon: the far side of the planet must not shine through the ground
+      this.fx[i].tag.visible = f.d.dot(meUp) > 0.52;
     }
     const alive = TEAMS.map((_, t) => t).filter((t) => !this.out[t]);
     if (alive.length <= 1 || this.left <= 0) this.end();

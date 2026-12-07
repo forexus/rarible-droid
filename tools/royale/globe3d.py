@@ -1587,6 +1587,9 @@ def make_parks(cty, S, rects):
             for lx, ly, lz, sx, sy, sz in bxs:
                 wx, wz = x + lx * c_ - lz * s_, z + lx * s_ + lz * c_
                 ex, ez = abs(c_) * sx + abs(s_) * sz, abs(s_) * sx + abs(c_) * sz
+                if abs(sx - sz) > 0.3 and abs(math.sin(2 * yaw)) > 0.25:
+                    # a long prop standing at an angle: an axis-aligned box round it would be an invisible wall. Keep its core.
+                    ex = ez = min(sx, sz) * 1.15
                 boxes.append([round(wx - cx, 2), round(pad + ly, 2), round(wz - cz, 2), round(ex, 2), round(sy, 2), round(ez, 2), C["concrete"]])
 
         # centrepiece
