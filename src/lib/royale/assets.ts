@@ -35,6 +35,12 @@ export async function loadModel<T>(loader: { loadAsync(url: string): Promise<T>;
       return { name: "rr_img_textures" };
     });
   }
+  // the big model sets travel as PNG images whose pixels are the bytes of the GLB (a third smaller than base64)
+  if (PNG_DIRS.test(url)) {
+    const res = await fetch(url.replace(".glb.json", ".glb.png"));
+    if (!res.ok) throw new Error(`${res.status} ${url}`);
+    return loader.parseAsync(await pngBytes(await res.arrayBuffer()), url.slice(0, url.lastIndexOf("/") + 1));
+  }
   const res = await fetch(url);
   if (!res.ok) throw new Error(`${res.status} ${url}`);
   const json = await res.json();
@@ -69,4 +75,27 @@ export async function loadModel<T>(loader: { loadAsync(url: string): Promise<T>;
     u8.set(bin, o + 8);
   }
   return loader.parseAsync(out, url.slice(0, url.lastIndexOf("/") + 1));
+}
+
+const PNG_DIRS = /(planet|apes|soldiers|boss)\/[^/]+\.glb\.json/;
+
+/** the payload of a data PNG (tools: pack.py): 8-bit RGB, no row filters, first four bytes = length */
+async function pngBytes(buf: ArrayBuffer): Promise<ArrayBuffer> {
+  const dv = new DataView(buf);
+  const parts: Uint8Array[] = [];
+  let w = 0;
+  for (let o = 8; o < buf.byteLength; ) {
+    const len = dv.getUint32(o);
+    const type = String.fromCharCode(dv.getUint8(o + 4), dv.getUint8(o + 5), dv.getUint8(o + 6), dv.getUint8(o + 7));
+    if (type === "IHDR") w = dv.getUint32(o + 8);
+    else if (type === "IDAT") parts.push(new Uint8Array(buf, o + 8, len));
+    o += 12 + len;
+  }
+  const raw = new Uint8Array(await new Response(new Blob(parts as BlobPart[]).stream().pipeThrough(new DecompressionStream("deflate"))).arrayBuffer());
+  const row = w * 3 + 1;
+  const rows = Math.floor(raw.length / row);
+  const out = new Uint8Array(rows * w * 3);
+  for (let r = 0; r < rows; r++) out.set(raw.subarray(r * row + 1, (r + 1) * row), r * w * 3);
+  const n = new DataView(out.buffer).getUint32(0, true);
+  return out.buffer.slice(4, 4 + n);
 }
