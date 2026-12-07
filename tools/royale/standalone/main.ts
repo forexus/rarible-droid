@@ -25,7 +25,7 @@ renderProfile();
 const APE_KEY = "primal-royale-ape";
 let ape = 0;
 try {
-  ape = Math.max(0, Math.min(2, Number(localStorage.getItem(APE_KEY) ?? 0) || 0));
+  ape = Math.max(0, Math.min(7, Number(localStorage.getItem(APE_KEY) ?? 0) || 0));
 } catch {
   /* storage blocked */
 }

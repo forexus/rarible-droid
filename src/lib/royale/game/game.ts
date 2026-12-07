@@ -1615,6 +1615,23 @@ export class Game {
     return w;
   }
 
+  /** one tick of storm damage per second while the player is outside the ring, on foot or in any vehicle */
+  stormDamage(dt: number) {
+    const me = this.me;
+    if (!me.alive || !this.zone || me.sky || me.inPlane || !this.zone.outside(me.pos.x, me.pos.z)) return;
+    this.stormT += dt;
+    if (this.stormT < 1) return;
+    this.stormT = 0;
+    me.hp -= this.zone.dps;
+    this.hud.hurt();
+    if (me.hp <= 0) {
+      me.hp = 0;
+      me.alive = false;
+      this.net.send("kill", { t: me.id, by: "", w: "", n: me.name, bn: "the storm", boss: false }, "all");
+      this.dropInventory(me);
+    }
+  }
+
   updatePlayer(dt: number) {
     const me = this.me;
     if (!me.alive) return;
@@ -1693,7 +1710,13 @@ export class Game {
         return;
       }
       v.seatWorld(me.pos);
-      me.yaw = v.type === "moto" || v.cfg.kind === "air" ? v.yaw : v.yaw;
+      // the storm reaches into every vehicle: a car is a way out of it, not a shelter from it
+      this.stormDamage(dt);
+      if (!me.alive) {
+        this.exitVehicle();
+        return;
+      }
+      me.yaw = v.yaw;
       me.vel.set(0, 0, 0);
       me.onGround = true;
       me.pitch = 0;
@@ -1808,21 +1831,7 @@ export class Game {
         if (w.ammoIn <= 0) this.startReload();
       }
     }
-    // storm damage
-    if (this.zone && this.zone.outside(me.pos.x, me.pos.z) && !me.sky && !me.inPlane) {
-      this.stormT += dt;
-      if (this.stormT >= 1) {
-        this.stormT = 0;
-        me.hp -= this.zone.dps;
-        this.hud.hurt();
-        if (me.hp <= 0) {
-          me.hp = 0;
-          me.alive = false;
-          this.net.send("kill", { t: me.id, by: "", w: "", n: me.name, bn: "the storm", boss: false }, "all");
-          this.dropInventory(me);
-        }
-      }
-    }
+    this.stormDamage(dt);
     // lava
     if (me.pos.y < this.world.lava + 1 && Math.hypot(me.pos.x - 120, me.pos.z + 5000) < 1800) {
       const lava = this.world.features.find((f) => f.type === "lava");

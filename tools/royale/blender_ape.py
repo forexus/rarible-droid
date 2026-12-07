@@ -31,6 +31,7 @@ LOD0 = int(argv[2]) if len(argv) > 2 else 24000
 LOD1 = int(argv[3]) if len(argv) > 3 else 5000
 TEX = int(argv[4]) if len(argv) > 4 else 2048
 BAKE = os.environ.get("APE_BAKE", "1") == "1"
+SMOOTH = int(os.environ.get("APE_SMOOTH", "4"))
 
 bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.wm.obj_import(filepath=SRC)
@@ -98,6 +99,7 @@ headZ = float(np.median(z[(y > neckY + 0.05) & (np.abs(x) < 0.12)]))
 # hands: the Meshy template puts the wrist at 78% and the knuckles at 88% of the half span
 wristX = 0.778 * span
 knuckX = 0.878 * span
+midX = knuckX + 0.46 * (span - knuckX)
 shX = max(0.12, torsoHalf - 0.045)
 elbX = shX + 0.5 * (wristX - shX)
 handM = (x > wristX) & (x < knuckX) & (np.abs(y - armY) < 0.2)
@@ -106,6 +108,10 @@ armM = (x > shX + 0.05) & (x < wristX) & (np.abs(y - armY) < 0.25)
 elbY = float(np.median(y[armM & (np.abs(x - elbX) < 0.04)]))
 elbZ = float(np.median(z[armM & (np.abs(x - elbX) < 0.04)]))
 shY = float(np.median(y[armM & (np.abs(x - (shX + 0.06)) < 0.03)]))
+# how thick the arm is (half its height, measured at the elbow where nothing else is near)
+_ua = armM & (np.abs(x - elbX) < 0.03)
+armR = float(np.clip(np.percentile(np.abs(y[_ua] - elbY), 90) * 1.15, 0.04, 0.11)) if _ua.sum() > 10 else 0.06
+print(f"[ape] shX {shX:.3f} shY {shY:.3f} armR {armR:.3f} elbX {elbX:.3f} wristX {wristX:.3f}")
 ankY = 0.075 * H
 hipY = crotch + 0.04
 kneeY = ankY + 0.53 * (hipY - ankY)
@@ -129,7 +135,19 @@ for s, sg in (("L", -1), ("R", 1)):
     J["forearm_" + s] = (sg * elbX, elbY, elbZ)
     J["hand_" + s] = (sg * wristX, handY, handZ)
     J["fingers_" + s] = (sg * knuckX, handY - 0.005, handZ + 0.01)
+    J["fingers2_" + s] = (sg * midX, handY - 0.008, handZ + 0.012)
     J["fingers_end_" + s] = (sg * span, handY - 0.01, handZ + 0.015)
+    # thumb: the part of the hand that sticks out forward of the palm, from its root to its tip
+    tm = (x * sg > wristX - 0.01) & (x * sg < knuckX + 0.04) & (z < handZ - 0.03) & (np.abs(y - handY) < 0.08)
+    if tm.sum() > 20:
+        k = np.argsort(z[tm])[: max(3, tm.sum() // 40)]
+        tip = (float(np.median(x[tm][k])), float(np.median(y[tm][k])), float(np.median(z[tm][k])))
+    else:
+        tip = (sg * (wristX + 0.6 * (knuckX - wristX)), handY, handZ - 0.07)
+    J["thumb_" + s] = (sg * (wristX + 0.22 * (knuckX - wristX)), handY - 0.004, handZ - 0.022)
+    J["thumb_end_" + s] = tip
+    # forearm twist: the lower half of the forearm follows half of the wrist's roll
+    J["twist_" + s] = tuple(0.5 * (np.array(J["forearm_" + s]) + np.array(J["hand_" + s])))
     J["thigh_" + s] = (sg * legX, hipY - 0.02, bodyZ)
     J["shin_" + s] = (sg * legX * 0.95, kneeY, kneeZ)
     J["foot_" + s] = (sg * legX * 0.92, ankY, ankZ)
@@ -141,7 +159,9 @@ TREE = [
 for s in "LR":
     TREE += [
         ("clav_" + s, "upperarm_" + s, "chest"), ("upperarm_" + s, "forearm_" + s, "clav_" + s), ("forearm_" + s, "hand_" + s, "upperarm_" + s),
-        ("hand_" + s, "fingers_" + s, "forearm_" + s), ("fingers_" + s, "fingers_end_" + s, "hand_" + s),
+        ("twist_" + s, "hand_" + s, "forearm_" + s),
+        ("hand_" + s, "fingers_" + s, "forearm_" + s), ("fingers_" + s, "fingers2_" + s, "hand_" + s), ("fingers2_" + s, "fingers_end_" + s, "fingers_" + s),
+        ("thumb_" + s, "thumb_end_" + s, "hand_" + s),
         ("thigh_" + s, "shin_" + s, "hips"), ("shin_" + s, "foot_" + s, "thigh_" + s), ("foot_" + s, "foot_end_" + s, "shin_" + s),
     ]
 BONES = [t[0] for t in TREE]
@@ -247,7 +267,7 @@ TAIL = {t[0]: t[1] for t in TREE}
 CENTRAL = ["hips", "spine", "chest", "neck", "head"]
 
 
-def weights(P):
+def weights(P, edges=None):
     px, py, pz = P[:, 0], P[:, 1], P[:, 2]
     D = np.stack([seg_dist(P, J[bn], J[TAIL[bn]]) for bn in BONES], 1)
     allow = np.zeros_like(D, bool)
@@ -267,11 +287,16 @@ def weights(P):
         sx = px * sg
         upper = py > armY - 0.32
         allow[:, idx["clav_" + s]] = mine & upper & (sx > 0.02) & (sx < shX + 0.12) & (py > shY - 0.14)
-        allow[:, idx["upperarm_" + s]] = mine & upper & (sx > shX - 0.06)
+        # the upper arm owns the arm itself: not the top of the shoulder (collar, trapezius), which would be
+        # dragged down into a wing when the arm lowers, and not the flank under the armpit
+        allow[:, idx["upperarm_" + s]] = mine & upper & (sx > shX - 0.015) & ((py > shY - armR * 1.2) | (sx > shX + armR * 0.9))
         allow[:, idx["forearm_" + s]] = mine & upper & (sx > elbX - 0.12)
         allow[:, idx["hand_" + s]] = mine & upper & (sx > wristX - 0.06)
         thumb = (pz < handZ - 0.03) & (sx < knuckX + 0.04)
         allow[:, idx["fingers_" + s]] = mine & upper & (sx > knuckX - 0.012) & ~thumb
+        allow[:, idx["fingers2_" + s]] = mine & upper & (sx > midX - 0.012) & ~thumb
+        allow[:, idx["thumb_" + s]] = mine & upper & thumb & (sx > wristX - 0.005) & (pz < handZ - 0.018)
+        allow[:, idx["twist_" + s]] = False
         lower = py < crotch + 0.14
         allow[:, idx["thigh_" + s]] = mine & lower & (sx > 0.0)
         allow[:, idx["shin_" + s]] = mine & (py < kneeY + 0.14)
@@ -281,7 +306,7 @@ def weights(P):
         sx = px * sg
         out = (sx > wristX + 0.01) & (side == sg)
         for bn in BONES:
-            if bn not in ("hand_" + s, "fingers_" + s):
+            if bn not in ("hand_" + s, "fingers_" + s, "fingers2_" + s, "thumb_" + s):
                 allow[out, idx[bn]] = False
         mid = (sx > shX + 0.10) & (side == sg) & (py > armY - 0.32)
         for bn in CENTRAL + ["clav_" + s]:
@@ -289,6 +314,32 @@ def weights(P):
     none = ~allow.any(1)
     allow[none, D[none].argmin(1)] = True
     W = np.where(allow, 1.0 / np.maximum(D, 0.004) ** 5, 0)
+    # the deltoid: the arm's hold fades in across the shoulder cap instead of starting at a line
+    for s, sg in (("L", -1), ("R", 1)):
+        ramp = np.clip((px * sg - (shX - 0.015)) / max(0.03, armR * 2.0), 0.0, 1.0)
+        W[:, idx["upperarm_" + s]] *= ramp * ramp * (3 - 2 * ramp)
+    none = W.sum(1) < 1e-12
+    W[none, idx["chest"]] = 1
+    W /= W.sum(1, keepdims=True)
+    # relax the weights over the surface: joints bend as a smooth band instead of a crease
+    if edges is not None and len(edges):
+        import scipy.sparse as sp
+        n = len(P)
+        A = sp.coo_matrix((np.ones(len(edges) * 2, np.float32), (np.r_[edges[:, 0], edges[:, 1]], np.r_[edges[:, 1], edges[:, 0]])), shape=(n, n)).tocsr()
+        deg = np.maximum(1, np.asarray(A.sum(1)).ravel())[:, None]
+        hand_zone = np.abs(px) > wristX - 0.02
+        for _ in range(SMOOTH):
+            Wn = 0.5 * W + 0.5 * (A @ W) / deg
+            # fingers and thumbs stay crisp: a blurred knuckle drags the whole hand
+            Wn[hand_zone] = 0.8 * W[hand_zone] + 0.2 * Wn[hand_zone]
+            W = np.where(allow | (W > 0), Wn, 0)
+    # the lower forearm hands part of its weight to the twist bone, more toward the wrist
+    for s, sg in (("L", -1), ("R", 1)):
+        sx = px * sg
+        t = np.clip((sx - (elbX + 0.35 * (wristX - elbX))) / (0.6 * (wristX - elbX)), 0, 1)
+        fa = W[:, idx["forearm_" + s]].copy()
+        W[:, idx["twist_" + s]] = fa * t
+        W[:, idx["forearm_" + s]] = fa * (1 - t)
     # keep the 4 strongest
     order = np.argsort(-W, 1)
     keep = np.zeros_like(W, bool)
@@ -301,7 +352,9 @@ def weights(P):
 def skin(ob):
     Vb = verts(ob)
     P = np.stack([Vb[:, 0], Vb[:, 2], -Vb[:, 1]], 1)
-    W = weights(P)
+    E = np.empty(len(ob.data.edges) * 2, np.int32)
+    ob.data.edges.foreach_get("vertices", E)
+    W = weights(P, E.reshape(-1, 2))
     for i, bn in enumerate(BONES):
         vg = ob.vertex_groups.new(name=bn)
         nz = np.nonzero(W[:, i] > 0.002)[0]
@@ -317,7 +370,7 @@ W0, P0 = skin(l0)
 skin(l1)
 
 # ---- first-person arms: LOD0 faces that belong to the arms below the shoulder ----
-arm_idx = [BONES.index(n) for n in BONES if n.startswith(("upperarm", "forearm", "hand", "fingers"))]
+arm_idx = [BONES.index(n) for n in BONES if n.startswith(("upperarm", "forearm", "twist", "hand", "fingers", "thumb"))]
 armw = W0[:, arm_idx].sum(1)
 keepv = (armw > 0.55) & (np.abs(P0[:, 0]) > shX + 0.04)
 arms = l0.copy()

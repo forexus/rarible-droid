@@ -46,6 +46,15 @@ export class BotBrain {
   private nextThink = 0;
   private stuckT = 0;
   private lastPos = new THREE.Vector3();
+  /** wall following: which way this bot is going round the obstacle in front of it (0 = none), and for how long */
+  private side = 0;
+  private sideT = 0;
+  private probeT = 0;
+  private steerX = 0;
+  private steerZ = 0;
+  private stuckN = 0;
+  private hitDist = 0;
+  private flips = 0;
   private strafe = 1;
   private strafeT = 0;
   private cooldown = 0;
@@ -64,6 +73,125 @@ export class BotBrain {
     this.r = rng(seed);
     this.skill = 0.25 + this.r() * 0.55;
     this.armT = 3 + this.r() * 8;
+  }
+
+  /** free distance from the bot at waist height along (dx, dz), walls only (slopes are walked, not avoided) */
+  private feel(api: AiApi, dx: number, dz: number, max: number) {
+    const a = this.a;
+    let best = max;
+    for (const h of [0.45, 1.25]) {
+      const hit = api.col.raycast(a.pos.x, a.pos.y + h, a.pos.z, dx, 0, dz, max);
+      if (hit.kind === "box" && hit.dist < best) best = hit.dist;
+      // terrain only counts when it is a real wall of rock, not a hill
+      else if (hit.kind === "terrain" && hit.ny < 0.45 && hit.dist < best) best = hit.dist;
+    }
+    return best;
+  }
+
+  /** the direction (radians) with the most room around the bot */
+  private openAngle(api: AiApi) {
+    let best = 0, bd = -1;
+    const o = this.r() * Math.PI * 2;
+    for (let i = 0; i < 12; i++) {
+      const ang = o + (i / 12) * Math.PI * 2;
+      const d = this.feel(api, Math.cos(ang), Math.sin(ang), 14);
+      if (d > bd) {
+        bd = d;
+        best = ang;
+      }
+    }
+    return best;
+  }
+
+  /**
+   * Local steering. Feel ahead with whiskers; when a wall is in the way, turn along it and keep going
+   * the same way round until the goal direction is clear again. That takes a bot along a facade to its
+   * corner or its doorway, through a doorway without clipping the frame, and round furniture and cars.
+   */
+  private steer(api: AiApi, dt: number, goalDist: number) {
+    const inp = this.inp;
+    this.sideT -= dt;
+    this.probeT -= dt;
+    if (this.probeT > 0) {
+      // between probes keep the last steered heading (probing every frame for 250 bots is too much)
+      if (this.side) {
+        inp.x = this.steerX;
+        inp.z = this.steerZ;
+        inp.sprint = false;
+      }
+      return;
+    }
+    this.probeT = 0.09 + this.r() * 0.04;
+    const look = inp.sprint ? 3.6 : 2.4;
+    const gx = inp.x, gz = inp.z;
+    const rot = (ang: number) => {
+      const c = Math.cos(ang), s = Math.sin(ang);
+      return [gx * c - gz * s, gx * s + gz * c] as const;
+    };
+    const ahead = this.feel(api, gx, gz, look);
+    if (!this.side) {
+      if (ahead >= look) {
+        // shoulders: don't scrape along a wall or clip a door frame
+        const [lx, lz] = rot(0.5), [rx, rz] = rot(-0.5);
+        const dl = this.feel(api, lx, lz, 1.5), dr = this.feel(api, rx, rz, 1.5);
+        if (dl < 1.1 || dr < 1.1) {
+          const [nx, nz] = rot(dl < dr ? -0.35 : 0.35);
+          inp.x = nx;
+          inp.z = nz;
+        }
+        return;
+      }
+      // something is in the way: go round it on the side with more room, and stay on that side
+      const [ax, az] = rot(1.2), [bx, bz] = rot(-1.2);
+      this.side = this.feel(api, ax, az, 8) >= this.feel(api, bx, bz, 8) ? 1 : -1;
+      this.sideT = goalDist < 0 ? 1.4 : 12;
+      this.hitDist = goalDist;
+      this.flips = 0;
+    } else if (goalDist < 0) {
+      // strafing in a fight: no goal to measure progress against, just a short memory
+      if (ahead >= look && this.sideT <= 0) {
+        this.side = 0;
+        return;
+      }
+    } else if (ahead >= look && goalDist < this.hitDist - 3) {
+      // past the obstacle and closer than where we met it: done
+      this.side = 0;
+      return;
+    } else if (this.sideT <= 0) {
+      // a long way round and no closer: try the other way once, then let the goal go
+      this.flips++;
+      if (this.flips >= 2) {
+        this.side = 0;
+        this.stuckN = 2;
+        this.stuckT = 9;
+        this.lastPos.copy(this.a.pos);
+        return;
+      }
+      this.side = -this.side;
+      this.sideT = 16;
+      this.hitDist = goalDist;
+    }
+    // straight at the goal when that is free, else sweep away from it on the chosen side until there is room
+    let found = false;
+    for (const ang of [0, 0.45, 0.9, 1.3, 1.7, 2.2, 2.7]) {
+      const [nx, nz] = rot(ang * this.side);
+      const need = ang === 0 ? look : look * 0.75;
+      if ((ang === 0 ? ahead : this.feel(api, nx, nz, need)) >= need) {
+        inp.x = nx;
+        inp.z = nz;
+        found = true;
+        break;
+      }
+    }
+    if (!found) {
+      // a dead end: turn round, still keeping the wall on the same hand
+      const [nx, nz] = rot(Math.PI * 0.92 * this.side);
+      inp.x = nx;
+      inp.z = nz;
+    }
+    this.steerX = inp.x;
+    this.steerZ = inp.z;
+    inp.sprint = false;
   }
 
   hurtBy(by: Actor | null, now: number) {
@@ -110,6 +238,10 @@ export class BotBrain {
         this.strafeT = 0.6 + this.r() * 1.4;
       }
       const toward = td > hi ? 1 : td < lo ? -0.8 : 0;
+      if (!this.far && this.strafeT > 0.15 && this.feel(api, (-tz / td) * this.strafe, (tx / td) * this.strafe, 1.3) < 1.3) {
+        this.strafe = -this.strafe;
+        this.strafeT = 0.8;
+      }
       dx = (tx / td) * toward + (-tz / td) * this.strafe * 0.8;
       dz = (tz / td) * toward + (tx / td) * this.strafe * 0.8;
       dist = Math.hypot(dx, dz) || 1;
@@ -119,12 +251,15 @@ export class BotBrain {
       dx = dz = 0;
       dist = 0;
     }
-    if (dist > 1.5) {
+    // (in a fight dx, dz are a blend of closing in and strafing, not a distance to cover)
+    if (dist > 1.5 || (this.state === "fight" && t && dist > 0.05)) {
       inp.x = dx / dist;
       inp.z = dz / dist;
       inp.sprint = this.state !== "fight" && this.state !== "loot";
+      if (!this.far && !a.sky && !a.swim) this.steer(api, dt, this.state === "fight" ? -1 : dist);
     } else {
       inp.x = inp.z = 0;
+      this.side = 0;
     }
     // --- aim ---
     if (t && this.state === "fight") {
@@ -160,16 +295,29 @@ export class BotBrain {
     } else {
       moveActor(api.col, a, inp, dt);
     }
-    // stuck detection
+    // stuck detection: first go round the other way, then hop, and only then give the goal up
     this.stuckT += dt;
-    if (this.stuckT > 2) {
-      if (a.pos.distanceTo(this.lastPos) < 0.8 && dist > 3 && !a.sky) {
-        this.inp.jump = true;
-        const ang = this.r() * Math.PI * 2;
-        this.goal.set(a.pos.x + Math.cos(ang) * 40, 0, a.pos.z + Math.sin(ang) * 40);
-        this.lootId = null;
-        this.chestIdx = -1;
-      }
+    if (this.stuckT > 0.9) {
+      if (a.pos.distanceTo(this.lastPos) < 0.45 && dist > 3 && !a.sky && this.state !== "heal") {
+        this.stuckN++;
+        if (this.stuckN === 1) {
+          this.side = this.side ? -this.side : this.r() < 0.5 ? -1 : 1;
+          this.sideT = 2.5;
+        } else if (this.stuckN === 2) {
+          this.inp.jump = true;
+          this.side = -this.side || 1;
+          this.sideT = 2.5;
+        } else {
+          // boxed in: back out the way the nearest opening is, and pick the goal again from there
+          const ang = this.openAngle(api);
+          this.goal.set(a.pos.x + Math.cos(ang) * 14, 0, a.pos.z + Math.sin(ang) * 14);
+          this.lootId = null;
+          this.chestIdx = -1;
+          this.giveUp = 0;
+          this.side = 0;
+          this.stuckN = 0;
+        }
+      } else this.stuckN = 0;
       this.lastPos.copy(a.pos);
       this.stuckT = 0;
     }

@@ -40,9 +40,9 @@ function loadArms(k: number): Promise<Arms | null> {
     const draco = new DRACOLoader().setDecoderPath(asset("draco/"));
     if (packed) draco.setDecoderConfig({ type: "js" });
     const loader = new GLTFLoader().setDRACOLoader(draco);
-    const id = APES[k]?.id ?? "camo";
+    const a = APES[k] ?? APES[0];
     try {
-      const g = await loadModel(loader, asset(packed ? `apes/${id}_fp.glb.json` : `apes/${id}_fp.glb`));
+      const g = await loadModel(loader, asset(packed ? `${a.dir}/${a.id}_fp.glb.json` : `${a.dir}/${a.id}_fp.glb`));
       const R = g.scene.getObjectByName("armR");
       const L = g.scene.getObjectByName("armL");
       if (!R || !L) return null;
@@ -57,7 +57,7 @@ function loadArms(k: number): Promise<Arms | null> {
       }
       return { R, L };
     } catch (e) {
-      console.warn("first-person arms failed", id, e);
+      console.warn("first-person arms failed", a.id, e);
       return null;
     } finally {
       draco.dispose();
@@ -93,6 +93,7 @@ export class ViewModel {
   private sightY = 0.13;
   private fore = new THREE.Vector3(0, 0.06, -0.21);
   private mag: THREE.Object3D | null = null;
+  private magAt: THREE.Vector3 | null = null;
   private magRest = new THREE.Vector3();
   private magScale = 1;
   private kick = 0;
@@ -140,6 +141,7 @@ export class ViewModel {
     this.fore.set(0, (u.foreY as number) ?? 0.03, (u.twoHand as number) || -0.26);
     if (cls === "pistol") this.fore.set(0.0, -0.045, -0.035);
     this.mag = (u.mag as THREE.Object3D | null) ?? null;
+    this.magAt = (u.magAt as THREE.Vector3 | null) ?? null;
     if (this.mag) {
       this.magRest.copy(this.mag.position);
       this.magScale = this.mag.parent?.scale.x ?? 1;
@@ -199,7 +201,7 @@ export class ViewModel {
     const L = this.armL;
     const m = this.mag;
     const fore = this.fore;
-    const magAt = m ? _v.copy(this.magRest).multiplyScalar(this.magScale) : _v.set(0, -0.06, -0.12);
+    const magAt = this.magAt ? _v.copy(this.magAt) : m ? _v.copy(this.magRest).multiplyScalar(this.magScale) : _v.set(0, -0.06, -0.12);
     const down = new THREE.Vector3(magAt.x - 0.04, magAt.y - 0.32, magAt.z + 0.12);
     const pos = new THREE.Vector3().copy(fore);
     let rx = 0, rz = 0;

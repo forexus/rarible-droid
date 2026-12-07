@@ -13,17 +13,21 @@ import { cutMaterial } from "../world/materials";
 import { parachuteModel, podModel, weaponModel, type AnimState } from "./models";
 import { def, RARITY } from "./weapons";
 
+/** every playable character: the three Primal Apes and the five soldiers (same rig, same converter) */
 export const APES = [
-  { id: "camo", name: "Camo", tag: "Jungle sniper in camo fatigues" },
-  { id: "white", name: "Frost", tag: "Spiked blue crest, shades on" },
-  { id: "red", name: "Ember", tag: "Red-furred bruiser with a bone necklace" },
+  { id: "camo", dir: "apes", h: 1.85, name: "Camo", tag: "Jungle sniper" },
+  { id: "white", dir: "apes", h: 1.85, name: "Frost", tag: "Spiked crest, shades on" },
+  { id: "red", dir: "apes", h: 1.85, name: "Ember", tag: "Bone-necklace bruiser" },
+  { id: "red", dir: "soldiers", h: 1.8, name: "Crimson", tag: "Red-camo assault trooper" },
+  { id: "olive", dir: "soldiers", h: 1.8, name: "Ranger", tag: "Olive-drab operator" },
+  { id: "snow", dir: "soldiers", h: 1.8, name: "Arctic", tag: "Snow-camo recon" },
+  { id: "desert", dir: "soldiers", h: 1.8, name: "Dune", tag: "Desert-camo marksman" },
+  { id: "woodland", dir: "soldiers", h: 1.8, name: "Viper", tag: "Woodland-camo point man" },
 ] as const;
-
-/** height of an ape in metres, crest excluded */
-const APE_H = 1.85;
+const NCH = APES.length;
 
 type Tpl = { scene: THREE.Object3D; joints: Record<string, number[]>; radii: Record<string, number>; height: number };
-const TPL: (Tpl | null)[] = [null, null, null];
+const TPL: (Tpl | null)[] = APES.map(() => null);
 
 export function apesReady() {
   return TPL.every((t) => t);
@@ -35,12 +39,12 @@ export function setPlayerApe(k: number) {
   playerApe = k;
 }
 export function apeIndex(id: string, pick?: number) {
-  if (pick !== undefined && pick >= 0 && pick < 3) return pick;
+  if (pick !== undefined && pick >= 0 && pick < NCH) return pick;
   let h = 0;
   for (let i = 0; i < id.length; i++) h = (h * 31 + id.charCodeAt(i)) | 0;
   h = Math.abs(h);
-  if (playerApe >= 0 && playerApe < 3) return [0, 1, 2].filter((k) => k !== playerApe)[h % 2];
-  return h % 3;
+  if (playerApe >= 0 && playerApe < NCH) return APES.map((_, k) => k).filter((k) => k !== playerApe)[h % (NCH - 1)];
+  return h % NCH;
 }
 
 export async function loadApes() {
@@ -51,7 +55,7 @@ export async function loadApes() {
   await Promise.all(
     APES.map(async (a, i) => {
       try {
-        const g = await loadModel(loader, asset(packed ? `apes/${a.id}.glb.json` : `apes/${a.id}.glb`));
+        const g = await loadModel(loader, asset(packed ? `${a.dir}/${a.id}.glb.json` : `${a.dir}/${a.id}.glb`));
         let rig: THREE.Object3D | null = null;
         g.scene.traverse((o) => {
           if (o.userData?.joints) rig = o;
@@ -146,19 +150,20 @@ export type ApeHit = { t: number; head: boolean; part: HitPart; mult: number };
 export const PART_MULT: Record<HitPart, number> = { head: 1, torso: 1, arm: 0.8, leg: 0.75 };
 type Cap = { a: THREE.Vector3; b: THREE.Vector3; r: number; part: HitPart };
 
-const BONE_NAMES = ["hips", "spine", "chest", "neck", "head", "clav_L", "upperarm_L", "forearm_L", "hand_L", "fingers_L", "clav_R", "upperarm_R", "forearm_R", "hand_R", "fingers_R",
+const BONE_NAMES = ["hips", "spine", "chest", "neck", "head", "clav_L", "upperarm_L", "forearm_L", "twist_L", "hand_L", "fingers_L", "fingers2_L", "thumb_L",
+  "clav_R", "upperarm_R", "forearm_R", "twist_R", "hand_R", "fingers_R", "fingers2_R", "thumb_R",
   "thigh_L", "shin_L", "foot_L", "thigh_R", "shin_R", "foot_R"] as const;
 type BoneName = (typeof BONE_NAMES)[number];
 
 /** the weapon and how it is held: points in the weapon's own frame (grip at the origin, muzzle toward -z) */
-export type Held = { obj: THREE.Object3D; fore: THREE.Vector3 | null; mag: THREE.Object3D | null; magRest: THREE.Vector3; butt: THREE.Vector3; sightY: number; muzzleZ: number; pistol: boolean };
+export type Held = { obj: THREE.Object3D; fore: THREE.Vector3 | null; mag: THREE.Object3D | null; magAt: THREE.Vector3 | null; magRest: THREE.Vector3; butt: THREE.Vector3; sightY: number; muzzleZ: number; pistol: boolean };
 
 export function holdInfo(w: THREE.Object3D, cls: string): Held {
   const u = w.userData;
   const fore = u.twoHand ? new THREE.Vector3(0, u.foreY ?? -0.01, u.twoHand) : null;
   const mag = (u.mag as THREE.Object3D | undefined) ?? null;
   return {
-    obj: w, fore, mag, magRest: mag ? mag.position.clone() : new THREE.Vector3(), butt: u.butt ? (u.butt as THREE.Vector3).clone() : new THREE.Vector3(0, 0.05, cls === "pistol" ? 0.05 : 0.22),
+    obj: w, fore, mag, magAt: (u.magAt as THREE.Vector3 | null) ?? null, magRest: mag ? mag.position.clone() : new THREE.Vector3(), butt: u.butt ? (u.butt as THREE.Vector3).clone() : new THREE.Vector3(0, 0.05, cls === "pistol" ? 0.05 : 0.22),
     sightY: u.sightY ?? 0.12, muzzleZ: u.muzzleZ ?? -0.4, pistol: cls === "pistol",
   };
 }
@@ -214,7 +219,7 @@ export class ApeRig {
     this.kind = kind;
     const t = TPL[kind]!;
     this.model = SkeletonUtils.clone(t.scene);
-    this.S = APE_H / t.height;
+    this.S = APES[kind].h / t.height;
     this.R = t.radii;
     for (const [k, v] of Object.entries(t.joints)) this.J[k] = new THREE.Vector3(v[0], v[1], v[2]).multiplyScalar(this.S);
     this.model.scale.setScalar(this.S);
@@ -296,13 +301,44 @@ export class ApeRig {
       orient(B[`hand_${side}`], new THREE.Vector3(sg, 0, 0), new THREE.Vector3(0, -1, 0), this.handBindLocal(side), rq, dir, n);
     }
     if (curl) {
-      const h = B[`hand_${side}`], f = B[`fingers_${side}`];
+      const h = B[`hand_${side}`], f = B[`fingers_${side}`], f2 = B[`fingers2_${side}`], th = B[`thumb_${side}`];
       const hp = wpos(h, new THREE.Vector3()), fp = wpos(f, new THREE.Vector3());
       const fd = fp.sub(hp).normalize();
       const pn = n ? n.clone() : new THREE.Vector3(0, -1, 0);
       const axis = new THREE.Vector3().crossVectors(fd, pn).normalize();
-      if (axis.lengthSq() > 0.5) turn(f, new THREE.Quaternion().setFromAxisAngle(axis, curl));
+      if (axis.lengthSq() > 0.5) {
+        // two knuckles: the fingers wrap round what they hold instead of folding flat at one hinge
+        turn(f, new THREE.Quaternion().setFromAxisAngle(axis, f2 ? curl * 0.52 : curl));
+        if (f2) turn(f2, new THREE.Quaternion().setFromAxisAngle(axis, curl * 0.62));
+        // the thumb closes from the other side, toward the palm
+        if (th) {
+          // rigid with the hand: in the bind pose the thumb points forward, the fingers out, the palm down
+          const sgn = side === "R" ? -1 : 1;
+          turn(th, new THREE.Quaternion().setFromAxisAngle(fd, sgn * Math.min(0.9, curl * 0.55)));
+        }
+      }
     }
+    this.wristTwist(side);
+  }
+
+  /** the lower forearm follows half of the wrist's roll, so a turned hand doesn't pinch the wrist */
+  private wristTwist(side: "L" | "R") {
+    const tw = this.bones[`twist_${side}`], h = this.bones[`hand_${side}`];
+    if (!tw || !h) return;
+    const bh = this.bind[`hand_${side}`]!, bt = this.bind[`twist_${side}`]!;
+    // the hand's rotation away from its bind pose, in the forearm's space
+    const d = _q.copy(h.quaternion).multiply(_q2.copy(bh).invert());
+    const ax = _a.copy(h.position).normalize();
+    // swing-twist: keep the part of d that turns about the forearm axis
+    const p = _b.set(d.x, d.y, d.z);
+    const k = p.dot(ax);
+    _q3.set(ax.x * k, ax.y * k, ax.z * k, d.w);
+    if (_q3.lengthSq() < 1e-8) _q3.identity();
+    _q3.normalize();
+    if (_q3.w < 0) _q3.set(-_q3.x, -_q3.y, -_q3.z, -_q3.w);
+    _q2.identity().slerp(_q3, 0.5);
+    tw.quaternion.copy(_q2).multiply(bt);
+    tw.updateMatrixWorld(true);
   }
 
   /** bind orientation of a hand relative to the rig root (no root rotation) */
@@ -353,8 +389,10 @@ export class ApeRig {
     sm.aim += (s.aim - sm.aim) * (1 - Math.exp(-dt * 18));
     sm.ads += ((s.ads ? 1 : 0) - sm.ads) * (1 - Math.exp(-dt * 10));
     sm.sprint += ((s.sprint && s.speed > 6 && !s.ads && !(s.reload && s.reload > 0) ? 1 : 0) - sm.sprint) * (1 - Math.exp(-dt * 8));
-    sm.vx += ((s.vx ?? 0) - sm.vx) * k;
-    sm.vz += ((s.vz ?? -s.speed) - sm.vz) * k;
+    // the stride follows a calmer velocity than the raw one, so a jittery or networked actor doesn't stutter-step
+    const kv = 1 - Math.exp(-dt * 8);
+    sm.vx += ((s.vx ?? 0) - sm.vx) * kv;
+    sm.vz += ((s.vz ?? -s.speed) - sm.vz) * kv;
     sm.kick = Math.max(0, sm.kick - dt * 9);
     if (s.firing) sm.kick = Math.min(1, sm.kick + dt * 20);
 
@@ -380,7 +418,8 @@ export class ApeRig {
     // ---- hips: drop for crouch / seat, bob with the stride ----
     const hips = B.hips;
     const rest = hips.userData.rest as THREE.Vector3;
-    const bob = sm.air > 0.5 || s.swim ? 0 : Math.abs(Math.cos(p)) * 0.035 * walk - 0.02 * walk;
+    // two smooth rises per stride (no cusp at each footfall), fading out in the air
+    const bob = s.swim ? 0 : ((0.5 + 0.5 * Math.cos(p * 2)) * 0.034 - 0.02) * walk * (1 - sm.air);
     const drop = sm.crouch * 0.36 + sm.sit * 0.42 - bob;
     hips.position.copy(rest);
     hips.position.y -= drop / this.S;
@@ -390,6 +429,8 @@ export class ApeRig {
     const lean = (-mz * 0.12 * walk + sm.sprint * 0.12) * (1 - sm.sit);
     turn(B.spine, new THREE.Quaternion().setFromAxisAngle(this.worldAxis(1, 0, 0), -lean * 0.6 - sm.crouch * 0.25));
     turn(hips, new THREE.Quaternion().setFromAxisAngle(this.worldAxis(0, 1, 0), Math.sin(p) * 0.08 * walk));
+    // the shoulders counter the pelvis, as a walking body does
+    turn(B.chest, new THREE.Quaternion().setFromAxisAngle(this.worldAxis(0, 1, 0), -Math.sin(p) * 0.11 * walk * (1 - sm.sit)));
     // ---- legs ----
     if (sm.dead < 0.5) {
       for (const side of ["L", "R"] as const) {
@@ -401,13 +442,16 @@ export class ApeRig {
           fy = 0.4; fz = J[`foot_${side}`].z - 0.55;
         } else if (s.swim) {
           fy = rest.y * this.S - 0.6 + Math.sin(p * 2 + (sg > 0 ? 0 : Math.PI)) * 0.15; fz = hz + 0.25;
-        } else if (sm.air > 0.5) {
-          fy = 0.28 + (sg > 0 ? 0.1 : 0); fz = J[`foot_${side}`].z - 0.12;
         } else {
           const sw = Math.sin(ph), cw = Math.cos(ph);
-          fx += mx * stride * 0.5 * sw * walk;
-          fz += mz * stride * 0.5 * sw * walk;
-          fy += Math.max(0, cw) * (0.1 + speed * 0.012) * walk;
+          // swing phase: the foot lifts on a smooth arc (no kink as it leaves or meets the ground)
+          const lift = cw > 0 ? cw * cw * (3 - 2 * cw) : 0;
+          const wx = fx + mx * stride * 0.5 * sw * walk, wz = fz + mz * stride * 0.5 * sw * walk;
+          const wy = fy + lift * (0.1 + speed * 0.012) * walk;
+          // jumps and falls blend in and out of the stride instead of snapping
+          const ay = 0.28 + (sg > 0 ? 0.1 : 0), az = J[`foot_${side}`].z - 0.12;
+          const ka = sm.air * sm.air * (3 - 2 * sm.air);
+          fx = wx; fy = wy + (ay - wy) * ka; fz = wz + (az - wz) * ka;
         }
         const t = this.bodyPt(fx, fy, fz);
         const pole = this.bodyPt(hx * 1.2, J[`shin_${side}`].y, -0.8);
@@ -469,7 +513,9 @@ export class ApeRig {
     piv.visible = true;
     const sh = J.upperarm_R;
     // pivot between the shoulders, at shoulder height
-    piv.position.set(0.02, sh.y - sm.crouch * 0.36 - sm.sit * 0.42, sh.z);
+    // the weapon rides the stride a little, like the shoulders carrying it
+    const spd = Math.min(1, Math.hypot(sm.vx, sm.vz) / 2.5) * (1 - sm.ads * 0.7);
+    piv.position.set(0.02 + Math.sin(this.phase) * 0.006 * spd, sh.y - sm.crouch * 0.36 - sm.sit * 0.42 + Math.cos(this.phase * 2) * 0.008 * spd, sh.z);
     const r = s.reload ?? 0;
     const rp = reloadPose(r);
     const w = h.obj;
@@ -492,9 +538,11 @@ export class ApeRig {
     let magW: THREE.Vector3 | null = null;
     if (h.mag) {
       h.mag.visible = rp.magShow > 0;
-      h.mag.position.copy(h.magRest).add(new THREE.Vector3(0, -0.22 * Math.min(1, rp.magOut), 0.04 * Math.min(1, rp.magOut)));
+      const off = new THREE.Vector3(0, -0.22 * Math.min(1, rp.magOut), 0.04 * Math.min(1, rp.magOut));
+      h.mag.position.copy(h.magRest).add(off);
       h.mag.updateMatrixWorld(true);
-      magW = h.mag.getWorldPosition(new THREE.Vector3());
+      // where the magazine itself is (its node sits at the grip origin): that is what the hand goes for
+      magW = h.magAt ? w.localToWorld(h.magAt.clone().add(off)) : h.mag.getWorldPosition(new THREE.Vector3());
     }
     const gq = w.getWorldQuaternion(new THREE.Quaternion());
     const X = new THREE.Vector3(1, 0, 0).applyQuaternion(gq), Y = new THREE.Vector3(0, 1, 0).applyQuaternion(gq), Z = new THREE.Vector3(0, 0, 1).applyQuaternion(gq);
@@ -515,6 +563,16 @@ export class ApeRig {
       else if (rp.hand < 3) tL = at.clone().lerp(belt, Math.sin((rp.hand - 2) * Math.PI * 0.5));
       else if (rp.hand < 4) tL = at;
       else tL = at.clone().lerp(tL ?? at, rp.hand - 4);
+    }
+    if (tL && h.fore && r <= 0 && !h.pistol) {
+      // short arms on a long gun: hold it as far forward as the arm comfortably reaches, not out of reach
+      const shL = wpos(this.bones.upperarm_L, new THREE.Vector3());
+      const reach = (J.forearm_L.distanceTo(J.upperarm_L) + J.hand_L.distanceTo(J.forearm_L)) * 0.95 + J.hand_L.distanceTo(J.fingers_L) * 0.6;
+      let fz = h.fore.z;
+      for (let i = 0; i < 12 && tL.distanceTo(shL) > reach && fz < -0.1; i++) {
+        fz += 0.03;
+        tL = w.localToWorld(new THREE.Vector3(0, h.fore.y - 0.03, fz));
+      }
     }
     if (tL) {
       const dirL = new THREE.Vector3().addScaledVector(X, 0.6).addScaledVector(Y, 0.25).addScaledVector(Z, -0.7);
@@ -555,6 +613,16 @@ export class ApeRig {
       else if (rp.hand < 3) tL = at.clone().lerp(belt, Math.sin((rp.hand - 2) * Math.PI * 0.5));
       else if (rp.hand < 4) tL = at;
       else tL = at.clone().lerp(tL ?? at, rp.hand - 4);
+    }
+    if (tL && h.fore && r <= 0 && !h.pistol) {
+      // short arms on a long gun: hold it as far forward as the arm comfortably reaches, not out of reach
+      const shL = wpos(this.bones.upperarm_L, new THREE.Vector3());
+      const reach = (J.forearm_L.distanceTo(J.upperarm_L) + J.hand_L.distanceTo(J.forearm_L)) * 0.95 + J.hand_L.distanceTo(J.fingers_L) * 0.6;
+      let fz = h.fore.z;
+      for (let i = 0; i < 12 && tL.distanceTo(shL) > reach && fz < -0.1; i++) {
+        fz += 0.03;
+        tL = w.localToWorld(new THREE.Vector3(0, h.fore.y - 0.03, fz));
+      }
     }
     if (tL) {
       const dirL = new THREE.Vector3().addScaledVector(X, 0.6).addScaledVector(Y, 0.25).addScaledVector(Z, -0.7);

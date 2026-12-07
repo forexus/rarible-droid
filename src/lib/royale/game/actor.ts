@@ -2,7 +2,7 @@
 import * as THREE from "three";
 import type { Collision } from "../world/collision";
 import { animateRig, makeDroid, type AnimState, type Rig, setRigWeapon } from "./models";
-import { ApeRig, apeIndex, apesReady, isApe } from "./apes";
+import { APES, ApeRig, apeIndex, apesReady, isApe } from "./apes";
 import type { WeaponItem } from "./weapons";
 
 export type ActorKind = "local" | "remote" | "bot" | "boss";
@@ -105,7 +105,7 @@ export class Actor {
 
   /** swap to another ape (remote players announce theirs) */
   setApe(k: number) {
-    if (!isApe(this.rig) || this.rig.kind === k || k < 0 || k > 2) return;
+    if (!isApe(this.rig) || this.rig.kind === k || k < 0 || k >= APES.length) return;
     const old = this.rig;
     const parent = old.root.parent;
     const tag = this.nameTag;

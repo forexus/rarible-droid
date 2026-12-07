@@ -507,13 +507,11 @@ function cloneGun(c: THREE.Object3D) {
 }
 
 /** the six rifle models (tools/royale/blender_guns.py), and which game weapons use which, at what size */
-const GUN_GLB: Record<string, [string, number]> = {
-  viper: ["rifle3", 0.82], ripper: ["rifle3", 0.86], pdw: ["rifle3", 0.9],
-  ranger: ["rifle4", 0.95], havoc: ["rifle4", 1.0], burst: ["rifle5", 0.92], scar: ["rifle5", 0.97],
-  scout: ["rifle2", 1.08], hunting: ["rifle2", 1.12],
-  bolt: ["rifle1", 1.28], heavy50: ["rifle1", 1.36],
-  brawler: ["rifle6", 1.0], saw: ["rifle6", 1.04],
-};
+/** every weapon has its own model, built in Blender after a real firearm (tools/royale/blender_arsenal.py) */
+const GUN_GLB: Record<string, [string, number]> = Object.fromEntries(
+  ["p9", "handcannon", "machinepistol", "viper", "ripper", "pdw", "ranger", "havoc", "burst", "scar", "pump", "tactical", "double", "drum",
+    "scout", "hunting", "bolt", "heavy50", "brawler", "saw", "minigun", "rocket", "grenadel", "homing", "crossbow"].map((id) => [id, [id, 1]]),
+);
 const gunGltf = new Map<string, THREE.Object3D>();
 let grenadeGltf: THREE.Object3D[] = [];
 export async function loadWeaponModels() {
@@ -604,7 +602,7 @@ function importedGun(id: string, color: string): THREE.Object3D | null {
   if (!src) return null;
   const sc = spec[1];
   const root = src.getObjectByName(spec[0]) ?? src.children[0] ?? src;
-  const info = JSON.parse((root.userData?.gun as string) ?? "{}") as { fore?: number[]; sight?: number; muzzle?: number[]; butt?: number[] };
+  const info = JSON.parse((root.userData?.gun as string) ?? "{}") as { fore?: number[]; sight?: number; muzzle?: number[]; butt?: number[]; mag?: number[] };
   const g = new THREE.Group();
   const obj = root.clone(true);
   obj.position.set(0, 0, 0);
@@ -616,15 +614,15 @@ function importedGun(id: string, color: string): THREE.Object3D | null {
     const m = o as THREE.Mesh;
     if (!m.isMesh) return;
     m.castShadow = true;
-    // baked ambient occlusion lives in the vertex colours (tools/royale/blender_guns.py)
+    // baked ambient occlusion lives in the vertex colours; the steel, polymer, wood and tan come from the model
     const ao = !!m.geometry.getAttribute("color");
     acc.vertexColors = ao;
     const fix = (mm: THREE.Material) => {
       const sm = mm as THREE.MeshStandardMaterial;
       if (sm.name === "accent") return acc;
-      if (sm.name === "polymer") { sm.color.set("#30343b"); sm.roughness = 0.58; sm.metalness = 0.1; }
-      if (sm.name === "metal") { sm.color.set("#8a9099"); sm.roughness = 0.32; sm.metalness = 0.65; }
-      sm.vertexColors = ao;
+      if (sm.name === "lens") { sm.emissive = new THREE.Color("#1f6fd0"); sm.emissiveIntensity = 0.35; }
+      if (sm.name === "steel" || sm.name === "alloy") sm.envMapIntensity = 1.2;
+      sm.vertexColors = ao && sm.name !== "lens";
       return sm;
     };
     m.material = Array.isArray(m.material) ? m.material.map(fix) : fix(m.material);
@@ -634,7 +632,7 @@ function importedGun(id: string, color: string): THREE.Object3D | null {
   const fore = v(info.fore, [0, 0, -0.2]);
   g.userData = {
     sightY: (info.sight ?? 0.14) * sc, muzzleZ: (info.muzzle?.[2] ?? -0.5) * sc, twoHand: fore.z, foreY: fore.y,
-    butt: v(info.butt, [0, 0.06, 0.2]), mag, cls: def(id).cls, scoped: def(id).cls === "dmr" || def(id).cls === "sniper",
+    butt: v(info.butt, [0, 0.06, 0.2]), mag, magAt: info.mag ? v(info.mag) : null, cls: def(id).cls, scoped: def(id).cls === "dmr" || def(id).cls === "sniper",
     imported: true,
   };
   return g;

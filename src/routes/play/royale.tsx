@@ -15,8 +15,13 @@ const GOLD = "#ffc12e";
 const APE_KEY = "primal-royale-ape";
 const APE_PICKS = [
   { name: "Camo", tag: "Jungle sniper", img: "/royale/apes/portrait-camo.webp" },
-  { name: "Frost", tag: "Spiked crest, shades on", img: "/royale/apes/portrait-white.webp" },
-  { name: "Ember", tag: "Bone-necklace bruiser", img: "/royale/apes/portrait-red.webp" },
+  { name: "Frost", tag: "Spiked crest", img: "/royale/apes/portrait-white.webp" },
+  { name: "Ember", tag: "Bone necklace", img: "/royale/apes/portrait-red.webp" },
+  { name: "Crimson", tag: "Red-camo assault", img: "/royale/soldiers/portrait-red.webp" },
+  { name: "Ranger", tag: "Olive operator", img: "/royale/soldiers/portrait-olive.webp" },
+  { name: "Arctic", tag: "Snow recon", img: "/royale/soldiers/portrait-snow.webp" },
+  { name: "Dune", tag: "Desert marksman", img: "/royale/soldiers/portrait-desert.webp" },
+  { name: "Viper", tag: "Woodland point man", img: "/royale/soldiers/portrait-woodland.webp" },
 ];
 const KEYART = { ["--keyart" as string]: "url(/royale/keyart.jpg)" } as React.CSSProperties;
 
@@ -58,7 +63,7 @@ function Page() {
     setProfile(p);
     setName(p.name || me?.name || "Ape");
     try {
-      setApe(Math.max(0, Math.min(2, Number(localStorage.getItem(APE_KEY) ?? 0) || 0)));
+      setApe(Math.max(0, Math.min(7, Number(localStorage.getItem(APE_KEY) ?? 0) || 0)));
     } catch {
       /* storage blocked */
     }
@@ -97,13 +102,13 @@ function Page() {
           </header>
 
           <main className="pr-main">
-            <p className="pr-eyebrow">250 apes · one planet · last ape standing</p>
+            <p className="pr-eyebrow">250 fighters · one planet · last one standing</p>
             <h1 className="pr-title"><b>Primal</b><i>Royale</i></h1>
             <p className="pr-lede">A battle royale on a tiny jungle planet, in your browser. Loot 25 weapons, beat three world bosses, take the tank.</p>
             <div className="pr-card pr-plank pr-rope">
               <div className="pr-field">
-                <span className="pr-label">Choose your ape</span>
-                <div className="pr-apes" role="group" aria-label="Choose your ape">
+                <span className="pr-label">Choose your fighter</span>
+                <div className="pr-apes" role="group" aria-label="Choose your fighter">
                   {APE_PICKS.map((a, i) => (
                     <button key={a.name} type="button" className="pr-ape" aria-pressed={ape === i} onClick={() => pick(i)}>
                       <img src={a.img} alt="" />

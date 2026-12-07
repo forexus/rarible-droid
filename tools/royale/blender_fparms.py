@@ -26,7 +26,7 @@ APE, GUN, OUT, PREV = sys.argv[1:5]
 CFG = {
     "grip": [0.2, -0.22, -0.38],     # grip point in camera space (three.js: x right, y up, -z forward), metres
     "yaw": 0.06,                      # the weapon turns in a little toward the crosshair (preview only; the game sets it)
-    "fore": [0.0, 0.06, -0.21],       # reference rifle's fore-end relative to its grip (glTF, metres)
+    "fore": [0.0, 0.048, -0.257],     # reference rifle's fore-end relative to its grip (glTF, metres): the M4's handguard
     "shR": [0.24, -0.36, 0.0],        # where the shoulders sit relative to the eye (a viewmodel cheat, never seen)
     "shL": [-0.05, -0.36, -0.12],
     "curlR": 88, "curlL": 70,         # finger curl, degrees
@@ -157,8 +157,12 @@ def pose_arm(side, palmC, hand_dir, palmN, pole, curl, Sx=None):
     Sx = up.head.copy() if Sx is None else Sx
     d = W - Sx
     dist = d.length
-    if dist > a + b - 1e-4:
-        print(f"[fp] {side}: target {dist * S:.3f} m beyond reach {(a + b) * S:.3f} m, clamped")
+    if dist > (a + b) * 0.92:
+        # short arms: bring the (never seen) shoulder in until the hand reaches with a relaxed elbow
+        Sx = W - d.normalized() * (a + b) * 0.92
+        print(f"[fp] {side}: shoulder moved {(dist - (a + b) * 0.92) * S:.3f} m toward the hand")
+        d = W - Sx
+        dist = d.length
     dist = min(dist, a + b - 1e-4)
     dn = d.normalized()
     cosA = max(-1, min(1, (a * a + dist * dist - b * b) / (2 * a * dist)))
@@ -176,10 +180,24 @@ def pose_arm(side, palmC, hand_dir, palmN, pole, curl, Sx=None):
     zf = (proj(zu, f) + proj(hz, f)).normalized()     # forearm takes half the wrist twist
     fo.matrix = frame(El, f, zf); upd()
     ha.matrix = frame(fo.tail.copy(), hy, hz); upd()
-    q = Quaternion(hy.cross(hn).normalized(), math.radians(curl))
+    two = f"fingers2_{side}" in pbs
+    q = Quaternion(hy.cross(hn).normalized(), math.radians(curl * (0.6 if two else 1)))
     fy = q @ hy
     fz = q @ hz
     fi.matrix = frame(ha.tail.copy(), fy, fz); upd()
+    f2 = pbs.get(f"fingers2_{side}")
+    if f2:
+        # second knuckle: the finger tips wrap on round the grip
+        q2 = Quaternion(hy.cross(hn).normalized(), math.radians(curl * 0.75))
+        f2.matrix = frame(fi.tail.copy(), q2 @ fy, q2 @ fz); upd()
+    th = pbs.get(f"thumb_{side}")
+    if th:
+        # the thumb closes over the top from the other side
+        sg = -1 if side == "R" else 1
+        qt = Quaternion(hy, math.radians(sg * 38))
+        M = th.matrix.copy()
+        hd = th.head.copy()
+        th.matrix = Matrix.Translation(hd) @ qt.to_matrix().to_4x4() @ Matrix.Translation(-hd) @ M; upd()
     return W
 
 
@@ -191,7 +209,8 @@ pose_arm("L", fore + Vector((-0.012, 0.0, -0.04)) / S, Vector((0.55, 0.8, 0.12))
 bpy.ops.object.mode_set(mode="OBJECT")
 
 # which arm owns each vertex (before the modifiers are applied)
-names = {"R": [f"{n}_R" for n in ("upperarm", "forearm", "hand", "fingers")], "L": [f"{n}_L" for n in ("upperarm", "forearm", "hand", "fingers")]}
+PARTS = ("upperarm", "forearm", "twist", "hand", "fingers", "fingers2", "thumb")
+names = {"R": [f"{n}_R" for n in PARTS], "L": [f"{n}_L" for n in PARTS]}
 gi = {g.name: g.index for g in body.vertex_groups}
 side_of = []
 for v in body.data.vertices:
@@ -247,7 +266,7 @@ root["fp"] = json.dumps({"grip": CFG["grip"], "fore": CFG["fore"]})
 
 # ---- previews from the first-person camera (game scale: arms are now in metres) ----
 bpy.ops.import_scene.gltf(filepath=GUN)
-gun = next(o for o in scene.objects if o.type == "EMPTY" and o.name.startswith("rifle"))
+gun = next(o for o in scene.objects if o.type == "EMPTY" and "gun" in o.keys())
 cam = bpy.data.objects.new("cam", bpy.data.cameras.new("cam"))
 scene.collection.objects.link(cam)
 scene.camera = cam

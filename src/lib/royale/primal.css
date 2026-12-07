@@ -63,13 +63,13 @@
 
 .pr-card { display: grid; gap: 12px; max-width: 540px; padding: 18px 20px 16px; }
 .pr-label { font: 700 11px/1.2 var(--body); letter-spacing: .22em; text-transform: uppercase; color: var(--bone2); }
-.pr-apes { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
-.pr-ape { position: relative; display: grid; grid-template-rows: 1fr auto; gap: 4px; min-width: 0; padding: 8px 6px 9px; cursor: pointer; text-align: center; color: var(--bone);
+.pr-apes { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
+.pr-ape { position: relative; display: grid; grid-template-rows: 1fr auto; gap: 3px; min-width: 0; padding: 6px 4px 7px; cursor: pointer; text-align: center; color: var(--bone);
   background: radial-gradient(90% 70% at 50% 35%, rgba(166,226,46,.16), transparent 70%), linear-gradient(180deg, #1f140b, #150d06); border: 2px solid var(--ink); border-radius: 8px;
   box-shadow: inset 0 0 0 1px rgba(236,223,192,.14); font: inherit; transition: transform .12s, box-shadow .12s; }
-.pr-ape img { width: 100%; height: clamp(84px, 12vh, 132px); object-fit: contain; filter: drop-shadow(0 6px 6px rgba(0,0,0,.55)); transition: transform .2s; }
-.pr-ape b { font: 400 18px/1 var(--head); letter-spacing: .03em; text-shadow: 0 2px 0 var(--ink); }
-.pr-ape small { display: block; font-size: 11px; line-height: 1.3; color: var(--muted); }
+.pr-ape img { width: 100%; height: clamp(58px, 8.4vh, 96px); object-fit: contain; filter: drop-shadow(0 6px 6px rgba(0,0,0,.55)); transition: transform .2s; }
+.pr-ape b { font: 400 15px/1 var(--head); letter-spacing: .03em; text-shadow: 0 2px 0 var(--ink); }
+.pr-ape small { display: block; font-size: 10px; line-height: 1.25; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .pr-ape:hover img { transform: translateY(-3px) scale(1.03); }
 .pr-ape[aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--gold), 0 0 0 2px var(--ink), 0 0 24px rgba(255,193,46,.25);
   background: radial-gradient(90% 70% at 50% 35%, rgba(255,193,46,.24), transparent 70%), linear-gradient(180deg, #3a2414, #1d120a); }
