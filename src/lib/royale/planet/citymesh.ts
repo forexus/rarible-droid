@@ -1,3 +1,4 @@
+import { NIGHT } from "../world/environment";
 // The Blender-built cities (tools/royale/blender_city.py): unique building meshes placed in their own frames,
 // street surfaces bent from each city's tangent plane onto the sphere, and instanced lamps / traffic lights.
 import * as THREE from "three";
