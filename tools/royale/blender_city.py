@@ -1198,7 +1198,7 @@ def build_group(g, ids, coll):
                 mb.box(((ax_ + bx_) / 2, (ay_ + by_) / 2 - 0.09, (az_ + bz_) / 2), (dx_ / Lr, dy_ / Lr, dz_ / Lr), (0, 1, 0), (-dz_ / Lh, 0, dx_ / Lh), Lr, 0.18, wd, "block", (0.5, 0.5, 0.51, 1.0), 3.0)
             tris += sum(len(f) - 2 for f in mb.f)
             to_blender(mb, f"b{i}", coll)
-            p["model"] = f"bld_{g}.glb"
+            p["model"] = f"blk_{g}.glb"
             p["deco"] = []
             continue
         b = Building(i, p)
@@ -1246,9 +1246,9 @@ def build_group(g, ids, coll):
                 mb.box(((ax_ + bx_) / 2, (ay_ + by_) / 2 - 0.09, (az_ + bz_) / 2), (dx_ / Lr, dy_ / Lr, dz_ / Lr), (0, 1, 0), (-dz_ / Lh, 0, dx_ / Lh), Lr, 0.18, wd, "trim", STAIRC, 3.0)
         tris += sum(len(f) - 2 for f in mb.f)
         to_blender(mb, f"b{i}", coll)
-        p["model"] = f"bld_{g}.glb"
+        p["model"] = f"blk_{g}.glb"
         p["deco"] = b.deco
-    path = os.path.join(PUB, f"bld_{g}.glb")
+    path = os.path.join(PUB, f"blk_{g}.glb")
     export(path, coll)
     TRIS[0] += tris
     return f"{g}: {len(ids)} buildings -> {os.path.getsize(path) / 1e6:.2f} MB"

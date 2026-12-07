@@ -141,7 +141,7 @@ function makeMaterials(aniso: number) {
   }
   wornAsphalt(mats.asphalt as THREE.MeshStandardMaterial);
   // the grey blocks the buildings are made of: no texture, lit a little from inside so rooms without windows read
-  const block = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, emissive: "#ffffff", emissiveIntensity: NIGHT.on ? 0.07 : 0.4, side: THREE.DoubleSide });
+  const block = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, metalness: 0, emissive: "#ffffff", emissiveIntensity: NIGHT.on ? 0.06 : 0.2, side: THREE.DoubleSide });
   block.onBeforeCompile = (sh) => {
     sh.fragmentShader = sh.fragmentShader.replace("#include <emissivemap_fragment>", "totalEmissiveRadiance *= vColor.rgb;");
   };

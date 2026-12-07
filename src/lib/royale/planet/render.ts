@@ -664,7 +664,9 @@ export class PlanetParts {
     const mat = planetArchMaterial();
     const buckets = new Map<string, number[]>();
     P.data.parts.forEach((p, i) => {
-      if ((p.kit || p.hidden) && this.modelled.has(i)) return; // drawn by CityMeshes
+      // drawn by CityMeshes: the block model is the collision model itself, so the boxes must not be drawn a second time
+      // on top of it (two coincident surfaces flicker, and this renderer paints windows)
+      if (this.modelled.has(i)) return;
       // bucket by coarse direction so distant groups can be hidden
       const k = `${Math.round(p.d[0] * 12)},${Math.round(p.d[1] * 12)},${Math.round(p.d[2] * 12)}`;
       let b = buckets.get(k);
