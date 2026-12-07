@@ -80,9 +80,11 @@ export class Actor {
   lastSeen = 0;
   color: string;
   scale = 1;
+  /** team in the team modes (-1: everyone for themselves) */
+  team = -1;
   nameTag: THREE.Sprite | null = null;
 
-  constructor(id: string, name: string, kind: ActorKind, color: string, rig?: Rig, ape?: number) {
+  constructor(id: string, name: string, kind: ActorKind, color: string, rig?: Rig | ApeRig, ape?: number) {
     this.id = id;
     this.name = name;
     this.kind = kind;
@@ -154,9 +156,10 @@ export class Actor {
     if (!this.alive || this.inPlane) return null;
     if (isApe(this.rig) && this.rig.root.visible && this.rig.body.visible) {
       // quick reject with a bounding sphere, then the posed limbs
-      const cx = o.x - this.pos.x, cy = o.y - (this.pos.y + 0.95), cz = o.z - this.pos.z;
+      const sc = this.scale;
+      const cx = o.x - this.pos.x, cy = o.y - (this.pos.y + 0.95 * sc), cz = o.z - this.pos.z;
       const b0 = cx * d.x + cy * d.y + cz * d.z;
-      if (b0 * b0 - (cx * cx + cy * cy + cz * cz - 1.4) < 0) return null;
+      if (b0 * b0 - (cx * cx + cy * cy + cz * cz - 1.4 * sc * sc) < 0) return null;
       return this.rig.rayHit(o, d, max);
     }
     const s = this.scale;

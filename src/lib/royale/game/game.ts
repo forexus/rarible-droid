@@ -25,6 +25,7 @@ import { Audio } from "./audio";
 import { Effects, projectileMesh, type Projectile } from "./effects";
 import { Hud, type HudState } from "./hud";
 import { itemName, Loot, type GroundItem, type Item } from "./loot";
+import { BOSS_KIND, bossReady } from "./apes";
 import { bossRig, loadCarModels, loadWeaponModels, podModel } from "./models";
 
 installCurvature();
@@ -51,6 +52,8 @@ export type RoyaleOptions = {
   planet?: boolean;
   /** which Primal Ape the player picked (0 camo, 1 frost, 2 ember); random if unset */
   ape?: number;
+  /** "annihilation": five teams of fifty fight for the districts (planet only) */
+  mode?: "royale" | "annihilation";
 };
 export type RoyaleHandle = { dispose(): void; roomCode(): string };
 
@@ -386,7 +389,7 @@ export class Game {
     }
     for (const b of this.world.bosses) {
       const id = "boss_" + b.id;
-      const a = new Actor(id, b.name, "boss", "#333", bossRig(b.style));
+      const a = new Actor(id, b.name, "boss", "#333", bossReady() ? new ApeRig(BOSS_KIND) : bossRig(b.style));
       a.maxHp = a.hp = b.hp;
       a.maxShield = a.shield = 0;
       a.pos.set(b.x, b.y, b.z);
@@ -529,7 +532,7 @@ export class Game {
         let a = this.actors.get(id);
         if (!a) {
           const boss = this.world.bosses.find((b) => "boss_" + b.id === id);
-          a = boss ? new Actor(id, boss.name, "boss", "#333", bossRig(boss.style)) : new Actor(id, names[id] ?? "Bot", "bot", BOT_COLORS[parseInt(id.slice(1)) % BOT_COLORS.length] ?? "#fff");
+          a = boss ? new Actor(id, boss.name, "boss", "#333", bossReady() ? new ApeRig(BOSS_KIND) : bossRig(boss.style)) : new Actor(id, names[id] ?? "Bot", "bot", BOT_COLORS[parseInt(id.slice(1)) % BOT_COLORS.length] ?? "#fff");
           if (boss) a.maxHp = boss.hp;
           this.fromNet([s[1], s[2], s[3]], a.pos);
           a.target.copy(a.pos);
@@ -585,6 +588,7 @@ export class Game {
   // damage & deaths
   /** called by whoever detected the hit */
   dealDamage(target: Actor, amount: number, head: boolean, by: Actor | null, weapon: string) {
+    if (by && by !== target && by.team >= 0 && by.team === target.team) return;
     if (!target.alive || amount <= 0) return;
     if (by === this.me) {
       const shieldHit = target.shield > 0;
@@ -603,6 +607,8 @@ export class Game {
 
   applyDamage(a: Actor, amount: number, head: boolean, byId: string, weapon: string) {
     if (!a.alive) return;
+    const src = this.actors.get(byId);
+    if (src && src !== a && src.team >= 0 && src.team === a.team) return;   // no friendly fire
     void head;
     let left = amount;
     if (a.shield > 0) {
@@ -626,7 +632,8 @@ export class Game {
       a.alive = false;
       a.lastSeen = performance.now();
       this.net.send("kill", { t: a.id, by: byId, w: weapon, n: a.name, bn: by?.name ?? "the storm", boss: a.kind === "boss" }, "all");
-      this.dropInventory(a);
+      if (!this.teamMode || a === this.me) this.dropInventory(a);
+      this.onActorDeath(a);
     }
   }
 
@@ -679,8 +686,14 @@ export class Game {
     if (d.boss && a) this.effects.explosion(a.pos.clone().add(new THREE.Vector3(0, 3, 0)), 8);
   }
 
+  /** hook: somebody died (the team modes count tickets and bring them back) */
+  onActorDeath(_a: Actor) {}
+  /** team modes: no last-one-standing win */
+  teamMode = false;
+
   onMyDeath(by: string) {
     if (this.me.vehicle) this.exitVehicle();
+    if (this.teamMode) return;
     this.deadAt = this.t;
     this.place = this.countAlive() + 1;
     this.finish(false, `Eliminated by ${by}`);
@@ -1100,8 +1113,17 @@ export class Game {
     return best;
   }
 
+  /** mode- or map-specific things to use with E (hoists, ziplines): overridden by the planet game */
+  extraInteract(): { prompt: string; use: () => void } | null {
+    return null;
+  }
+
   interact(viaF = false) {
     const it = this.interactable();
+    if (!it || it.kind === "door") {
+      const x = !viaF && !this.me.vehicle ? this.extraInteract() : null;
+      if (x) return x.use();
+    }
     if (!it) return;
     if (it.kind === "vehicle") return this.enterVehicle(it.v);
     if (viaF) return;
@@ -1850,7 +1872,7 @@ export class Game {
     }
     this.autoPickup();
     // victory
-    if (!this.ended && this.countAlive() <= 1 && me.alive && this.t > 5 && (this.bots.size > 0 || this.net.peers().length > 0 || !this.net.isHost())) {
+    if (!this.ended && !this.teamMode && this.countAlive() <= 1 && me.alive && this.t > 5 && (this.bots.size > 0 || this.net.peers().length > 0 || !this.net.isHost())) {
       if (this.net.isHost() || this.countAlive() <= 1) this.finish(true, "Last droid standing");
     }
   }
@@ -2256,14 +2278,14 @@ export class Game {
     const st: HudState = {
       hp: me.hp, shield: me.shield, slots: this.slots, slot: this.slot, ammo: this.ammo, cons: this.cons,
       alive: this.aliveCount, kills: me.kills, damage: this.damageDealt, level: lv.level, xpInto: lv.into, xpNeed: lv.need,
-      zoneLabel: !live ? "" : this.zone.shrinking ? "Storm closing" : "Storm closes",
+      zoneLabel: !live || this.teamMode ? "" : this.zone.shrinking ? "Storm closing" : "Storm closes",
       zoneTime: this.zone.timeLeft,
       inStorm: live && this.zone.outside(me.pos.x, me.pos.z) && !me.sky && !me.inPlane,
       reloading: this.reloadT, spread: wpn ? (this.ads ? wpn.adsSpread : wpn.spread) + this.recoil * 0.6 + (me.onGround ? 0 : 2) : 1,
       scoped: this.scoped() && me.alive,
       vehicle: v ? { name: v.cfg.name, hp: v.hp, max: v.cfg.hp, speed: Math.abs(v.speed), weapon: v.type === "tank" ? "LMB CANNON · RMB MG" : v.type === "apache" ? "LMB CHAIN GUN · RMB ROCKETS" : v.cfg.kind === "air" ? "SPACE UP · C DOWN" : undefined } : null,
       heal: this.heal ? { name: CONSUMABLES[this.heal.c].name, t: this.heal.t, max: this.heal.max } : null,
-      mode: this.net.mode === "online" ? "Squad lobby" : "Solo", place, yaw: me.yaw, fps: this.fps, ping: this.net.mode === "online" ? 60 : 0,
+      mode: this.teamMode ? "Total Annihilation" : this.net.mode === "online" ? "Squad lobby" : "Solo", place, yaw: me.yaw, fps: this.fps, ping: this.net.mode === "online" ? 60 : 0,
     };
     this.hud.update(st);
     // centre banners
@@ -2302,7 +2324,11 @@ export class Game {
           prompt = `${key("E")} Pick up <b style="color:${it.g.item.t === "w" ? RARITY[it.g.item.w.rarity].color : "#fff"}">${itemName(it.g.item)}</b>`;
         } else if (it?.kind === "chest") prompt = `${key("E")} Open ${this.loot.chests[it.i].ammo ? "ammo box" : "chest"}`;
         else if (it?.kind === "vehicle") prompt = it.v.locked ? `${key("F")} ${it.v.cfg.name} · <b style="color:#ffb21c">${this.cons.keycard > 0 ? "use keycard" : "keycard required"}</b>` : `${key("F")} Drive ${it.v.cfg.name}`;
-        else if (it?.kind === "door") prompt = `${key("E")} ${this.cons.keycard > 0 ? "Swipe keycard" : "Keycard required"} · Gorge Bunker`;
+        else if (it?.kind === "door") prompt = `${key("E")} ${this.cons.keycard > 0 ? "Swipe keycard" : "Keycard required"} · Command Bunker`;
+        if (!it) {
+          const x = this.extraInteract();
+          if (x) prompt = `${key("E")} ${x.prompt}`;
+        }
       }
     }
     this.hud.prompt(prompt);

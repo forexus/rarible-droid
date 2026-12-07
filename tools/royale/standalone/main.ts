@@ -44,12 +44,14 @@ pickApe(ape);
 botsIn.addEventListener("input", () => (botsOut.textContent = botsIn.value));
 
 const tips = [
-  ["Keycards", "Each world boss drops a Primal Keycard. It opens the Gorge Bunker, the Apache or a tank."],
+  ["Keycards", "Warhead, the mech, guards a different district every match. Its Primal Keycard opens the Command Bunker, the Apache or a tank."],
+  ["Hoists and ziplines", "Every tower has a hoist on its front. From the roof, cables run down to the lower roofs."],
+  ["Total Annihilation", "Hold more districts than your rivals and they bleed tickets. A team at zero is out."],
   ["Weapon crates", "Carved crates lashed with rope and bone hold the loot. A golden glow means nobody has opened it yet."],
   ["Headshots count", "Hits land where they land: heads take the full multiplier, arms and legs take less."],
-  ["Primaltador", "The fastest car on the planet. Look for it near the sports spots in Primal City."],
+  ["Primaltador", "The fastest car on the planet. Look for it parked in City Center."],
   ["Storm", "The purple wall shrinks every few minutes. Grab a vehicle if you're far out."],
-  ["Banana groves", "Banana trees grow all over the jungle. Their broad leaves hide you, but they won't stop a bullet."],
+  ["Helicopters", "They stand on the Airfield apron. One more waits at the Resort, the Base and the Command Center."],
 ];
 let tipI = 0;
 function showTip() {
@@ -58,7 +60,7 @@ function showTip() {
   tipI = (tipI + 1) % tips.length;
 }
 
-async function play() {
+async function play(mode: "royale" | "annihilation" = "royale") {
   const name = (nameIn.value || "Ape").trim().slice(0, 16);
   const p = loadProfile();
   p.name = name;
@@ -76,7 +78,8 @@ async function play() {
       online: false,
       name,
       ape,
-      bots: +botsIn.value,
+      bots: mode === "annihilation" ? 249 : +botsIn.value,
+      mode,
       onProgress: (v, l) => {
         bar.style.width = `${Math.max(3, v * 100)}%`;
         pct.textContent = `${Math.round(v * 100)}%`;
@@ -130,5 +133,6 @@ function leave() {
 }
 
 $("play").addEventListener("click", () => void play());
+$("ta").addEventListener("click", () => void play("annihilation"));
 $("planet").addEventListener("click", () => void explore());
 $("leave").addEventListener("click", () => leave());

@@ -62,6 +62,8 @@ export class BotBrain {
   private reloadT = 0;
   private healT = 0;
   heals = 2;
+  /** team modes: the place this bot is ordered to (it still fights and loots on the way) */
+  objective: THREE.Vector3 | null = null;
   private lootId: string | null = null;
   private chestIdx = -1;
   private giveUp = 0;
@@ -376,7 +378,7 @@ export class BotBrain {
     let best: Actor | null = null;
     let bestScore = Infinity;
     for (const o of api.combatants()) {
-      if (o === a || !o.alive || o.sky || o.inPlane) continue;
+      if (o === a || !o.alive || o.sky || o.inPlane || (a.team >= 0 && o.team === a.team)) continue;
       const d = o.pos.distanceTo(a.pos);
       if (d > sight && o !== this.attacker) continue;
       if (d > 400) continue;
@@ -478,6 +480,14 @@ export class BotBrain {
       }
     }
     // roam to a POI inside the next circle
+    if (this.objective && Math.hypot(this.objective.x - a.pos.x, this.objective.z - a.pos.z) > 22) {
+      if (this.state !== "roam" || Math.hypot(this.goal.x - this.objective.x, this.goal.z - this.objective.z) > 26) {
+        const ang = this.r() * 6.28, rr = this.r() * 16;
+        this.goal.set(this.objective.x + Math.cos(ang) * rr, 0, this.objective.z + Math.sin(ang) * rr);
+      }
+      this.state = "roam";
+      return;
+    }
     if (this.state !== "roam" || Math.hypot(this.goal.x - a.pos.x, this.goal.z - a.pos.z) < 8) {
       const inside = api.pois.filter((p) => Math.hypot(p.x - z.next.x, p.z - z.next.z) < z.next.r * 0.9);
       const list = inside.length ? inside : api.pois;

@@ -154,6 +154,7 @@ function makeMaterials(aniso: number) {
   // streets sit a few cm above the flat city pad: a depth bias keeps them on top at any distance
   for (const k of ["asphalt", "paver", "curb", "grass"]) Object.assign(mats[k], { polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -40 });
   Object.assign(mats.paint, { polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -60 });
+  for (const k of Object.keys(mats)) if (!mats[k].name) mats[k].name = k;
   return mats;
 }
 

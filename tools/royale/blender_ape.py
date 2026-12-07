@@ -33,7 +33,12 @@ TEX = int(argv[4]) if len(argv) > 4 else 2048
 BAKE = os.environ.get("APE_BAKE", "1") == "1"
 SMOOTH = int(os.environ.get("APE_SMOOTH", "4"))
 
-bpy.ops.wm.read_factory_settings(use_empty=True)
+if os.environ.get("RIG_KEEP_FILE"):
+    # inside someone's open Blender: work in a scene of our own and leave theirs alone
+    _sc = bpy.data.scenes.new(os.environ["RIG_KEEP_FILE"])
+    bpy.context.window.scene = _sc
+else:
+    bpy.ops.wm.read_factory_settings(use_empty=True)
 bpy.ops.wm.obj_import(filepath=SRC)
 hi = [o for o in bpy.context.scene.objects if o.type == "MESH"][0]
 hi.name = "high"
@@ -323,13 +328,20 @@ def weights(P, edges=None):
     W /= W.sum(1, keepdims=True)
     # relax the weights over the surface: joints bend as a smooth band instead of a crease
     if edges is not None and len(edges):
-        import scipy.sparse as sp
         n = len(P)
-        A = sp.coo_matrix((np.ones(len(edges) * 2, np.float32), (np.r_[edges[:, 0], edges[:, 1]], np.r_[edges[:, 1], edges[:, 0]])), shape=(n, n)).tocsr()
-        deg = np.maximum(1, np.asarray(A.sum(1)).ravel())[:, None]
+        e0, e1 = edges[:, 0], edges[:, 1]
+        deg = np.maximum(1, np.bincount(np.r_[e0, e1], minlength=n))[:, None].astype(np.float32)
+
+        def nsum(X):
+            # sum over mesh neighbours (numpy only: Blender's own Python has no scipy)
+            out = np.zeros_like(X)
+            np.add.at(out, e0, X[e1])
+            np.add.at(out, e1, X[e0])
+            return out
+
         hand_zone = np.abs(px) > wristX - 0.02
         for _ in range(SMOOTH):
-            Wn = 0.5 * W + 0.5 * (A @ W) / deg
+            Wn = 0.5 * W + 0.5 * nsum(W) / deg
             # fingers and thumbs stay crisp: a blurred knuckle drags the whole hand
             Wn[hand_zone] = 0.8 * W[hand_zone] + 0.2 * Wn[hand_zone]
             W = np.where(allow | (W > 0), Wn, 0)

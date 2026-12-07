@@ -1142,17 +1142,21 @@ def make_materials():
     return mats
 
 
-if __name__ == "__main__":
-    t0 = time.time()
-    bpy.ops.wm.read_factory_settings(use_empty=True)
-    MATERIALS = make_materials()
-    coll = bpy.context.scene.collection
-    only = set(sys.argv[1:])
+# ------------------------------------------------------------------------------------------------
+# the build, as a list of steps: one per building group, per city street mesh and per country road file.
+# From the command line they run one after the other; inside a running Blender (start_queue) a timer runs
+# one step per tick, so the interface stays alive and a long build is never one blocking call.
+MATERIALS = None
+TRIS = [0]
+
+
+def part_groups():
     groups = {}
+    cities = [c["poi"] for c in P.get("citymesh", [])]
     for i, p in enumerate(P["parts"]):
         if "style" not in p or "w" not in p:
             continue
-        g = p.get("poi") if p.get("poi") in [c["poi"] for c in P.get("citymesh", [])] else "rural"
+        g = p.get("poi") if p.get("poi") in cities else "rural"
         if g != "rural":  # split each city into quadrants: smaller files that stream in one by one
             cm = next(c for c in P["citymesh"] if c["poi"] == g)
             cd = np.array(cm["d"])
@@ -1164,91 +1168,194 @@ if __name__ == "__main__":
         else:
             g = f"rural{int((math.atan2(p['d'][0], p['d'][2]) + math.pi) / (2 * math.pi) * 6) % 6}"
         groups.setdefault(g, []).append(i)
+    return groups
+
+
+def build_group(g, ids, coll):
     tris = 0
-    for g, ids in groups.items():
+    for i in ids:
+        p = P["parts"][i]
+        b = Building(i, p)
+        mb = b.build()
+        b.interior()
+        r_ = int(p.get("rot") or 0) % 4
+        if r_:
+            # the collision model is built turned by quarter turns: the drawn building follows it
+            mb.v = [(*rot_xz(x_, z_, r_)[:1], y_, rot_xz(x_, z_, r_)[1]) for x_, y_, z_ in mb.v]
+            for dc in b.deco:
+                dc[0], dc[2] = rot_xz(dc[0], dc[2], r_)
+                if r_ % 2:
+                    dc[3], dc[5] = dc[5], dc[3]
+        # floors: every slab of the collision model is real geometry, boards on top and a white ceiling underneath
+        FLOORC, STAIRC = (0.62, 0.61, 0.58, 1.0), (0.56, 0.55, 0.53, 1.0)
+        bare = p.get("style") in ("warehouse", "rustic", "military", "station") or p["kind"] in ("barn", "hangar", "warehouse", "factory", "watch", "hut", "shack")
+        frng = random.Random(p.get("seed", i) + 11)
+        boards = lin(frng.choice(["#ffffff", "#e8d8c0", "#c9b090", "#f0e0c8", "#b89878"]))
+        for bx in p.get("boxes", []):
+            if bx[4] <= 0.7 and bx[3] > 0.25 and bx[5] > 0.25:
+                c3, X, Y, Z = (bx[0], bx[1], bx[2]), (1, 0, 0), (0, 1, 0), (0, 0, 1)
+                slab = min(bx[3], bx[5]) > 1.6 and bx[4] <= 0.35
+                roof = bx[1] + bx[4] / 2 >= p["top"] - 0.05 and not p.get("gable")
+                if not slab or bare or roof:
+                    mb.box(c3, X, Y, Z, bx[3], bx[4], bx[5], "trim", FLOORC, 3.0, skip=("-y",) if slab and not bare else ())
+                else:
+                    shopf = p["kind"] == "shop" and abs(bx[1] + bx[4] / 2 - p["base"]) < 0.05
+                    mb.box(c3, X, Y, Z, bx[3], bx[4], bx[5], "tile" if shopf else "plank", (0.9, 0.9, 0.88, 1.0) if shopf else boards, 2.4, skip=("-y", "+x", "-x", "+z", "-z"))
+                    mb.box(c3, X, Y, Z, bx[3], bx[4], bx[5], "trim", FLOORC, 3.0, skip=("-y", "+y"))
+                if slab and not bare:
+                    mb.box(c3, X, Y, Z, bx[3], bx[4], bx[5], "plaster", (0.95, 0.95, 0.93, 1.0), 2.0, skip=("+y", "+x", "-x", "+z", "-z"))
+        steps = set(p.get("steps") or [])
+        for ri, rp in enumerate(p.get("ramps", [])):
+            ax_, ay_, az_, bx_, by_, bz_, wd = rp[:7]
+            dx_, dy_, dz_ = bx_ - ax_, by_ - ay_, bz_ - az_
+            Lr = math.sqrt(dx_ * dx_ + dy_ * dy_ + dz_ * dz_)
+            Lh = math.hypot(dx_, dz_)
+            if Lr < 0.3 or Lh < 0.05:
+                continue
+            if ri in steps:
+                stairs(mb, rp, (0.6, 0.59, 0.57, 1.0), outdoor=True)
+            elif ri < p.get("floors", 0) and wd < 2.5:
+                stairs(mb, rp, STAIRC)
+            else:
+                mb.box(((ax_ + bx_) / 2, (ay_ + by_) / 2 - 0.09, (az_ + bz_) / 2), (dx_ / Lr, dy_ / Lr, dz_ / Lr), (0, 1, 0), (-dz_ / Lh, 0, dx_ / Lh), Lr, 0.18, wd, "trim", STAIRC, 3.0)
+        tris += sum(len(f) - 2 for f in mb.f)
+        to_blender(mb, f"b{i}", coll)
+        p["model"] = f"bld_{g}.glb"
+        p["deco"] = b.deco
+    path = os.path.join(PUB, f"bld_{g}.glb")
+    export(path, coll)
+    TRIS[0] += tris
+    return f"{g}: {len(ids)} buildings -> {os.path.getsize(path) / 1e6:.2f} MB"
+
+
+MESH_CACHE = os.path.join(ROOT, "out", "mesh")
+
+
+def street_tiles(js, key):
+    """street surface tiles of one chart; meshed with shapely + earcut, or read from the cache when those are not
+    installed (a stock Blender): STREETS_DUMP=1 writes the cache"""
+    import pickle, gzip
+    f = os.path.join(MESH_CACHE, key + ".pkl.gz")
+    if os.path.exists(f) and not os.environ.get("STREETS_DUMP"):
+        out = {}
+        for k, d in pickle.load(gzip.open(f, "rb")).items():
+            mb = MB()
+            mb.v, mb.f, mb.uv, mb.col, mb.mat = d
+            out[k] = mb
+        return out
+    tiles = streets_mesh(js() if callable(js) else js)
+    if os.environ.get("STREETS_DUMP"):
+        os.makedirs(MESH_CACHE, exist_ok=True)
+        pickle.dump({k: (mb.v, mb.f, mb.uv, mb.col, mb.mat) for k, mb in tiles.items() if mb.f}, gzip.open(f, "wb", 6), protocol=4)
+    return tiles
+
+
+def steps(only=()):
+    only = set(only)
+    out = []
+    for g, ids in part_groups().items():
         if only and g not in only and "all" not in only:
             continue
-        for i in ids:
-            p = P["parts"][i]
-            b = Building(i, p)
-            mb = b.build()
-            b.interior()
-            r_ = int(p.get("rot") or 0) % 4
-            if r_:
-                # the collision model is built turned by quarter turns: the drawn building follows it
-                mb.v = [(*rot_xz(x_, z_, r_)[:1], y_, rot_xz(x_, z_, r_)[1]) for x_, y_, z_ in mb.v]
-                for dc in b.deco:
-                    dc[0], dc[2] = rot_xz(dc[0], dc[2], r_)
-                    if r_ % 2:
-                        dc[3], dc[5] = dc[5], dc[3]
-            # floors: every slab of the collision model is real geometry, boards on top and a white ceiling underneath
-            FLOORC, STAIRC = (0.62, 0.61, 0.58, 1.0), (0.56, 0.55, 0.53, 1.0)
-            bare = p.get("style") in ("warehouse", "rustic", "military", "station") or p["kind"] in ("barn", "hangar", "warehouse", "factory", "watch", "hut", "shack")
-            frng = random.Random(p.get("seed", i) + 11)
-            boards = lin(frng.choice(["#ffffff", "#e8d8c0", "#c9b090", "#f0e0c8", "#b89878"]))
-            for bx in p.get("boxes", []):
-                if bx[4] <= 0.7 and bx[3] > 0.25 and bx[5] > 0.25:
-                    c3, X, Y, Z = (bx[0], bx[1], bx[2]), (1, 0, 0), (0, 1, 0), (0, 0, 1)
-                    slab = min(bx[3], bx[5]) > 1.6 and bx[4] <= 0.35
-                    roof = bx[1] + bx[4] / 2 >= p["top"] - 0.05 and not p.get("gable")
-                    if not slab or bare or roof:
-                        mb.box(c3, X, Y, Z, bx[3], bx[4], bx[5], "trim", FLOORC, 3.0, skip=("-y",) if slab and not bare else ())
-                    else:
-                        shopf = p["kind"] == "shop" and abs(bx[1] + bx[4] / 2 - p["base"]) < 0.05
-                        mb.box(c3, X, Y, Z, bx[3], bx[4], bx[5], "tile" if shopf else "plank", (0.9, 0.9, 0.88, 1.0) if shopf else boards, 2.4, skip=("-y", "+x", "-x", "+z", "-z"))
-                        mb.box(c3, X, Y, Z, bx[3], bx[4], bx[5], "trim", FLOORC, 3.0, skip=("-y", "+y"))
-                    if slab and not bare:
-                        mb.box(c3, X, Y, Z, bx[3], bx[4], bx[5], "plaster", (0.95, 0.95, 0.93, 1.0), 2.0, skip=("+y", "+x", "-x", "+z", "-z"))
-            steps = set(p.get("steps") or [])
-            for ri, rp in enumerate(p.get("ramps", [])):
-                ax_, ay_, az_, bx_, by_, bz_, wd = rp[:7]
-                dx_, dy_, dz_ = bx_ - ax_, by_ - ay_, bz_ - az_
-                Lr = math.sqrt(dx_ * dx_ + dy_ * dy_ + dz_ * dz_)
-                Lh = math.hypot(dx_, dz_)
-                if Lr < 0.3 or Lh < 0.05:
-                    continue
-                if ri in steps:
-                    stairs(mb, rp, (0.6, 0.59, 0.57, 1.0), outdoor=True)
-                elif ri < p.get("floors", 0) and wd < 2.5:
-                    stairs(mb, rp, STAIRC)
-                else:
-                    mb.box(((ax_ + bx_) / 2, (ay_ + by_) / 2 - 0.09, (az_ + bz_) / 2), (dx_ / Lr, dy_ / Lr, dz_ / Lr), (0, 1, 0), (-dz_ / Lh, 0, dx_ / Lh), Lr, 0.18, wd, "trim", STAIRC, 3.0)
-            tris += sum(len(f) - 2 for f in mb.f)
-            to_blender(mb, f"b{i}", coll)
-            p["model"] = f"bld_{g}.glb"
-            p["deco"] = b.deco
-        path = os.path.join(PUB, f"bld_{g}.glb")
-        export(path, coll)
-        print(f"  {g}: {len(ids)} buildings -> {os.path.getsize(path) / 1e6:.2f} MB")
-    print(f"  buildings: {tris} triangles, {time.time() - t0:.0f}s")
-    # streets
+        out.append(("bld", g, ids))
     for cm in P.get("citymesh", []):
-        js = json.load(open(os.path.join(ROOT, "out", f"{cm['poi']}_streets.json")))
-        tiles = streets_mesh(js)
-        for (tx, tz), mb in tiles.items():
-            to_blender(mb, f"s_{tx}_{tz}", coll)
-        path = os.path.join(PUB, cm["streets"])
-        export(path, coll, quant=16)
-        print(f"  {cm['poi']} streets -> {os.path.getsize(path) / 1e6:.2f} MB")
-    # country road charts, a few per file
+        out.append(("streets", cm))
     byfile = {}
     for rm in P.get("roadmesh", []):
         byfile.setdefault(rm["file"], []).append(rm)
     for fname, rms in byfile.items():
         if only and "roads" not in only and "all" not in only:
             continue
+        out.append(("roads", fname, rms))
+    out.append(("props",))
+    out.append(("write",))
+    return out
+
+
+def run_step(st, coll):
+    if st[0] == "bld":
+        return build_group(st[1], st[2], coll)
+    if st[0] == "streets":
+        cm = st[1]
+        js = lambda: json.load(open(os.path.join(ROOT, "out", f"{cm['poi']}_streets.json")))
+        for (tx, tz), mb in street_tiles(js, cm["poi"]).items():
+            if mb.f:
+                to_blender(mb, f"s_{tx}_{tz}", coll)
+        path = os.path.join(PUB, cm["streets"])
+        export(path, coll, quant=16)
+        return f"{cm['poi']} streets -> {os.path.getsize(path) / 1e6:.2f} MB"
+    if st[0] == "roads":
+        fname, rms = st[1], st[2]
         for rm in rms:
-            js = json.load(open(os.path.join(ROOT, "out", f"rural_{rm['chart']}.json")))
-            for (tx, tz), mb in streets_mesh(js).items():
+            js = lambda rm=rm: json.load(open(os.path.join(ROOT, "out", f"rural_{rm['chart']}.json")))
+            for (tx, tz), mb in street_tiles(js, f"rural_{rm['chart']}").items():
                 if mb.f:
                     to_blender(mb, f"c{rm['chart']}_{tx}_{tz}", coll)
         path = os.path.join(PUB, fname)
         export(path, coll, quant=16)
-        print(f"  {fname}: {len(rms)} charts -> {os.path.getsize(path) / 1e6:.2f} MB")
-    for name, mb in props_meshes().items():
-        to_blender(mb, name, coll)
-    export(os.path.join(PUB, "props.glb"), coll)
-    P["build"] = int(time.time())
-    with open(os.path.join(PUB, "planet.json"), "w") as f:
-        json.dump(P, f, separators=(",", ":"))
+        return f"{fname}: {len(rms)} charts -> {os.path.getsize(path) / 1e6:.2f} MB"
+    if st[0] == "props":
+        for name, mb in props_meshes().items():
+            to_blender(mb, name, coll)
+        export(os.path.join(PUB, "props.glb"), coll)
+        return "props"
+    if st[0] == "write":
+        P["build"] = int(time.time())
+        with open(os.path.join(PUB, "planet.json"), "w") as f:
+            json.dump(P, f, separators=(",", ":"))
+        return "planet.json written"
+
+
+def start_queue(only=(), scene_name="Primal City"):
+    """build inside the running Blender: a new scene, one step per timer tick, progress in out/progress.json"""
+    global MATERIALS
+    sc = bpy.data.scenes.get(scene_name) or bpy.data.scenes.new(scene_name)
+    win = bpy.context.window or bpy.data.window_managers[0].windows[0]
+    win.scene = sc
+    MATERIALS = make_materials()
+    todo = steps(only)
+    state = dict(total=len(todo), done=0, log=[], t0=time.time(), finished=False, error=None)
+    prog = os.path.join(ROOT, "out", "progress.json")
+
+    def tick():
+        if not todo:
+            state["finished"] = True
+            json.dump(state, open(prog, "w"))
+            return None
+        st = todo.pop(0)
+        try:
+            w = bpy.context.window or bpy.data.window_managers[0].windows[0]
+            if w.scene != sc:
+                w.scene = sc
+            with bpy.context.temp_override(window=w):
+                msg = run_step(st, sc.collection)
+            state["log"].append(f"{time.time() - state['t0']:.0f}s {msg}")
+        except Exception as e:
+            import traceback
+            state["error"] = traceback.format_exc()[-1500:]
+            state["log"].append(f"FAILED {st[0]} {st[1] if len(st) > 1 and isinstance(st[1], str) else ''}: {e}")
+        state["done"] += 1
+        json.dump(state, open(prog, "w"))
+        return 0.2
+
+    json.dump(state, open(prog, "w"))
+    bpy.app.timers.register(tick, first_interval=0.5)
+    return len(todo)
+
+
+if __name__ == "__main__":
+    t0 = time.time()
+    if os.environ.get("STREETS_DUMP"):
+        # only the street surfaces, into the cache (no Blender objects needed)
+        for cm in P.get("citymesh", []):
+            street_tiles(json.load(open(os.path.join(ROOT, "out", f"{cm['poi']}_streets.json"))), cm["poi"])
+        for rm in P.get("roadmesh", []):
+            street_tiles(json.load(open(os.path.join(ROOT, "out", f"rural_{rm['chart']}.json"))), f"rural_{rm['chart']}")
+        print(f"street meshes cached in {time.time() - t0:.0f}s")
+        sys.exit(0)
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    MATERIALS = make_materials()
+    coll = bpy.context.scene.collection
+    for st in steps(sys.argv[1:]):
+        print("  " + run_step(st, coll))
+    print(f"  buildings: {TRIS[0]} triangles")
     print(f"done in {time.time() - t0:.0f}s")

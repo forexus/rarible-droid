@@ -209,3 +209,36 @@ export function cutMaterial(m: THREE.MeshStandardMaterial) {
   m.needsUpdate = true;
   return m;
 }
+
+// ------------------------------------------------------------------------------------------------
+// Greyscale world: the city, the ground, the props and the vehicles are drawn in neutral greys; the
+// fighters, the weapons, the water, the sky and the effects keep their colour. Materials opt in with
+// the GREY_WORLD define (set by greySweep on everything under the world's groups).
+THREE.ShaderChunk.tonemapping_fragment =
+  "#ifdef GREY_WORLD\n{ float rrL = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722)); gl_FragColor.rgb = vec3(rrL); }\n#endif\n" + THREE.ShaderChunk.tonemapping_fragment;
+const greySeen = new WeakSet<THREE.Material>();
+/** the streets keep their look (asphalt, kerbs, pavement, markings) */
+const STREET = /road|street|asphalt|pave|walk|kerb|curb|mark|lane|cross|paint|water/i;
+export function greyMat(m: THREE.Material | null | undefined) {
+  if (!m || greySeen.has(m)) return;
+  greySeen.add(m);
+  if (STREET.test(m.name)) return;
+  const sm = m as THREE.ShaderMaterial;
+  if (sm.isShaderMaterial && !sm.fragmentShader.includes("tonemapping_fragment")) {
+    // hand-written shaders: desaturate the final colour at the end of main()
+    const k = sm.fragmentShader.lastIndexOf("}");
+    if (k > 0) sm.fragmentShader = sm.fragmentShader.slice(0, k) + "\n#ifdef GREY_WORLD\n{ float rrL = dot(gl_FragColor.rgb, vec3(0.2126, 0.7152, 0.0722)); gl_FragColor.rgb = vec3(rrL); }\n#endif\n}" + sm.fragmentShader.slice(k + 1);
+  }
+  m.defines = { ...(m.defines ?? {}), GREY_WORLD: 1 };
+  m.needsUpdate = true;
+}
+/** flag every material under these groups (cheap to call again: new meshes that streamed in get picked up) */
+export function greySweep(groups: (THREE.Object3D | null | undefined)[]) {
+  for (const g of groups)
+    g?.traverse((o) => {
+      const mm = (o as THREE.Mesh).material as THREE.Material | THREE.Material[] | undefined;
+      if (!mm) return;
+      if (Array.isArray(mm)) mm.forEach(greyMat);
+      else greyMat(mm);
+    });
+}

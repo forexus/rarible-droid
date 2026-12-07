@@ -111,7 +111,7 @@ export class Patch {
     for (const bi of doorBoxes) {
       const o = bi * 7;
       bunker = { x: boxes[o], y: boxes[o + 1], z: boxes[o + 2], door: bi };
-      doorsList.push({ id: "bunker", box: bi, keycard: true, name: "Gorge Bunker" });
+      doorsList.push({ id: "bunker", box: bi, keycard: true, name: "Command Bunker" });
     }
     const bosses = (planet.data.bosses ?? []).map((b) => {
       F.toLocal(tmp.set(b.d[0], b.d[1], b.d[2]).normalize().multiplyScalar(R + b.y), a);

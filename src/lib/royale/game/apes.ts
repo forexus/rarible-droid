@@ -25,12 +25,20 @@ export const APES = [
   { id: "woodland", dir: "soldiers", h: 1.8, name: "Viper", tag: "Woodland-camo point man" },
 ] as const;
 const NCH = APES.length;
+/** the world boss: same rig and converter as the fighters, never offered in the picker */
+export const BOSS_KIND = NCH;
+const BOSS = { id: "mech", dir: "boss", h: 4.4, name: "Warhead", tag: "" };
+const CHARS: readonly { id: string; dir: string; h: number; name: string; tag: string }[] = [...APES, BOSS];
+let bossGun: THREE.Object3D | null = null;
+export function bossReady() {
+  return !!TPL[BOSS_KIND] && !!bossGun;
+}
 
 type Tpl = { scene: THREE.Object3D; joints: Record<string, number[]>; radii: Record<string, number>; height: number };
-const TPL: (Tpl | null)[] = APES.map(() => null);
+const TPL: (Tpl | null)[] = CHARS.map(() => null);
 
 export function apesReady() {
-  return TPL.every((t) => t);
+  return TPL.slice(0, NCH).every((t) => t);
 }
 
 let playerApe = -1;
@@ -53,7 +61,7 @@ export async function loadApes() {
   if (packed) draco.setDecoderConfig({ type: "js" });
   const loader = new GLTFLoader().setDRACOLoader(draco);
   await Promise.all(
-    APES.map(async (a, i) => {
+    CHARS.map(async (a, i) => {
       try {
         const g = await loadModel(loader, asset(packed ? `${a.dir}/${a.id}.glb.json` : `${a.dir}/${a.id}.glb`));
         let rig: THREE.Object3D | null = null;
@@ -65,8 +73,14 @@ export async function loadApes() {
           m.receiveShadow = true;
           m.frustumCulled = false;
           const mat = m.material as THREE.MeshStandardMaterial;
-          mat.roughness = 0.88;
-          mat.metalness = 0;
+          mat.roughness = i === BOSS_KIND ? 0.6 : 0.88;
+          mat.metalness = i === BOSS_KIND ? 0.15 : 0;
+          if (i === BOSS_KIND && mat.map) {
+            // dark armour plate: lift it a little so the mech reads against a grey city
+            mat.emissive = new THREE.Color("#ffffff");
+            mat.emissiveMap = mat.map;
+            mat.emissiveIntensity = 0.35;
+          }
           cutMaterial(mat);
         });
         const ud = (rig as THREE.Object3D | null)?.userData ?? {};
@@ -76,6 +90,17 @@ export async function loadApes() {
       }
     }),
   );
+  try {
+    const g = await loadModel(loader, asset(packed ? "boss/gatling.glb.json" : "boss/gatling.glb"));
+    let root: THREE.Object3D | null = null;
+    g.scene.traverse((o) => {
+      if (o.userData?.gun) root = o;
+      if ((o as THREE.Mesh).isMesh) o.castShadow = true;
+    });
+    bossGun = root ?? g.scene;
+  } catch (e) {
+    console.warn("boss gun failed", e);
+  }
   draco.dispose();
 }
 
@@ -156,7 +181,7 @@ const BONE_NAMES = ["hips", "spine", "chest", "neck", "head", "clav_L", "upperar
 type BoneName = (typeof BONE_NAMES)[number];
 
 /** the weapon and how it is held: points in the weapon's own frame (grip at the origin, muzzle toward -z) */
-export type Held = { obj: THREE.Object3D; fore: THREE.Vector3 | null; mag: THREE.Object3D | null; magAt: THREE.Vector3 | null; magRest: THREE.Vector3; butt: THREE.Vector3; sightY: number; muzzleZ: number; pistol: boolean };
+export type Held = { obj: THREE.Object3D; fore: THREE.Vector3 | null; mag: THREE.Object3D | null; magAt: THREE.Vector3 | null; magRest: THREE.Vector3; butt: THREE.Vector3; sightY: number; muzzleZ: number; pistol: boolean; heavy?: boolean; barrels?: THREE.Object3D | null; spin?: number };
 
 export function holdInfo(w: THREE.Object3D, cls: string): Held {
   const u = w.userData;
@@ -206,6 +231,7 @@ export class ApeRig {
   private arms: THREE.Object3D | null = null;
   private gunPivot = new THREE.Group();
   private S: number;
+  private K = 1;
   private J: Record<string, THREE.Vector3> = {};
   private R: Record<string, number>;
   private caps: Cap[] = [];
@@ -219,7 +245,11 @@ export class ApeRig {
     this.kind = kind;
     const t = TPL[kind]!;
     this.model = SkeletonUtils.clone(t.scene);
-    this.S = APES[kind].h / t.height;
+    // the boss is animated as a man-sized rig and scaled as a whole, so the gait and the holds stay in proportion
+    this.K = kind === BOSS_KIND ? CHARS[kind].h / 1.8 : 1;
+    this.S = CHARS[kind].h / this.K / t.height;
+    this.scale = this.K;
+    this.root.scale.setScalar(this.K);
     this.R = t.radii;
     for (const [k, v] of Object.entries(t.joints)) this.J[k] = new THREE.Vector3(v[0], v[1], v[2]).multiplyScalar(this.S);
     this.model.scale.setScalar(this.S);
@@ -244,6 +274,7 @@ export class ApeRig {
       this.bindW[n] = b.getWorldQuaternion(new THREE.Quaternion());
     }
     this.body.add(this.gunPivot);
+    if (kind === BOSS_KIND) this.setBossGun();
     this.glider = parachuteModel("#ffb31a");
     this.glider.visible = false;
     this.root.add(this.glider);
@@ -259,7 +290,27 @@ export class ApeRig {
     return this.arms;
   }
 
+  /** the mech's gatling: its own model, held at the hip by the grip and the carry handle */
+  private setBossGun() {
+    if (!bossGun) return;
+    const w = bossGun.clone(true);
+    const info = JSON.parse((bossGun.userData.gun as string) ?? "{}") as { fore?: number[]; butt?: number[]; muzzle?: number[]; sight?: number };
+    const wrap = new THREE.Group();
+    wrap.add(w);
+    wrap.scale.setScalar(1 / this.K);
+    const v = (a: number[] | undefined, d: number[]) => new THREE.Vector3(...((a ?? d) as [number, number, number]));
+    let barrels: THREE.Object3D | null = null;
+    w.traverse((o) => {
+      if (o.name === "barrels") barrels = o;
+    });
+    this.gunPivot.add(wrap);
+    this.weapon = wrap;
+    this.weaponId = "gatling";
+    this.held = { obj: wrap, fore: v(info.fore, [0, 0.9, -0.3]), mag: null, magAt: null, magRest: new THREE.Vector3(), butt: v(info.butt, [0, 0.4, 0.24]), sightY: info.sight ?? 0.5, muzzleZ: info.muzzle?.[2] ?? -1.9, pistol: false, heavy: true, barrels, spin: 0 };
+  }
+
   setWeapon(id: string, rarity: number) {
+    if (this.kind === BOSS_KIND) return;
     if (this.weaponId === id + rarity) return;
     if (this.weapon) this.gunPivot.remove(this.weapon);
     this.weapon = null;
@@ -290,7 +341,7 @@ export class ApeRig {
     const B = this.bones;
     if (dir) {
       // the target is where the palm goes: the wrist sits back along the hand
-      const palm = this.J[`hand_${side}`].distanceTo(this.J[`fingers_${side}`]) * 0.75;
+      const palm = this.J[`hand_${side}`].distanceTo(this.J[`fingers_${side}`]) * 0.75 * this.K;
       target = target.clone().addScaledVector(dir.clone().normalize(), -palm);
     }
     ik2(B[`upperarm_${side}`], B[`forearm_${side}`], B[`hand_${side}`], target, pole);
@@ -391,8 +442,8 @@ export class ApeRig {
     sm.sprint += ((s.sprint && s.speed > 6 && !s.ads && !(s.reload && s.reload > 0) ? 1 : 0) - sm.sprint) * (1 - Math.exp(-dt * 8));
     // the stride follows a calmer velocity than the raw one, so a jittery or networked actor doesn't stutter-step
     const kv = 1 - Math.exp(-dt * 8);
-    sm.vx += ((s.vx ?? 0) - sm.vx) * kv;
-    sm.vz += ((s.vz ?? -s.speed) - sm.vz) * kv;
+    sm.vx += ((s.vx ?? 0) / this.K - sm.vx) * kv;
+    sm.vz += ((s.vz ?? -s.speed) / this.K - sm.vz) * kv;
     sm.kick = Math.max(0, sm.kick - dt * 9);
     if (s.firing) sm.kick = Math.min(1, sm.kick + dt * 20);
 
@@ -516,6 +567,27 @@ export class ApeRig {
     // the weapon rides the stride a little, like the shoulders carrying it
     const spd = Math.min(1, Math.hypot(sm.vx, sm.vz) / 2.5) * (1 - sm.ads * 0.7);
     piv.position.set(0.02 + Math.sin(this.phase) * 0.006 * spd, sh.y - sm.crouch * 0.36 - sm.sit * 0.42 + Math.cos(this.phase * 2) * 0.008 * spd, sh.z);
+    if (h.heavy) {
+      // hip-fired gatling: right hand on the pistol grip in front of the hip, left hand over the carry handle
+      const S = this.S;
+      const w = h.obj;
+      w.position.set(0.11 + sm.kick * 0.004, -0.43 * (J.upperarm_R.y / 1.48) + Math.sin(this.phase * 2) * 0.006 * spd, -0.3 + sm.kick * 0.02);
+      w.rotation.set(sm.kick * 0.02, 0, 0);
+      piv.rotation.set(THREE.MathUtils.clamp(aimA, -0.5, 0.5) * 0.8, 0, 0, "YXZ");
+      piv.updateMatrixWorld(true);
+      if (h.barrels) {
+        h.spin = Math.min(1, Math.max(0, (h.spin ?? 0) + (s.firing ? dt * 3 : -dt * 0.7)));
+        h.barrels.rotation.z += dt * 38 * (h.spin ?? 0);
+      }
+      const gq = w.getWorldQuaternion(new THREE.Quaternion());
+      const X = new THREE.Vector3(1, 0, 0).applyQuaternion(gq), Y = new THREE.Vector3(0, 1, 0).applyQuaternion(gq), Z = new THREE.Vector3(0, 0, 1).applyQuaternion(gq);
+      const grip = w.localToWorld(new THREE.Vector3(0, 0, 0));
+      this.hand("R", grip, this.bodyPt(0.9, J.forearm_R.y - 0.5, 0.5), new THREE.Vector3().addScaledVector(Y, -0.5).addScaledVector(Z, -0.85), X.clone().negate(), 1.3);
+      const top = w.localToWorld(new THREE.Vector3(0, h.fore!.y + 0.06, h.fore!.z));
+      this.hand("L", top, this.bodyPt(-0.9, J.forearm_L.y + 0.1, 0.3), new THREE.Vector3().addScaledVector(X, 0.85).addScaledVector(Z, -0.3).addScaledVector(Y, -0.2), Y.clone().negate(), 1.3);
+      void S;
+      return;
+    }
     const r = s.reload ?? 0;
     const rp = reloadPose(r);
     const w = h.obj;
@@ -567,7 +639,7 @@ export class ApeRig {
     if (tL && h.fore && r <= 0 && !h.pistol) {
       // short arms on a long gun: hold it as far forward as the arm comfortably reaches, not out of reach
       const shL = wpos(this.bones.upperarm_L, new THREE.Vector3());
-      const reach = (J.forearm_L.distanceTo(J.upperarm_L) + J.hand_L.distanceTo(J.forearm_L)) * 0.95 + J.hand_L.distanceTo(J.fingers_L) * 0.6;
+      const reach = ((J.forearm_L.distanceTo(J.upperarm_L) + J.hand_L.distanceTo(J.forearm_L)) * 0.95 + J.hand_L.distanceTo(J.fingers_L) * 0.6) * this.K;
       let fz = h.fore.z;
       for (let i = 0; i < 12 && tL.distanceTo(shL) > reach && fz < -0.1; i++) {
         fz += 0.03;
@@ -640,7 +712,7 @@ export class ApeRig {
   /** muzzle position (world) of the held weapon, for muzzle flashes */
   muzzleWorld(out = new THREE.Vector3()) {
     if (!this.held || !this.weapon?.visible) return null;
-    return this.held.obj.localToWorld(out.set(0, 0.06, this.held.muzzleZ));
+    return this.held.obj.localToWorld(out.set(0, this.held.heavy ? this.held.butt.y : 0.06, this.held.muzzleZ));
   }
 
   /** capsules on the posed skeleton, in the space of root's parent */
@@ -648,13 +720,14 @@ export class ApeRig {
     const B = this.bones;
     const inv = new THREE.Matrix4().copy(this.root.parent ? this.root.parent.matrixWorld : new THREE.Matrix4()).invert();
     const P = (o: THREE.Object3D) => wpos(o, new THREE.Vector3()).applyMatrix4(inv);
-    const S = this.S;
+    const S = this.S * this.K;
+    const K = this.K;
     const r = (n: string, d: number) => (this.R[n] ?? d) * S;
     const caps: Cap[] = [];
     const head = P(B.head), neck = P(B.neck), hips = P(B.hips), chest = P(B.chest);
-    const top = head.clone().add(head.clone().sub(neck).normalize().multiplyScalar(0.2));
+    const top = head.clone().add(head.clone().sub(neck).normalize().multiplyScalar(0.2 * K));
     caps.push({ a: head.clone().lerp(top, 0.15), b: head.clone().lerp(top, 0.6), r: Math.max(0.13, r("head", 0.15) * 0.9), part: "head" });
-    caps.push({ a: hips.clone(), b: chest.clone().lerp(neck, 0.5), r: Math.max(0.17, Math.min(0.26, (this.J.upperarm_R.x - 0.03))), part: "torso" });
+    caps.push({ a: hips.clone(), b: chest.clone().lerp(neck, 0.5), r: Math.max(0.17, Math.min(0.26, (this.J.upperarm_R.x - 0.03))) * K, part: "torso" });
     for (const s of ["L", "R"]) {
       const ua = P(B[`upperarm_${s}` as BoneName]), fa = P(B[`forearm_${s}` as BoneName]), ha = P(B[`hand_${s}` as BoneName]), fi = P(B[`fingers_${s}` as BoneName]);
       caps.push({ a: ua, b: fa, r: r(`upperarm_${s}`, 0.1), part: "arm" });

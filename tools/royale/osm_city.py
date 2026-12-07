@@ -27,6 +27,11 @@ WIDTH = {"trunk": 18, "primary": 15, "secondary": 12.5, "tertiary": 11, "residen
          "trunk_link": 8, "primary_link": 8, "secondary_link": 8, "tertiary_link": 7.5, "pedestrian": 7}
 RANK = {"trunk": 5, "primary": 4, "secondary": 3, "tertiary": 2, "residential": 1, "unclassified": 1, "living_street": 0, "pedestrian": 0}
 
+# campuses, bases and works are laid out on service roads: OSM_SERVICE=1 keeps them (not parking aisles or driveways)
+if os.environ.get("OSM_SERVICE"):
+    WIDTH["service"] = 6.5
+    RANK["service"] = 0
+
 nodes, ways, bounds = {}, [], None
 for ev, el in ET.iterparse(src):
     if el.tag == "bounds":
@@ -57,6 +62,8 @@ for t, nd in ways:
     if "highway" not in t or t["highway"] not in WIDTH:
         continue
     if t.get("area") == "yes":
+        continue
+    if t["highway"] == "service" and t.get("service") in ("parking_aisle", "driveway", "drive-through", "emergency_access"):
         continue
     nd = [n for n in nd if n in nodes]
     if len(nd) < 2:

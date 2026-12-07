@@ -16,7 +16,7 @@ import { Vehicle } from "../game/vehicles";
 import { def, hashSeed, randomWeapon, rng } from "../game/weapons";
 import { Sky, SKY, SUN_DIR } from "../world/environment";
 import { uninstallCurvature } from "../world/curve";
-import { cut, shared } from "../world/materials";
+import { cut, greySweep, shared } from "../world/materials";
 import type { VehicleType } from "../world/world";
 import { CityMeshes } from "./citymesh";
 import { Frame, loadPlanet, type Planet } from "./data";
@@ -25,6 +25,8 @@ import { PlanetGrass } from "./grass";
 import { TyreMarks } from "./skids";
 import { atmosphere, PlanetParts, PlanetTerrain, PlanetTrees, roadsMesh, waterSphere } from "./render";
 import { PlanetZone, walk } from "./zone";
+import { Skyline, type Ride } from "./skyline";
+import { Annihilation } from "./annihilation";
 
 const BUBBLE_R = 380;   // collision radius of the simulation bubble
 const REANCHOR = 90;    // re-centre after moving this far from the bubble centre
@@ -55,6 +57,10 @@ export class PlanetRoyale extends Game {
   meW = new THREE.Vector3();
   up = new THREE.Vector3(0, 1, 0);
   lodT = 0;
+  private greyT = 0;
+  skyline!: Skyline;
+  ta: Annihilation | null = null;
+  ride: Ride | null = null;
   /** the render camera eases out of the small jump a re-centre of the bubble leaves */
   private reanchored = false;
   private lastRcQ = new THREE.Quaternion();
@@ -113,6 +119,8 @@ export class PlanetRoyale extends Game {
     await loadWeaponModels();
     this.trees = new PlanetTrees(P, bananaPlant());
     this.scene.add(this.trees.group);
+    this.skyline = new Skyline(P);
+    this.scene.add(this.skyline.group);
     this.pgrass = new PlanetGrass(P);
     this.skids = new TyreMarks(P);
     this.scene.add(this.pgrass.group, this.skids.group);
@@ -337,8 +345,64 @@ export class PlanetRoyale extends Game {
     return this.zone as unknown as PlanetZone;
   }
 
+  override extraInteract() {
+    if (this.ride || !this.me.alive || this.me.sky) return null;
+    const n = this.skyline.near(this.F.toWorld(this.me.pos.x, this.me.pos.y, this.me.pos.z, new THREE.Vector3()));
+    if (!n) return null;
+    return { prompt: n.prompt, use: () => { this.ride = n.ride; this.audio.keycard(); } };
+  }
+
+  /** on a hoist or a zipline the player is carried along the line; they can still look and shoot */
+  private updateRide(dt: number) {
+    const me = this.me;
+    const w = this.F.toWorld(me.pos.x, me.pos.y, me.pos.z, new THREE.Vector3());
+    const r = this.ride;
+    if (r && (!me.alive || me.vehicle)) this.ride = null;
+    else if (r) {
+      r.t += dt;
+      const done = r.t >= r.dur;
+      this.F.toLocal(done ? r.end : this.skyline.at(r, w), me.pos);
+      me.vel.set(0, 0, 0);
+      me.onGround = r.kind === "lift" || done;
+      if (done) this.ride = null;
+    }
+    this.skyline.update(w, !!this.ride);
+  }
+
+  /** one boss a match, somewhere new every time: the mech stands guard at a random point of interest */
+  pickBoss() {
+    const P = this.P;
+    const r = rng(hashSeed(this.seed, 4077));
+    const land = P.data.pois.filter((p) => !["carrier", "smuggler"].includes(p.id));
+    if (!land.length) return;
+    let d = new THREE.Vector3(), poi = land[0];
+    for (let i = 0; i < 40; i++) {
+      poi = land[Math.floor(r() * land.length)];
+      d = walk(new THREE.Vector3(poi.d[0], poi.d[1], poi.d[2]).normalize(), r() * 6.3, ((0.15 + r() * 0.45) * poi.r) / P.R);
+      if (P.height(d) > 1.5) break;
+    }
+    P.data.bosses = [{ id: "mech", name: "Warhead", poi: poi.id, hp: 3200, style: "mech", d: [d.x, d.y, d.z], y: Math.max(0, P.height(d)) + 0.6 }];
+  }
+
+  override onActorDeath(a: Actor) {
+    this.ta?.onDeath(a);
+  }
+
+  override stormDamage(dt: number) {
+    if (!this.ta) super.stormDamage(dt);
+  }
+
   goLive() {
     const P = this.P;
+    this.ta?.dispose();
+    this.ta = null;
+    this.teamMode = this.opts.mode === "annihilation";
+    if (this.teamMode) {
+      P.data.bosses = [];
+      this.ta = new Annihilation(this);
+      this.ta.addVehicles();
+      this.pickDir = this.ta.base(this.ta.myTeam).clone();
+    } else this.pickBoss();
     let dir = this.pickDir;
     if (!dir) {
       const land = P.data.pois.filter((p) => !["carrier", "smuggler"].includes(p.id));
@@ -357,6 +421,12 @@ export class PlanetRoyale extends Game {
     this.me.pos.y = POD_ALT + Math.random() * 300;
     this.camTarget.copy(this.me.pos);
     this.pickDir = null;
+    if (this.ta) {
+      this.ta.placePlayer(this.ta.base(this.ta.myTeam));
+      this.ta.setup();
+      if (this.zone) this.zone.mesh.visible = false;
+      this.hud.toast(`<div>Total Annihilation</div><div style="font-size:16px">Take the districts. 1,000 tickets. 45 minutes.</div>`, 5);
+    }
   }
 
   respawnVehicles() {
@@ -389,6 +459,7 @@ export class PlanetRoyale extends Game {
         this.farBots.set(a.id, { goal: dir.clone(), landAt: this.t + 12 + r() * 20, armAt: this.t + 30 + r() * 60 });
       }
     }
+    this.ta?.setup();
   }
 
   /** geodesic distance (m) from the bubble centre */
@@ -437,7 +508,7 @@ export class PlanetRoyale extends Game {
       }
       b.update(api, dt);
       a.podCrash = false;
-      if (a.alive && live && zone.outside(a.pos.x, a.pos.z) && !a.sky) this.stormTick(a, dt);
+      if (a.alive && live && !this.ta && zone.outside(a.pos.x, a.pos.z) && !a.sky) this.stormTick(a, dt);
     }
     for (const b of this.bosses.values()) {
       if (this.geo(this.worldDir(b.a.pos, d)) < FAR_OUT) b.update(api, dt);
@@ -451,6 +522,7 @@ export class PlanetRoyale extends Game {
       for (let j = i + 1; j < fars.length; j++) {
         if (wp[i].distanceToSquared(wp[j]) > 50 * 50) continue;
         const A = fars[i].a, B = fars[j].a;
+        if (A.team >= 0 && A.team === B.team) continue;
         const dpsA = (A.weapon!.damage * def(A.weapon!.def).pellets * A.weapon!.rpm) / 60;
         const dpsB = (B.weapon!.damage * def(B.weapon!.def).pellets * B.weapon!.rpm) / 60;
         if (Math.random() < 0.5) this.applyDamage(B, dpsA * dt * farK, false, A.id, A.weapon!.def);
@@ -493,14 +565,16 @@ export class PlanetRoyale extends Game {
     if (!a.weapon && this.t >= far.armAt) a.weapon = randomWeapon(Math.random, 1 + Math.floor(Math.random() * 3));
     const ang = d.angleTo(far.goal);
     const step = (5 * dt) / R;
-    if (ang < step * 2 || (this.phase === "live" && Math.random() < dt * 0.01)) far.goal = this.farGoal(d);
+    if (this.ta) {
+      if (ang < step * 2) far.goal = this.ta.goalDir(a);
+    } else if (ang < step * 2 || (this.phase === "live" && Math.random() < dt * 0.01)) far.goal = this.farGoal(d);
     else {
       const axis = _f.copy(d).cross(far.goal).normalize();
       d.applyAxisAngle(axis, step);
     }
     const h = Math.max(0, P.height(d));
     this.F.toLocal(_g.copy(d).multiplyScalar(R + h + 0.05), a.pos);
-    if (this.phase === "live" && this.pzone.outsideW(d)) this.stormTick(a, dt);
+    if (this.phase === "live" && !this.ta && this.pzone.outsideW(d)) this.stormTick(a, dt);
   }
 
   // ----------------------------------------------------------------------------------------------
@@ -523,7 +597,8 @@ export class PlanetRoyale extends Game {
       this.fpsAcc = this.fpsN = 0;
     }
     const live = this.phase === "live";
-    if (live && this.zone) this.zone.update((now - this.liveAt) / 1000);
+    if (live && this.zone && !this.ta) this.zone.update((now - this.liveAt) / 1000);
+    if (live) this.ta?.update(dt);
     if (live) {
       this.updatePlayer(dt);
       if (this.net.isHost()) this.updateAi(dt);
@@ -598,7 +673,14 @@ export class PlanetRoyale extends Game {
     const piv = v ? v.pos : this.me.pos;
     const pivW = this.F.toWorld(piv.x, piv.y, piv.z, _o);
     this.F.dirToLocal(_s.copy(pivW).normalize(), this.upLocal);
+    this.updateRide(dt);
     super.updateCamera(dt);
+    // greyscale city: everything of the world but the streets, the water and the sky (new chunks stream in, so sweep again)
+    this.greyT -= dt;
+    if (this.greyT <= 0) {
+      this.greyT = 1.2;
+      greySweep([this.pterrain?.group, this.cityMesh?.group, this.parts?.group, this.trees?.group, this.pgrass?.group, this.vehicleGroup]);
+    }
     const c = this.camera;
     c.updateMatrixWorld();
     rc.position.copy(c.position).applyMatrix4(this.root.matrix);

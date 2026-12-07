@@ -157,7 +157,7 @@ def rdp3(pts, eps):
 ROADS3, BRIDGES, PARTS, LOOT = [], [], [], []
 laid = []
 routes = []
-CITY = d3(PD["city"][2], PD["city"][3])
+CITY = d3(PD["citycenter"][2], PD["citycenter"][3])
 
 
 def to_lonlat(v):
@@ -166,7 +166,7 @@ def to_lonlat(v):
 
 # --- real street plans from OpenStreetMap (tools/royale/osm_city.py): Rarible City + Angren ---
 CITIES = []
-for poi_id, fname, pad in [("city", "city_osm.json", 7.0), ("gasworks", "angren_osm.json", 24.0), ("cuenca", "cuenca_osm.json", 30.0)]:
+for poi_id, fname, pad in [(p[0], p[0] + "_osm.json", G["DISTRICTS"][p[0]]["pad"]) for p in POIS]:
     osm = json.load(open(os.path.join(ROOT, "out", fname)))
     c = d3(PD[poi_id][2], PD[poi_id][3])
     CITIES.append(dict(poi=poi_id, d=c, osm=osm, R=osm["radius"], pad=pad, rects=[],
@@ -393,23 +393,14 @@ NMAIN = len(LINES)
 # side streets: every town and suburb gets streets off the main road, joined by back lanes into blocks;
 # the open country gets the odd lane. Buildings line all of them further down.
 # ----------------------------------------------------------------------------------------------
-TOWN_R = dict(port=280, farms=300, ridge=240, temple=220, ashfall=260, resort=260, cove=220, lighthouse=170, mintbay=230,
-              bridge=170, smuggler=110, radar=120, falls=120)
-TOWN_D = {k: d3(PD[k][2], PD[k][3]) for k in TOWN_R}
-KEEP = [(offset(TOWN_D["lighthouse"], -60, -40), 22), (d3(PD["observatory"][2], PD["observatory"][3]), 26),
-        (offset(TOWN_D["resort"], 20, 10), 32), (offset(TOWN_D["ridge"], 30, -20), 26), (offset(d3(PD["falls"][2], PD["falls"][3]), 0, 0), 20)]
+TOWN_R = {}
+TOWN_D = {}
+KEEP = []
 
 
 def zone_of(p):
-    """'town' inside a town or suburb, else 'country'"""
-    for k, d in TOWN_D.items():
-        if math.acos(np.clip(p @ d, -1, 1)) * R < TOWN_R[k]:
-            return "town"
-    for c in CITIES:
-        dc = math.acos(np.clip(p @ c["d"], -1, 1)) * R - c["R"]
-        if 66 < dc < 330:
-            return "town"
-    return "country"
+    """the whole planet is built up: the corridors between the districts are lined with houses like a suburb"""
+    return "town"
 
 
 def road_tree():
@@ -760,17 +751,12 @@ from shapely.geometry.polygon import orient
 from shapely.ops import nearest_points
 G["NO_DECOR"] = True  # balconies, awnings and parapet trims are modelled in Blender now
 
+# a clean greyscale city: every facade is a shade of concrete
+_G = lambda *v: ["#%02x%02x%02x" % (x, x, x) for x in v]
 TINTS = dict(
-    plaster=["#efe3c8", "#f2efe8", "#ecd9a0", "#e8b9a0", "#cfe3d2", "#c9d9e6", "#d9b77a", "#e6cfc0", "#f0e6d0"],
-    panel=["#d8d6d0", "#e0d6c2", "#c8cfd2", "#dcd2c4", "#e4e1da", "#cdd6cf"],
-    brick=["#b5654a", "#9a5a44", "#c27a55", "#d6b98a", "#a8705a"],
-    glass=["#5c7f9e", "#5e8a84", "#3d4a57", "#7a6650", "#6c8fb0", "#4f6e7a"],
-    modern=["#d9d4c9", "#ece9e2", "#cfc6b6", "#e2dccf"],
-    shop=["#efe3c8", "#f2efe8", "#e8b9a0", "#d9b77a", "#cfe3d2", "#ecd9a0", "#e0c8b0"],
-    house=["#f2efe8", "#efe3c8", "#e8b9a0", "#cfe3d2", "#c9d9e6", "#ecd9a0", "#d8c6e0"],
-    warehouse=["#9aa3a6", "#7f8f86", "#a8574a", "#8c96a6", "#b0a58e"],
-    villa=["#f2efe8", "#efe3c8", "#f0e0c8"], rustic=["#8a6a4a", "#7a5a3a", "#9a7a5a"],
-    military=["#7d8264", "#6f7458"], station=["#e8e8e4", "#c9d0d4"],
+    plaster=_G(232, 222, 210, 198, 186), panel=_G(214, 204, 194, 184), brick=_G(150, 138, 126, 164), glass=_G(120, 104, 88, 136, 150),
+    modern=_G(226, 214, 202, 190), shop=_G(224, 210, 196, 182), house=_G(234, 222, 208, 194), warehouse=_G(150, 136, 122, 164),
+    villa=_G(240, 230, 220), rustic=_G(128, 112, 142), military=_G(118, 104), station=_G(226, 204),
 )
 STYLE_OF = dict(house="house", cottage="house", townhouse="house", farmhouse="house", villa="villa", shop="shop", apartment="plaster",
                 office="modern", warehouse="warehouse", barn="rustic", hut="rustic", shack="rustic", temple="rustic", barracks="military",
@@ -817,36 +803,59 @@ def style_part(part, style):
     part["seed"] = rng.randrange(1 << 30)
 
 
+# what stands where: per district, rings from the middle outward: (outer radius fraction, [(weight, kind, floors, styles)])
+DSTYLE = dict(
+    citycenter=[(0.6, [(45, "tower", (14, 30), ["glass", "glass", "modern"]), (30, "office", (8, 14), ["modern", "glass"]), (15, "apartment", (8, 12), ["modern", "panel"]), (10, "shop", (2, 3), ["shop"])]),
+                (1.0, [(35, "office", (6, 10), ["modern", "glass", "brick"]), (40, "apartment", (6, 10), ["panel", "brick", "modern"]), (25, "shop", (2, 3), ["shop"])])],
+    downtown=[(0.65, [(40, "tower", (12, 26), ["glass", "modern", "glass"]), (35, "office", (6, 12), ["modern", "brick", "glass"]), (20, "apartment", (6, 10), ["brick", "panel"]), (5, "shop", (2, 3), ["shop"])]),
+              (1.0, [(40, "office", (5, 9), ["brick", "modern"]), (40, "apartment", (5, 9), ["brick", "panel"]), (20, "shop", (1, 3), ["shop"])])],
+    party=[(1.0, [(55, "shop", (1, 3), ["shop"]), (30, "apartment", (4, 6), ["brick", "plaster"]), (15, "office", (4, 6), ["modern", "brick"])])],
+    highclass=[(1.0, [(70, "villa", (2, 3), ["villa"]), (20, "house", (2, 2), ["house"]), (10, "shop", (1, 2), ["shop"])])],
+    university=[(1.0, [(45, "office", (3, 5), ["brick"]), (35, "apartment", (4, 6), ["brick", "plaster"]), (10, "shop", (1, 2), ["shop"]), (10, "townhouse", (3, 3), ["house"])])],
+    harbour=[(1.0, [(45, "warehouse", (1, 1), ["warehouse"]), (20, "office", (3, 5), ["brick"]), (20, "apartment", (4, 5), ["brick"]), (15, "shop", (1, 2), ["shop"])])],
+    industrial=[(1.0, [(60, "warehouse", (1, 1), ["warehouse"]), (15, "hangar", (1, 1), ["warehouse"]), (15, "office", (2, 4), ["modern"]), (10, "shop", (1, 2), ["shop"])])],
+    command=[(0.5, [(45, "office", (5, 9), ["modern"]), (20, "tower", (10, 16), ["glass", "modern"]), (25, "apartment", (4, 6), ["plaster"]), (10, "shop", (1, 2), ["shop"])]),
+             (1.0, [(50, "office", (4, 7), ["modern", "plaster"]), (35, "apartment", (4, 6), ["plaster", "brick"]), (15, "shop", (1, 2), ["shop"])])],
+    overlook=[(1.0, [(40, "townhouse", (3, 4), ["house"]), (35, "apartment", (4, 6), ["plaster"]), (25, "shop", (1, 2), ["shop"])])],
+    military=[(1.0, [(45, "barracks", (2, 2), ["military"]), (20, "hangar", (1, 1), ["military"]), (15, "warehouse", (1, 1), ["military"]), (10, "watch", (4, 4), ["military"]), (10, "office", (2, 3), ["military"])])],
+    airfield=[(1.0, [(45, "hangar", (1, 1), ["warehouse"]), (20, "warehouse", (1, 1), ["warehouse"]), (20, "office", (2, 3), ["modern"]), (15, "shop", (1, 2), ["shop"])])],
+    powerplant=[(1.0, [(45, "warehouse", (1, 2), ["warehouse"]), (20, "office", (3, 5), ["modern"]), (20, "station", (2, 3), ["station"]), (15, "apartment", (4, 5), ["panel"])])],
+    quarry=[(1.0, [(45, "apartment", (4, 5), ["panel"]), (25, "warehouse", (1, 1), ["warehouse"]), (15, "shop", (1, 2), ["shop"]), (15, "townhouse", (2, 3), ["house"])])],
+    radio=[(1.0, [(40, "office", (3, 6), ["modern"]), (25, "station", (2, 3), ["station"]), (20, "apartment", (4, 5), ["plaster"]), (15, "shop", (1, 2), ["shop"])])],
+    observatory=[(1.0, [(35, "townhouse", (2, 3), ["house"]), (25, "house", (2, 2), ["house"]), (20, "apartment", (3, 4), ["brick"]), (20, "shop", (1, 2), ["shop"])])],
+    oldvillage=[(1.0, [(55, "townhouse", (2, 3), ["house"]), (25, "shop", (2, 3), ["shop"]), (20, "house", (2, 2), ["house"])])],
+    fishing=[(1.0, [(45, "house", (1, 2), ["house"]), (20, "cottage", (1, 1), ["house"]), (20, "shop", (1, 2), ["shop"]), (15, "shack", (1, 2), ["rustic"])])],
+    farm=[(1.0, [(25, "barn", (2, 2), ["rustic"]), (25, "farmhouse", (2, 2), ["house"]), (25, "warehouse", (1, 1), ["warehouse"]), (15, "cottage", (1, 1), ["house"]), (10, "shop", (1, 2), ["shop"])])],
+    lighthouse=[(1.0, [(30, "cottage", (1, 1), ["house"]), (40, "house", (1, 2), ["house"]), (15, "townhouse", (2, 3), ["house"]), (15, "shop", (1, 2), ["shop"])])],
+    resort=[(0.6, [(25, "tower", (10, 18), ["modern", "glass"]), (35, "apartment", (6, 10), ["plaster", "modern"]), (20, "villa", (2, 3), ["villa"]), (20, "shop", (1, 2), ["shop"])]),
+            (1.0, [(50, "villa", (2, 3), ["villa"]), (30, "apartment", (4, 6), ["plaster"]), (20, "shop", (1, 2), ["shop"])])],
+)
+# how a real (OpenStreetMap) footprint is built in each district: low-rise quarters keep houses, works keep sheds
+LOWRISE = {"highclass": "villa", "oldvillage": "townhouse", "fishing": "house", "lighthouse": "house", "farm": "farmhouse", "observatory": "townhouse", "overlook": "townhouse"}
+SHEDS = {"industrial": "warehouse", "harbour": "warehouse", "airfield": "hangar", "military": "barracks", "powerplant": "warehouse", "farm": "barn", "quarry": "warehouse"}
+MAXFL = {"citycenter": 34, "downtown": 30, "resort": 20, "command": 18}
+
+
 def choose(cty, x, z):
     r = math.hypot(x, z) / cty["R"]
-    u = rng.random()
-    if cty["poi"] == "cuenca":  # Cuenca: colonial courtyard houses with tile roofs, churches, a few modern blocks
-        if u < 0.5: return "townhouse", rng.choice([2, 2, 3]), "house"
-        if u < 0.72: return "shop", rng.choice([2, 2, 3]), "shop"
-        if u < 0.9: return "apartment", rng.choice([3, 4, 5]), rng.choice(["plaster", "plaster", "brick"])
-        return "office", rng.randint(4, 8), rng.choice(["modern", "glass"])
-    if cty["poi"] == "gasworks":  # Angren: a Soviet mining town
-        if u < 0.5: return "apartment", rng.choice([4, 5, 5, 5, 9]), "panel"
-        if u < 0.72: return "shop", rng.choice([1, 2, 2]), "shop"
-        if u < 0.84: return "warehouse", 1, "warehouse"
-        return "townhouse", rng.choice([2, 3]), "house"
-    if r < 0.4:
-        if u < 0.22: return "tower", rng.randint(10, 22), rng.choice(["glass", "glass", "modern"])
-        if u < 0.45: return "office", rng.randint(5, 9), rng.choice(["modern", "glass", "brick"])
-        if u < 0.78: return "apartment", rng.randint(5, 9), rng.choice(["panel", "brick", "plaster", "modern"])
-        return "shop", rng.choice([2, 3]), "shop"
-    if r < 0.75:
-        if u < 0.55: return "apartment", rng.randint(4, 9), rng.choice(["panel", "panel", "brick", "plaster"])
-        if u < 0.7: return "office", rng.randint(4, 7), rng.choice(["modern", "plaster", "brick"])
-        return "shop", rng.choice([1, 2, 2, 3]), "shop"
-    if u < 0.4: return "apartment", rng.randint(3, 5), rng.choice(["plaster", "brick", "panel"])
-    if u < 0.7: return "townhouse", rng.choice([2, 3, 3]), "house"
-    return "shop", rng.choice([1, 2]), "shop"
+    rings = DSTYLE[cty["poi"]]
+    table = next((t for rm, t in rings if r <= rm), rings[-1][1])
+    u = rng.random() * sum(w for w, *_ in table)
+    for w, kind, fl, styles in table:
+        u -= w
+        if u <= 0:
+            return kind, rng.randint(*fl), rng.choice(styles)
+    w, kind, fl, styles = table[-1]
+    return kind, rng.randint(*fl), rng.choice(styles)
 
 
 SIZE = dict(tower=lambda: (rng.uniform(22, 32), rng.uniform(20, 28)), office=lambda: (rng.uniform(20, 36), rng.uniform(14, 20)),
             apartment=lambda: (rng.uniform(18, 46), rng.uniform(12, 15)), shop=lambda: (rng.uniform(9, 18), rng.uniform(10, 14)),
-            townhouse=lambda: (rng.uniform(8, 10.5), rng.uniform(11, 13)), warehouse=lambda: (rng.uniform(22, 32), rng.uniform(16, 20)))
+            townhouse=lambda: (rng.uniform(8, 10.5), rng.uniform(11, 13)), warehouse=lambda: (rng.uniform(22, 32), rng.uniform(16, 20)),
+            villa=lambda: (rng.uniform(14, 19), rng.uniform(10, 13)), house=lambda: (rng.uniform(9, 12), rng.uniform(8, 10)), cottage=lambda: (rng.uniform(8, 9), 8.0),
+            barracks=lambda: (rng.uniform(18, 24), 10.0), hangar=lambda: (rng.uniform(26, 32), rng.uniform(20, 24)), watch=lambda: (8.0, 8.0),
+            station=lambda: (rng.uniform(14, 16), 12.0), barn=lambda: (rng.uniform(16, 18), rng.uniform(12, 14)), farmhouse=lambda: (rng.uniform(12, 13), rng.uniform(9, 10)),
+            shack=lambda: (9.0, 8.0))
 
 
 # CityBuilder 3D kits (blender_citybuilder.py): solid landmark buildings that replace some generated ones
@@ -859,6 +868,7 @@ print(f"  kits: {len(KITS)} usable ({', '.join(sorted({m['pack'] for m in KITS})
 
 
 def kit_pick(cty, kind, fl, xz):
+    return None
     if not KITS:
         return None
     r = math.hypot(*xz) / cty["R"]
@@ -891,6 +901,55 @@ def kit_pick(cty, kind, fl, xz):
     rot = rng.random() < 0.5
     mw, md = (m["d"], m["w"]) if rot else (m["w"], m["d"])
     return dict(name=m["name"], file=m["file"], w=mw * k, d=md * k, H=m["h"] * k, rot=int(rot), k=k)
+
+
+APT = dict(citycenter=["modern", "panel", "brick"], downtown=["brick", "panel", "modern"], quarry=["panel", "panel", "plaster"], harbour=["brick"], university=["brick", "plaster"],
+           party=["brick", "plaster"], command=["plaster", "modern"], resort=["plaster", "modern"])
+OSM_CAP = dict(citycenter=170, downtown=150, party=130, overlook=120, oldvillage=130, command=130, highclass=120)
+FILL_CAP = dict(citycenter=90, downtown=90, industrial=80, military=90, airfield=80, powerplant=80, radio=80, observatory=80, quarry=80, highclass=40)
+CLUBS = ["CLUB INFERNO", "STRIP CLUB", "VELVET ROOM", "BAR 24", "CLUB NEON", "GENTLEMEN'S CLUB", "THE BASEMENT", "DISCO PALACE", "STRIP CLUB", "COCKTAILS", "CLUB PARADISE", "KARAOKE",
+         "NIGHT OWL", "LIVE SHOW", "CLUB ECLIPSE", "CABARET", "THE VAULT", "BAR ROUGE", "CASINO", "TABLE DANCE"]
+# (kind, width, depth, floors, custom building arguments or None, style, roof sign)
+LANDMARKS = dict(
+    lighthouse=[("lighthouse", 10, 10, 10, dict(tier=3, wall=C["white"], fh=3.6, trim=C["lhred"], chest_p=1.0), "station", None)],
+    observatory=[("observatory", 16, 16, 3, dict(tier=4, wall=C["white"], fh=4.0, trim=C["steel"], chest_p=1.0), "station", "OBSERVATORY")],
+    resort=[("hotel", 30, 22, 18, dict(tier=3, wall=C["glass2"], fh=4.0, helipad=True, trim=C["white"], chest_p=1.0), "modern", "GRAND HOTEL"),
+            ("hotel", 28, 20, 14, dict(tier=3, wall=C["glass2"], fh=4.0, helipad=True, trim=C["white"], chest_p=1.0), "modern", "BEACH HOTEL")],
+    airfield=[("control", 10, 10, 7, dict(tier=3, wall=C["white"], fh=3.6, trim=C["steel"], chest_p=1.0), "station", "TOWER"),
+              ("hangar", 32, 24, 1, None, "warehouse", "HANGAR 1"), ("hangar", 32, 24, 1, None, "warehouse", "HANGAR 2"), ("hangar", 30, 22, 1, None, "warehouse", "HANGAR 3")],
+    radio=[("radio", 12, 12, 12, dict(tier=3, wall=C["white"], fh=3.4, trim=C["steel"], chest_p=1.0), "station", "RADIO"),
+           ("office", 30, 18, 5, None, "modern", "STUDIOS")],
+    command=[("bunker", 40, 36, 1, None, "", None), ("ministry", 40, 26, 6, dict(tier=4, wall=C["concrete"], fh=4.2, chest_p=1.0), "modern", "COMMAND CENTER")],
+    powerplant=[("factory", 44, 28, 2, dict(tier=3, wall=C["brick"], fh=7.0, trim=C["roof"], chest_p=1.0), "warehouse", "TURBINE HALL"),
+                ("factory", 40, 26, 2, dict(tier=3, wall=C["brick"], fh=7.0, trim=C["roof"], chest_p=1.0), "warehouse", "BOILER HOUSE")],
+    oldvillage=[("church", 14, 24, 2, dict(tier=2, wall=C["white"], fh=5.0, gable=C["slate"], chest_p=1.0), "plaster", None)],
+    party=[("shop", 24, 18, 2, None, "shop", "NIGHTCLUB"), ("shop", 22, 16, 2, None, "shop", "STRIP CLUB"), ("shop", 20, 16, 2, None, "shop", "CLUB VOLT"), ("shop", 20, 15, 2, None, "shop", "STRIP CLUB")],
+    military=[("barracks", 24, 10, 2, None, "military", "HQ"), ("hangar", 32, 24, 1, None, "military", "MOTOR POOL"), ("hangar", 32, 24, 1, None, "military", "ARMOURY")],
+    university=[("office", 34, 20, 4, None, "brick", "LIBRARY"), ("office", 30, 18, 4, None, "brick", "SCIENCE HALL")],
+    harbour=[("warehouse", 32, 20, 1, None, "warehouse", "PIER 1"), ("warehouse", 32, 20, 1, None, "warehouse", "CUSTOMS")],
+    industrial=[("factory", 40, 26, 2, dict(tier=2, wall=C["brick"], fh=6.0, trim=C["roof"], chest_p=1.0), "warehouse", "STEELWORKS")],
+    quarry=[("factory", 36, 24, 2, dict(tier=2, wall=C["brick"], fh=6.0, trim=C["roof"], chest_p=1.0), "warehouse", "STONE WORKS")],
+    farm=[("barn", 18, 14, 2, None, "rustic", None), ("barn", 18, 14, 2, None, "rustic", None)],
+    citycenter=[("tower", 30, 26, 34, None, "glass", "PRIMAL TOWER"), ("tower", 28, 24, 30, None, "glass", None)],
+    downtown=[("tower", 30, 26, 30, None, "glass", "ONE DOWNTOWN"), ("tower", 28, 24, 26, None, "modern", None)],
+    overlook=[("watch", 8, 8, 5, None, "station", "LOOKOUT")],
+)
+
+
+def bunker_at(bd, yaw, poi):
+    """the keycard bunker (doors are boxes in the part; the game opens them with a keycard)"""
+    bg = height(bd)
+    bx = []
+
+    def bb(x0, y0, z0, x1, y1, z1, c):
+        bx.append([round((x0 + x1) / 2, 2), round(bg + (y0 + y1) / 2, 2), round((z0 + z1) / 2, 2), round(abs(x1 - x0), 2), round(abs(y1 - y0), 2), round(abs(z1 - z0), 2), c])
+        return len(bx) - 1
+    bb(-18, -2, -16, 18, 0, 16, C["concrete"]); bb(-18, 0, 15, 18, 9, 16, C["steel"]); bb(-18, 0, -16, -17, 9, 15, C["steel"]); bb(17, 0, -16, 18, 9, 15, C["steel"])
+    bb(-18, 0, -16, -5, 9, -15, C["steel"]); bb(5, 0, -16, 18, 9, -15, C["steel"]); bb(-5, 7, -16, 5, 9, -15, C["steel"])
+    door = bb(-5, 0, -16.2, 5, 7, -15.2, C["hazard"]); bb(-18, 9, -16, 18, 10, 16, C["concrete"]); bb(-20, 10, -18, 20, 14, 18, C["concrete"])
+    PARTS.append(dict(kind="bunker", poi=poi, d=[round(float(v), 6) for v in bd], base=bg, door=door, yaw=round(yaw + math.pi, 4), boxes=bx, ramps=[]))
+    placed.append((bd, 26))
+    LOOT.extend([dict(part=len(PARTS) - 1, p=[-12, bg + 0.05, 10], tier=4, kind=1), dict(part=len(PARTS) - 1, p=[12, bg + 0.05, 10], tier=4, kind=1)])
 
 
 def build_city(cty):
@@ -929,19 +988,55 @@ def build_city(cty):
     def fits(poly, gap=1.4):
         return S.blocks_p.contains(poly) and not overlaps(poly, gap)
 
-    def put(x, z, w, d, yaw, kind, floors, style):
+    def put(x, z, w, d, yaw, kind, floors, style, custom=None, label=None):
         dd = offset(CITY, x, z)
-        if kind == "tower":
+        if custom is not None:
+            add_building(kind, dd, poi, w=round(w, 2), d=round(d, 2), floors=floors, rot=0, **dict(custom))
+        elif kind == "tower":
             add_building("tower", dd, poi, w=w, d=d, floors=floors, tier=2, wall=C["glass"], fh=4.0, helipad=floors > 14, rot=0)
         else:
             add_building(kind, dd, poi, w=round(w, 2), d=round(d, 2), floors=floors, rot=0)
         PARTS[-1]["yaw"] = round(yaw_to_part(CITY, dd, yaw), 4)
         style_part(PARTS[-1], style)
+        if label:
+            PARTS[-1]["label"] = label
         placed[-1] = (dd, math.hypot(w, d) / 2)
         poly = rect(x, z, w, d, yaw)
         rects.append(poly)
         for c in cells(poly):
             grid.setdefault(c, []).append(poly)
+
+    def plot(w, d, r0=0.05, r1=0.7, gap=2.0, tries=5000):
+        """a free plot of w x d fronting a street: centre and yaw (front to the street), or None"""
+        for _ in range(tries):
+            a_, r_ = rng.uniform(0, math.tau), cty["R"] * rng.uniform(r0, r1)
+            x0, z0 = math.cos(a_) * r_, math.sin(a_) * r_
+            p_, q_ = nearest_points(Point(x0, z0), S.asphalt)
+            v = np.array([x0 - q_.x, z0 - q_.y])
+            L_ = float(np.linalg.norm(v))
+            if L_ < 1.0:
+                continue
+            n = v / L_
+            cx, cz = q_.x + n[0] * (SIDEWALK_W + 1.2 + d / 2), q_.y + n[1] * (SIDEWALK_W + 1.2 + d / 2)
+            yaw = math.atan2(-n[0], n[1])
+            if fits(rect(cx, cz, w, d, yaw), gap):
+                return cx, cz, yaw
+        return None
+
+    # 0a) the landmarks every district is known for, on the best plots
+    for kind_, w_, d_, fl_, custom_, style_, label_ in LANDMARKS.get(poi, []):
+        sp = plot(w_, d_) or plot(w_ * 0.8, d_ * 0.8, 0.05, 0.92, 1.4)
+        if not sp:
+            print(f"  {poi}: no plot for {kind_}")
+            continue
+        if kind_ == "bunker":
+            bunker_at(offset(CITY, sp[0], sp[1]), yaw_to_part(CITY, offset(CITY, sp[0], sp[1]), sp[2]), poi)
+            poly = rect(sp[0], sp[1], w_, d_, sp[2])
+            rects.append(poly)
+            for c in cells(poly):
+                grid.setdefault(c, []).append(poly)
+            continue
+        put(sp[0], sp[1], w_, d_, sp[2], kind_, fl_, style_, custom=custom_, label=label_)
 
     def put_kit(x, z, w, d, yaw, kit):
         dd = offset(CITY, x, z)
@@ -958,7 +1053,7 @@ def build_city(cty):
             grid.setdefault(c, []).append(poly)
 
     # 0) the hand-made buildings (tools/royale/userbuildings): full interiors, placed first on the best plots
-    for ub in UBS:
+    for ub in (UBS if poi == "citycenter" else []):
         for _ in range(6000):
             a_, r_ = rng.uniform(0, math.tau), cty["R"] * rng.uniform(0.08, 0.62)
             x0, z0 = math.cos(a_) * r_, math.sin(a_) * r_
@@ -1017,24 +1112,36 @@ def build_city(cty):
         if best % 2:
             w, d = d, w
         fl = int(bd_["floors"])
-        if fl >= 9:
+        rr_ = math.hypot(x, z) / cty["R"]
+        if poi in MAXFL and rr_ < 0.62 and w * d >= 330 and fl < 9 and rng.random() < 0.55:
+            fl = rng.randint(11, MAXFL[poi])            # skyline districts: the big central plots are towers
+        fl = min(fl, MAXFL.get(poi, 12))
+        if poi in SHEDS and fl <= 2 and w * d > 260:
+            kind = SHEDS[poi]
+            style = "military" if poi == "military" else "rustic" if kind == "barn" else "warehouse"
+            fl = 2 if kind in ("barracks", "barn") else 1
+        elif poi in LOWRISE and fl <= 3 and w * d < 460:
+            kind = LOWRISE[poi]
+            style = STYLE_OF.get(kind, "house")
+            fl = max(1, min(fl, 3)) if kind != "farmhouse" else 2
+        elif fl >= 9:
             kind, style = "tower", rng.choice(["glass", "glass", "modern"])
         elif bd_["kind"] == "office":
             kind, style = "office", rng.choice(["modern", "glass", "brick"]) if w * d < 1500 or fl > 3 else "modern"
         elif bd_["kind"] == "shop":
             kind, style = "shop", "shop"
         else:
-            kind, style = "apartment", rng.choice(["panel", "brick", "plaster"] if poi == "city" else ["panel", "panel", "plaster"] if poi == "gasworks" else ["plaster", "plaster", "brick"])
-            if poi == "cuenca" and fl <= 3:
-                kind, style = "townhouse", "house"
-        if w * d > 1400 and fl <= 4:
+            kind, style = "apartment", rng.choice(APT.get(poi, ["plaster", "brick", "panel"]))
+        if w * d > 1400 and fl <= 4 and kind in ("apartment", "office"):
             style = "modern"
-        put(x, z, w, d, yaw, kind, max(1, min(fl, 24)), style)
+        if nb >= OSM_CAP.get(poi, 120):
+            break
+        put(x, z, w, d, yaw, kind, max(1, fl), style, label=CLUBS.pop() if poi == "party" and kind == "shop" and CLUBS and rng.random() < 0.3 else None)
         nb += 1
 
     # 2) perimeter blocks: buildings shoulder to shoulder along every street, fronts to the sidewalk
     fill = 0
-    cap = {"city": 720, "gasworks": 380}.get(poi, 650)
+    cap = FILL_CAP.get(poi, 70)
     for blk in sorted(polys(S.blocks), key=lambda p: -p.area):
         if blk.area < 140 or fill >= cap:
             continue
@@ -1069,7 +1176,7 @@ def build_city(cty):
                     if kit:
                         put_kit(c[0], c[1], bw, bd, yaw, kit)
                     else:
-                        put(c[0], c[1], bw, bd, yaw, kind, fl, style)
+                        put(c[0], c[1], bw, bd, yaw, kind, fl, style, label=CLUBS.pop() if poi == "party" and kind == "shop" and CLUBS and rng.random() < 0.4 else None)
                     fill += 1
                     s_ += bw + rng.uniform(1.5, 3.2)
                 else:
@@ -1088,12 +1195,18 @@ def build_city(cty):
                 yaw = ax + rng.choice([0, math.pi / 2, math.pi, -math.pi / 2])
                 w, d = rng.uniform(30, 54), rng.uniform(12, 13.5)
                 xx, zz = x + rng.uniform(-5, 5), z + rng.uniform(-5, 5)
-                if fits(rect(xx, zz, w, d, yaw), 5.0):
-                    if poi == "cuenca":
-                        put(xx, zz, min(w, 24), d, yaw, "apartment", rng.choice([3, 4]), "plaster")
-                    else:
-                        put(xx, zz, w, d, yaw, "apartment", rng.choice([5, 5, 9, 9, 12] if poi == "city" else [4, 5, 5]), "panel")
-                    slabs += 1
+                if slabs >= 12:
+                    continue
+                if poi in ("citycenter", "downtown", "quarry", "command", "party", "university", "harbour", "resort"):
+                    if fits(rect(xx, zz, w, d, yaw), 5.0):
+                        put(xx, zz, w, d, yaw, "apartment", rng.choice([5, 5, 9, 9, 12] if poi in ("citycenter", "downtown") else [4, 5, 5]), "panel")
+                        slabs += 1
+                else:
+                    kind, fl, style = choose(cty, xx, zz)
+                    w, d = SIZE[kind]()
+                    if fits(rect(xx, zz, w, d, yaw), 3.0):
+                        put(xx, zz, w, d, yaw, kind, fl, style)
+                        slabs += 1
     cty["rects"] = rects
     print(f"  {poi}: {len(S.new_streets)} new streets, {len(S.junctions)} junctions")
     print(f"  {poi}: {sum(1 for q in PARTS if q.get('kit') and q['poi'] == poi)} CityBuilder kit buildings")
@@ -1107,55 +1220,10 @@ for cty in CITIES:
     build_city(cty)
 
 
-# landmarks
-lh = add_building("lighthouse", offset(d3(PD["lighthouse"][2], PD["lighthouse"][3]), -60, -40), "lighthouse", w=10, d=10, floors=10, tier=3, wall=C["white"], fh=3.6, trim=C["lhred"], chest_p=1.0, rot=0)
-obs_d = d3(PD["observatory"][2], PD["observatory"][3])
-add_building("observatory", obs_d, "observatory", w=16, d=16, floors=3, tier=4, wall=C["white"], fh=4.0, trim=C["steel"], chest_p=1.0, rot=0)
-add_building("hotel", offset(d3(PD["resort"][2], PD["resort"][3]), 20, 10), "resort", w=30, d=22, floors=14, tier=3, wall=C["glass2"], fh=4.0, helipad=True, trim=C["white"], chest_p=1.0)
-add_building("church", offset(d3(PD["ridge"][2], PD["ridge"][3]), 30, -20), "ridge", w=14, d=24, floors=2, tier=2, wall=C["white"], fh=5.0, gable=C["slate"], chest_p=1.0)
-
-# keycard bunker at Gorge Falls (doors are boxes in the part; the game opens them with a keycard)
-bd = offset(d3(PD["falls"][2], PD["falls"][3]), 60, -40)
-bg = height(bd)
-bx = []
-def bb(x0, y0, z0, x1, y1, z1, c):
-    bx.append([round((x0 + x1) / 2, 2), round(bg + (y0 + y1) / 2, 2), round((z0 + z1) / 2, 2), round(abs(x1 - x0), 2), round(abs(y1 - y0), 2), round(abs(z1 - z0), 2), c])
-    return len(bx) - 1
-bb(-18, -2, -16, 18, 0, 16, C["concrete"]); bb(-18, 0, 15, 18, 9, 16, C["steel"]); bb(-18, 0, -16, -17, 9, 15, C["steel"]); bb(17, 0, -16, 18, 9, 15, C["steel"])
-bb(-18, 0, -16, -5, 9, -15, C["steel"]); bb(5, 0, -16, 18, 9, -15, C["steel"]); bb(-5, 7, -16, 5, 9, -15, C["steel"])
-door = bb(-5, 0, -16.2, 5, 7, -15.2, C["hazard"]); bb(-18, 9, -16, 18, 10, 16, C["concrete"]); bb(-20, 10, -18, 20, 14, 18, C["rock"])
-PARTS.append(dict(kind="bunker", poi="falls", d=[round(float(v), 6) for v in bd], base=bg, door=door, boxes=bx, ramps=[]))
-placed.append((bd, 26))
-LOOT += [dict(part=len(PARTS) - 1, p=[-12, bg + 0.05, 10], tier=4, kind=1), dict(part=len(PARTS) - 1, p=[12, bg + 0.05, 10], tier=4, kind=1)]
-scatter("port", 10, ["warehouse"], 220)
-scatter("port", 6, ["townhouse", "house", "shop", "apartment"], 260)
-scatter("farms", 6, ["barn"], 300)
-scatter("farms", 4, ["farmhouse", "cottage"], 320)
-scatter("ridge", 4, ["house", "cottage", "townhouse", "shop"], 220)
-scatter("temple", 7, ["temple"], 240)
-scatter("temple", 6, ["hut", "watch"], 300)
-scatter("ashfall", 8, ["barracks"], 260)
-scatter("ashfall", 5, ["hangar"], 280)
-scatter("ashfall", 5, ["watch"], 300)
-scatter("volcano", 3, ["station"], 120, center=offset(d3(58, 52), -160, 60))
-scatter("resort", 4, ["villa"], 260)
-scatter("cove", 4, ["shack", "hut"], 220)
-scatter("lighthouse", 5, ["cottage", "house"], 180)
-scatter("smuggler", 4, ["shack"], 120)
-scatter("mintbay", 4, ["house", "cottage", "shack", "townhouse"], 210)
-scatter("falls", 3, ["station", "hut"], 160)
-scatter("radar", 3, ["station", "watch"], 150)
-scatter("frost", 4, ["station"], 170)
-scatter("observatory", 1, ["station"], 90)
-scatter("bridge", 3, ["shop", "house"], 150)
-for poi in ["city", "port", "farms", "ridge", "gasworks", "mintbay"]:
-    pass
+# landmarks and the keycard bunker are placed with their districts (LANDMARKS)
 # buildings line the streets: fronts to the sidewalk along every side street and lane, and along the main
 # road where it runs through a town or suburb
-TOWN_KINDS = dict(port=["townhouse", "house", "shop", "apartment", "warehouse"], farms=["farmhouse", "cottage", "barn", "house"],
-                  ridge=["house", "cottage", "townhouse", "shop"], temple=["hut", "hut", "watch"], ashfall=["barracks", "barracks", "watch"],
-                  resort=["villa", "villa", "shop"], cove=["shack", "hut"], lighthouse=["cottage", "house"], mintbay=["house", "cottage", "shack", "townhouse", "shop"],
-                  bridge=["shop", "house"], smuggler=["shack"], radar=["station", "watch"], falls=["hut", "station"])
+TOWN_KINDS = {}
 SUBURB_KINDS = ["house", "house", "cottage", "townhouse", "shop", "house", "apartment"]
 COUNTRY_KINDS = ["house", "cottage", "farmhouse", "shack", "barn"]
 ROADW = {}
@@ -1871,12 +1939,7 @@ def surf(d):
     return [round(float(v), 6) for v in d], round(height(d) + 0.1, 2)
 
 
-BOSSES = []
-for bid, name, poi, hp, style, off in [("magma", "Magma Warden", "volcano", 2600, "magma", (25, 10)), ("rarebeard", "Captain Rarebeard", "cove", 2000, "pirate", (0, 30)),
-                                        ("colossus", "Iron Colossus", "ashfall", 3200, "mech", (-30, 20))]:
-    d = offset(d3(PD[poi][2], PD[poi][3]), *off)
-    dd, y = surf(d)
-    BOSSES.append(dict(id=bid, name=name, poi=poi, hp=hp, style=style, d=dd, y=y))
+BOSSES = []   # one boss a match, placed by the game at a random district
 
 
 def road_yaw(d, a, b):
@@ -1910,10 +1973,27 @@ for r in ROADS3:
             continue
         y = float(P_[k][3]) + 0.4
         VEHICLES.append(dict(type=vrng.choice(kinds), d=[round(float(v), 6) for v in d], y=round(y, 2), yaw=round(road_yaw(d, a, b), 3), locked=False))
-for poi, typ, off, locked in [("resort", "heli", (40, -30), False), ("ashfall", "heli", (60, 40), False), ("ashfall", "apache", (-70, -40), True), ("ashfall", "tank", (40, -60), True)]:
-    d = offset(d3(PD[poi][2], PD[poi][3]), *off)
-    dd, y = surf(d)
-    VEHICLES.append(dict(type=typ, d=dd, y=round(y + 0.3, 2), yaw=0.0, locked=locked))
+# helicopters stand on the airfield (and one each at the base, the resort and the command centre); tanks at the base
+stree = cKDTree(dense[:, :3] * R)
+for poi, typ, n_, locked in [("airfield", "heli", 5, False), ("airfield", "apache", 1, True), ("military", "heli", 1, False), ("military", "apache", 1, True),
+                             ("military", "tank", 2, True), ("resort", "heli", 1, False), ("command", "heli", 1, False), ("command", "tank", 1, True)]:
+    cty_ = CBY[poi]
+    got = 0
+    for _ in range(4000):
+        if got >= n_:
+            break
+        a_, r_ = vrng.uniform(0, math.tau), cty_["R"] * vrng.uniform(0.05, 0.8)
+        d = offset(cty_["d"], math.cos(a_) * r_, math.sin(a_) * r_)
+        dd_, ii = ptree.query(d * R)
+        if dd_ < prad[ii] + 9:
+            continue
+        ds_, _ = stree.query(d * R)
+        if ds_ < 9 or any(np.linalg.norm(np.array(v_["d"]) - d) * R < 16 for v_ in VEHICLES if "d" in v_):
+            continue
+        dd, y = surf(d)
+        VEHICLES.append(dict(type=typ, d=dd, y=round(y + 0.3, 2), yaw=round(vrng.uniform(0, 6.28), 2), locked=locked))
+        got += 1
+    print(f"  {poi}: {got}/{n_} {typ}")
 # the tank inside the keycard bunker
 bpart = next(i for i, p_ in enumerate(PARTS) if p_["kind"] == "bunker")
 VEHICLES.append(dict(type="tank", part=bpart, p=[0.0, round(PARTS[bpart]["base"] + 0.4, 2), 4.0], yaw=0.0, locked=True))

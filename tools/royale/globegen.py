@@ -98,121 +98,81 @@ def fbm(p, freq, octaves=5, seed=0.0):
 # ----------------------------------------------------------------------------------------------
 # the layout: POIs at (lon, lat), continents as caps and capsules
 # ----------------------------------------------------------------------------------------------
+# One urban planet: twenty districts on three land masses, joined by causeways and bridges. No mountains and
+# no countryside: the land is the districts plus the built-up corridors between them, around an inland sea
+# and three lakes. Every district is laid out on a real street plan from OpenStreetMap (osm_city.py).
 POIS = [
     # id, name, lon, lat, radius m, tier, desc
-    ("city", "Primal City", 0, 4, 420, 2, "Neon KitBash towers along the canal. Rooftop legendaries."),
-    ("port", "Port Town", -22, -14, 260, 1, "Brick warehouses and the harbour."),
-    ("farms", "Floor Price Farms", 4, -24, 330, 1, "Barns, silos and open fields."),
-    ("ridge", "Ridgeview", 20, 18, 220, 2, "Hill village with a church tower."),
-    ("observatory", "Mount Rare", 26, 40, 170, 4, "Observatory on the summit."),
-    ("volcano", "Volcano Peak", 58, 52, 260, 3, "Boss: Magma Warden."),
-    ("radar", "Radar Hill", 86, 34, 180, 3, "Radar domes on a sniper hill."),
-    ("ashfall", "Ashfall Base", 112, 8, 320, 3, "Burning plateau base. Boss: Iron Colossus."),
-    ("falls", "Gorge Falls", 128, -12, 200, 3, "Keycard bunker by the waterfall. The tank waits inside."),
-    ("gasworks", "Angren", 96, -24, 480, 2, "Mining town on a real street plan (OpenStreetMap)."),
-    ("bridge", "Gas Fee Bridge", 130, -30, 160, 2, "The high bridge over the fjord."),
-    ("cove", "Pirate Cove", 160, -40, 240, 2, "Galleons in the bay. Boss: Captain Rarebeard."),
-    ("carrier", "Carrier Strike", 168, 18, 220, 4, "Aircraft carrier. The Apache waits on deck."),
-    ("resort", "Sunset Resort", -150, -18, 300, 3, "Hotel tower with a rooftop helicopter."),
-    ("smuggler", "Smuggler's Rock", -125, -46, 160, 2, "Shacks on a rocky islet."),
-    ("temple", "Jungle Temple", -72, 12, 300, 3, "Stone temples deep in the jungle."),
-    ("mintbay", "Mint Bay", -48, 36, 230, 1, "Fishing village on the north shore."),
-    ("lighthouse", "Lighthouse Point", -100, 40, 200, 2, "Climb the lighthouse for a rare chest."),
-    ("frost", "Frost Peak", -20, 74, 220, 4, "Ice station near the north pole. Legendary cache."),
-    ("cuenca", "Cuenca", -58, -42, 560, 2, "Colonial Andes city on a real street plan (OpenStreetMap)."),
+    ("citycenter", "City Center", 0, 6, 380, 3, "Glass towers on a Manhattan grid. Ziplines between the roofs."),
+    ("downtown", "Downtown", 26, 0, 340, 3, "High-rise canyon on the Chicago Loop plan. Elevators to the top."),
+    ("party", "Party District", 10, -20, 280, 2, "Clubs, strip clubs and bars along the Reeperbahn."),
+    ("highclass", "High Class Area", -24, 22, 300, 2, "Mansions behind hedges on the Beverly Hills flats."),
+    ("university", "University Campus", 22, 28, 300, 2, "Lecture halls and dorms round the old yard."),
+    ("harbour", "Harbour", -26, -10, 320, 2, "Warehouses on the quays of the old port."),
+    ("industrial", "Industrial District", -10, -40, 320, 1, "Sheds, depots and factory halls."),
+    ("command", "Command Center", 50, 18, 280, 4, "Government quarter. The keycard bunker is under the ministry."),
+    ("overlook", "Overlook", 80, 36, 240, 2, "Hill quarter above the strait with a viewing terrace."),
+    ("military", "Military Base", 100, 10, 320, 4, "Barracks, motor pool and hangars. The tank waits inside."),
+    ("airfield", "Airfield", 126, 22, 340, 3, "Hangars and the control tower. Helicopters stand on the apron."),
+    ("powerplant", "Power Plant", 128, -8, 280, 3, "Turbine halls and cooling towers by the reservoir."),
+    ("quarry", "Quarry", 104, -22, 300, 2, "Mining town by the stone works."),
+    ("radio", "Radio Station", 150, 6, 260, 3, "Broadcast studios under the mast."),
+    ("observatory", "Observatory", 140, 44, 240, 4, "The dome on the park hill."),
+    ("oldvillage", "Old Village", -66, 20, 260, 1, "Crooked medieval lanes inside the old wall."),
+    ("fishing", "Fishing Village", -58, -12, 240, 1, "Gabled houses on the dyke."),
+    ("farm", "Farm Fields", -88, -6, 300, 1, "Barns, sheds and glasshouses between the plots."),
+    ("lighthouse", "Lighthouse", -96, 34, 220, 2, "Climb the lighthouse for a rare chest."),
+    ("resort", "Holiday Beach Resort", -112, -28, 320, 3, "Hotel towers on the beach with rooftop helipads."),
 ]
 PD = {p[0]: p for p in POIS}
+# district: OpenStreetMap extract, height of its flat pad (m above the sea), service roads kept
+DISTRICTS = dict(
+    citycenter=dict(pad=7.0), downtown=dict(pad=7.0), party=dict(pad=6.5), highclass=dict(pad=9.0), university=dict(pad=8.0, service=1),
+    harbour=dict(pad=5.0), industrial=dict(pad=6.0, service=1), command=dict(pad=8.0), overlook=dict(pad=20.0), military=dict(pad=8.0, service=1),
+    airfield=dict(pad=7.0, service=1), powerplant=dict(pad=6.0, service=1), quarry=dict(pad=9.0), radio=dict(pad=8.0, service=1), observatory=dict(pad=16.0),
+    oldvillage=dict(pad=8.0), fishing=dict(pad=4.5), farm=dict(pad=6.0, service=1), lighthouse=dict(pad=5.0), resort=dict(pad=4.5))
+# lakes (lon, lat, radius): Mirror Lake, the Reservoir, Mill Lake
+LAKES = [(33, 15, 120), (111, -7, 150), (-71, 1, 190)]
 
-# land: caps (lon, lat, radius) + capsules (polyline of (lon,lat), half-width)
-CAPS = [
-    (2, 2, 900), (-18, -16, 620), (6, -26, 700), (22, 22, 650), (30, 42, 560), (55, 50, 620), (84, 34, 420),
-    (110, 6, 760), (100, -22, 640), (132, -20, 600), (158, -40, 430), (-150, -18, 520), (-125, -46, 200),
-    (-72, 12, 720), (-50, 34, 520), (-100, 40, 420), (-20, 74, 520), (168, 18, 0),
-    (-58, -42, 900),
-]
-CAPSULES = [
-    ([(0, 4), (24, 30), (40, 46), (58, 52)], 300),          # northern mountain arm
-    ([(58, 52), (86, 34), (110, 8)], 260),                   # volcano -> radar -> ashfall
-    ([(0, -10), (40, -18), (70, -20), (96, -24)], 240),      # southern isthmus to the east
-    ([(-20, 4), (-50, 10), (-72, 12)], 260),                 # west: city -> jungle
-    ([(-72, 12), (-60, 28), (-48, 36)], 220),
-    ([(-48, 36), (-80, 40), (-100, 40)], 170),               # thin cape to the lighthouse
-    ([(-10, 40), (-20, 60), (-20, 74)], 200),                # ridge north to the frost peak
-    ([(160, -40), (-178, -33), (-162, -24), (-150, -18)], 150),  # island chain: cove -> resort (walk all the way round)
-    ([(-100, 40), (-118, 26), (-136, 6), (-150, -18)], 150),     # cape chain: lighthouse -> resort
-    ([(-18, -16), (-34, -28), (-50, -38)], 260),                 # south-west: Port Town -> Cuenca valley
-]
-# water carved back: fjord (sea inlet) and the city canal
-FJORD = [(146, -46), (138, -36), (130, -28), (128, -20), (128, -14)]
-CANAL = [(-30, 3), (-14, 4), (14, 4), (24, 6)]
-# mountain ridges (polyline, height)
-RIDGES = [([(-6, 30), (14, 40), (26, 40), (40, 46), (52, 52)], 150), ([(100, 20), (118, 24), (130, 14)], 80),
-          ([(-90, 18), (-72, 22), (-60, 30)], 75), ([(-26, 62), (-20, 74), (-12, 80)], 120),
-          ([(-40, -62), (-58, -68), (-80, -60), (-88, -44)], 135),  # the Andes wall behind Cuenca
-          # lower ranges and hills spread over the continents (a small planet wants many soft mountains, not one giant)
-          ([(30, -40), (44, -34), (60, -38)], 130), ([(70, -6), (82, -14), (92, -6)], 123), ([(120, -2), (136, -8)], 101),
-          ([(150, -32), (164, -48)], 94), ([(-34, 18), (-44, 24), (-56, 22)], 116), ([(-110, 50), (-96, 54), (-84, 48)], 101),
-          ([(-166, -14), (-156, -28)], 87), ([(-30, -46), (-40, -56)], 123), ([(8, 58), (20, 64), (-4, 66)], 137),
-          ([(76, 50), (90, 44)], 108), ([(-130, -40), (-118, -52)], 79), ([(40, 10), (52, 0), (62, 6)], 101)]
+# the built-up corridors: every listed link is solid land or a short bridge
+EDGES = [("citycenter", "downtown"), ("citycenter", "party"), ("citycenter", "highclass"), ("citycenter", "university"), ("citycenter", "harbour"),
+         ("downtown", "party"), ("downtown", "university"), ("downtown", "command"), ("university", "command"), ("harbour", "industrial"),
+         ("party", "industrial"), ("harbour", "highclass"), ("command", "overlook"), ("overlook", "military"), ("military", "airfield"),
+         ("military", "quarry"), ("military", "powerplant"), ("airfield", "powerplant"), ("airfield", "observatory"), ("airfield", "radio"),
+         ("powerplant", "radio"), ("powerplant", "quarry"), ("highclass", "oldvillage"), ("harbour", "fishing"), ("oldvillage", "fishing"),
+         ("oldvillage", "farm"), ("fishing", "farm"), ("oldvillage", "lighthouse"), ("farm", "resort")]
+# land: a cap under every district, a ring of shore round every lake, a strip along every link
+CAPS = [(p[2], p[3], p[4] + 120) for p in POIS] + [(lo, la, r + 170) for lo, la, r in LAKES]
+CAPSULES = [([(PD[a][2], PD[a][3]), (PD[b][2], PD[b][3])], 120) for a, b in EDGES]
+FJORD, CANAL, RIDGES = [], [], []
+RIM = 0.0
+
 
 def terrain_at(P, crater=True):
     """terrain height (m above sea level) for unit directions P (...,3); also returns the land field"""
     field = np.full(P.shape[:-1], -1e9)
     for lo, la, r in CAPS:
-        if r > 0:
-            field = np.maximum(field, r - gdist(P, d3(lo, la)))
+        field = np.maximum(field, r - gdist(P, d3(lo, la)))
     for pts, w in CAPSULES:
         field = np.maximum(field, w - path_dist(P, pts))
-    field = field + 110 * fbm(P, 5.0, 5, 1.0) + 40 * fbm(P, 14.0, 3, 9.0)
-    dF = path_dist(P, FJORD)
-    dC = path_dist(P, CANAL)
+    field = field + 38 * fbm(P, 5.0, 5, 1.0) + 12 * fbm(P, 14.0, 3, 9.0)
+    for lo, la, r in LAKES:
+        field = np.minimum(field, gdist(P, d3(lo, la)) - r + 10 * fbm(P, 12.0, 3, 5.0))
     land = field > 0
-    # heights
     din = np.clip(field, 0, None)
-    hgt = 2.0 + 45 * np.clip(din / 600, 0, 1) ** 1.2 + 18 * fbm(P, 9.0, 5, 3.0) * np.clip(din / 200, 0, 1)
-    rid = 1 - np.abs(fbm(P, 11.0, 5, 21.0))
-    for pts, h in RIDGES:
-        d = path_dist(P, pts)
-        hgt += h * np.clip(1 - d / (380 if h >= 120 else 300), 0, 1) ** 1.6 * (0.6 + 0.5 * rid) * np.clip(din / 220, 0, 1)
-    for pid, peak, rad in [("observatory", 80, 300), ("volcano", 130, 380)]:
-        d = gdist(P, d3(PD[pid][2], PD[pid][3]))
-        hgt += peak * np.clip(1 - d / rad, 0, 1) ** 1.3 * np.clip(din / 160, 0, 1)
-    dv = gdist(P, d3(58, 52))
-    if crater:
-        rim = RIM  # volcano rim height (measured once below)
-        hgt = np.where(dv < 70, np.minimum(hgt, rim - 40 + 30 * np.clip(dv / 70, 0, 1)), hgt)
-    da = gdist(P, d3(112, 8))
-    k = np.clip(1 - (da - 260) / 220, 0, 1)
-    hgt = hgt * (1 - k) + 95 * k
-    dcity = gdist(P, d3(0, 4))
-    k = np.clip(1 - (dcity - 640) / 170, 0, 1)
-    hgt = hgt * (1 - k) + 7 * k
-    dang = gdist(P, d3(96, -24))
-    k = np.clip(1 - (dang - 560) / 170, 0, 1)
-    hgt = hgt * (1 - k) + 24 * k
-    dcu = gdist(P, d3(-58, -42))
-    k = np.clip(1 - (dcu - 680) / 170, 0, 1)
-    hgt = hgt * (1 - k) + 30 * k
-    k = k * 0
-    hgt = hgt * (1 - k) + 7 * k
+    # flat coastal plain: no hills, a metre or two of roll
+    hgt = 2.0 + 4.5 * np.clip(din / 140, 0, 1) + 1.0 * fbm(P, 9.0, 4, 3.0) * np.clip(din / 160, 0, 1)
+    for p in POIS:
+        dp = gdist(P, d3(p[2], p[3]))
+        k = np.clip(1 - (dp - (p[4] + 60)) / 170, 0, 1)
+        hgt = hgt * (1 - k) + DISTRICTS[p[0]]["pad"] * k
     beach = np.clip(field / 30, 0, 1)
     hgt = np.where(field < 30, 0.5 + 2 * beach, hgt)
-    fj = np.clip(1 - (dF - 45) / 40, 0, 1)
-    cn = np.clip(1 - (dC - 20) / 6, 0, 1) * (dcity < 700) * 0.0  # canal removed: Rarible City now uses a real street plan
-    hgt = hgt * (1 - np.maximum(fj, cn)) + (-6) * np.maximum(fj, cn)
     depth = -2 - 30 * np.clip(-field / 400, 0, 1)
-    hgt = np.where(land | (fj > 0) | (cn > 0), hgt, depth)
-    land = hgt > 0.2
+    hgt = np.where(land, hgt, depth)
     return hgt, field
 
 
-_th = np.linspace(0, 2 * np.pi, 48, endpoint=False)
-_c = d3(58, 52)
-_u = np.cross([0.0, 1.0, 0.0], _c); _u /= np.linalg.norm(_u)
-_v = np.cross(_c, _u)
-_a = 70.0 / R
-RIM = float(np.mean(terrain_at(np.array([_c * np.cos(_a) + (_u * np.cos(t) + _v * np.sin(t)) * np.sin(_a) for t in _th]), crater=False)[0]))
-print(f"volcano rim {RIM:.1f} m")
 print("layout...")
 hgt, field = terrain_at(P)
 rim = RIM
@@ -287,20 +247,14 @@ def astar(a, b):
     return out
 
 
-EDGES = [("city", "port"), ("city", "farms"), ("port", "farms"), ("city", "ridge"), ("ridge", "observatory"),
-         ("observatory", "volcano"), ("volcano", "radar"), ("radar", "ashfall"), ("farms", "gasworks"),
-         ("gasworks", "ashfall"), ("ashfall", "falls"), ("gasworks", "bridge"), ("bridge", "cove"), ("falls", "bridge"),
-         ("city", "temple"), ("temple", "mintbay"), ("mintbay", "lighthouse"), ("ridge", "frost"), ("mintbay", "frost"),
-         ("cove", "resort"), ("resort", "lighthouse"), ("resort", "smuggler"),
-         ("port", "cuenca"), ("farms", "cuenca")]
 # a denser network: every town also links to its nearest neighbours, so the roads form loops all over the map
 N_MANUAL = len(EDGES)
-_land = [p for p in POIS if p[0] not in ("carrier", "smuggler")]
+_land = list(POIS)
 _have = {frozenset(e) for e in EDGES}
 for p in _land:
     near = sorted(((gdist(d3(p[2], p[3]), d3(q[2], q[3])), q[0]) for q in _land if q[0] != p[0]))
     for dist_, qid in near[:3]:
-        if dist_ < 2300 and frozenset((p[0], qid)) not in _have:
+        if dist_ < 1000 and frozenset((p[0], qid)) not in _have:
             _have.add(frozenset((p[0], qid)))
             EDGES.append((p[0], qid))
 ROADS = []
@@ -347,7 +301,7 @@ else:
     RENDER = False
 json.dump(dict(R=R, pois=[dict(id=p[0], name=p[1], lon=p[2], lat=p[3], r=p[4], tier=p[5], desc=p[6]) for p in POIS],
                caps=CAPS, capsules=CAPSULES, fjord=FJORD, canal=CANAL, ridges=RIDGES, roads=ROADS,
-               bosses=dict(magma="volcano", rarebeard="cove", colossus="ashfall"), bunker="falls"),
+               bosses={}, bunker="command", lakes=LAKES),
           open(os.path.join(OUT, "globe.json"), "w"))
 
 # ----------------------------------------------------------------------------------------------
