@@ -133,8 +133,9 @@ export async function checkRoles(input: { evm: string; sol: string; country: str
   awarded: { reason: string; points: number }[];
   added: string[];
   dm: string;
+  warning: string;
 }> {
-  const empty = { ok: false as const, hits: [] as RoleHit[], isAdmin: false, awarded: [] as { reason: string; points: number }[], added: [] as string[], dm: "" };
+  const empty = { ok: false as const, hits: [] as RoleHit[], isAdmin: false, awarded: [] as { reason: string; points: number }[], added: [] as string[], dm: "", warning: "" };
   const who = signer();
   if (!who) return { ...empty, note: "Open your /verify link again." };
   const res = await askBot("POST", "/v1/roles/check", { ...whoBody(who), wallet_evm: input.evm, wallet_sol: input.sol, country: input.country });
@@ -152,7 +153,7 @@ export async function checkRoles(input: { evm: string; sol: string; country: str
         return { reason: String(row.reason || ""), points: Number(row.points) || 0 };
       })
     : [];
-  return { ok: true, note: "", hits, isAdmin: res.body.is_admin === true, awarded, added: Array.isArray(res.body.added) ? res.body.added.map((item) => text(item)).filter(Boolean) : [], dm: text(res.body.dm) };
+  return { ok: true, note: "", hits, isAdmin: res.body.is_admin === true, awarded, added: Array.isArray(res.body.added) ? res.body.added.map((item) => text(item)).filter(Boolean) : [], dm: text(res.body.dm), warning: text(res.body.warning) };
 }
 
 export async function saveAvatar(url: string) {
@@ -328,6 +329,39 @@ export async function loadAnalytics(range: AnalyticsRange): Promise<{ ok: boolea
   const report = reportFromBot(res.body, range);
   if (!report) return { ok: false, note: "Analytics could not be read.", report: null };
   return { ok: true, note: "", report };
+}
+
+export type WeekWinner = {
+  week: string;
+  start: string;
+  end: string;
+  discordId: string;
+  username: string;
+  points: number;
+  tied: number;
+};
+
+export async function loadWeeklyWinners(): Promise<{ ok: boolean; note: string; weeks: WeekWinner[] }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again.", weeks: [] };
+  const res = await askBot("POST", "/v1/weekly-winners", whoBody(who));
+  if (!res) return { ok: false, note: "The bot did not answer. Redeploy the bot, then open this page again.", weeks: [] };
+  if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "Weekly winners could not be loaded.", weeks: [] };
+  const weeks = Array.isArray(res.body.weeks)
+    ? res.body.weeks.map((item) => {
+        const row = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
+        return {
+          week: text(row.week),
+          start: text(row.start),
+          end: text(row.end),
+          discordId: text(row.discord_id),
+          username: text(row.username),
+          points: Number(row.points) || 0,
+          tied: Number(row.tied) || 0,
+        };
+      })
+    : [];
+  return { ok: true, note: "", weeks };
 }
 
 export type MemberRow = {

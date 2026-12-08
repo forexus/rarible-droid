@@ -92,6 +92,11 @@ def randbelow(n: int) -> int:
     return secrets.randbelow(n)
 
 
+def clean_name(username: str) -> str:
+    text = "".join(ch for ch in str(username or "") if ch.isprintable() and ch != "\x00")
+    return " ".join(text.split())[:32].strip()
+
+
 def sign_link(discord_id: str, username: str = "") -> str:
     if not VERIFY_SECRET or not SITE_URL:
         raise RuntimeError("VERIFY_SECRET and SITE_URL are required")
@@ -99,7 +104,7 @@ def sign_link(discord_id: str, username: str = "") -> str:
     msg = f"{discord_id}.{stamp}".encode()
     digest = hmac.new(VERIFY_SECRET.encode(), msg, hashlib.sha256).hexdigest()
     query = {"d": discord_id, "t": stamp, "s": digest}
-    name = " ".join(username.split())[:32].strip()
+    name = clean_name(username)
     if name:
         query["u"] = name
     return f"{SITE_URL}/verify?{urlencode(query)}"
@@ -241,17 +246,21 @@ def award(discord_id: str, delta: int, reason: str, kind: str) -> int:
 
 
 def ensure_profile(user: discord.abc.User) -> None:
+    name = clean_name(getattr(user, "display_name", "") or "") or "collector"
     client = supabase()
     if client is None:
-        MEM.profile(str(user.id), user.display_name)
+        MEM.profile(str(user.id), name)
         return
     client.table("profiles").upsert(
-        {"discord_id": str(user.id), "username": user.display_name},
+        {"discord_id": str(user.id), "username": name},
         on_conflict="discord_id",
     ).execute()
 
 
 def is_staff(interaction: discord.Interaction) -> bool:
+    handle = str(getattr(interaction.user, "name", "") or "").lstrip("@").lower()
+    if handle == "rarible":
+        return True
     if not isinstance(interaction.user, discord.Member):
         return False
     if ADMIN_ROLE_ID and any(str(role.id) == ADMIN_ROLE_ID for role in interaction.user.roles):
@@ -335,7 +344,10 @@ async def verify_cmd(interaction: discord.Interaction) -> None:
     if not limited(f"verify:{interaction.user.id}"):
         await interaction.response.send_message("Slow down a moment.", ephemeral=True)
         return
-    ensure_profile(interaction.user)
+    try:
+        ensure_profile(interaction.user)
+    except Exception as exc:
+        print(f"verify profile: {exc}")
     try:
         url = sign_link(str(interaction.user.id), interaction.user.display_name)
     except RuntimeError as exc:
@@ -1083,6 +1095,121 @@ def valid_sol(value: str) -> bool:
     return bool(re.fullmatch(r"[1-9A-HJ-NP-Za-km-z]{32,44}", value))
 
 
+def _profile_rows() -> list[dict[str, Any]]:
+    return [row for row in MEM.data.get("profiles", {}).values() if isinstance(row, dict)]
+
+
+def _take_holders(found: dict[str, dict[str, Any]], rows: list[dict[str, Any]], evm_key: str, sol: str, keeper: str) -> None:
+    for row in rows:
+        discord_id = str(row.get("discord_id") or "")
+        if not discord_id or discord_id == keeper:
+            continue
+        owned_evm = str(row.get("wallet_evm") or "").strip().lower()
+        owned_sol = str(row.get("wallet_sol") or "").strip()
+        legacy = str(row.get("wallet") or "").strip()
+        legacy_evm = legacy.lower() if legacy.startswith("0x") else ""
+        legacy_sol = legacy if legacy and not legacy.startswith("0x") else ""
+        hit_evm = bool(evm_key) and evm_key in {owned_evm, legacy_evm}
+        hit_sol = bool(sol) and sol in {owned_sol, legacy_sol}
+        if hit_evm or hit_sol:
+            found[discord_id] = row
+
+
+def wallet_holders(evm: str, sol: str, keeper: str) -> list[dict[str, Any]]:
+    """Other Discord accounts that already saved this EVM or Solana address."""
+    evm_key = evm.lower()
+    found: dict[str, dict[str, Any]] = {}
+    client = supabase()
+    if client is None:
+        _take_holders(found, _profile_rows(), evm_key, sol, keeper)
+        return list(found.values())
+    columns = "discord_id,username,wallet,wallet_evm,wallet_sol"
+    queries: list[Any] = []
+    try:
+        if evm_key:
+            queries.append(client.table("profiles").select(columns).ilike("wallet_evm", evm).limit(30))
+            queries.append(client.table("profiles").select(columns).ilike("wallet", evm).limit(30))
+        if sol:
+            queries.append(client.table("profiles").select(columns).eq("wallet_sol", sol).limit(30))
+            queries.append(client.table("profiles").select(columns).eq("wallet", sol).limit(30))
+        for query in queries:
+            _take_holders(found, query.execute().data or [], evm_key, sol, keeper)
+    except Exception as exc:
+        print(f"wallet holders: {exc}")
+    return list(found.values())
+
+
+def clear_shared_wallet(row: dict[str, Any], evm: str, sol: str) -> None:
+    discord_id = str(row.get("discord_id") or "")
+    if not discord_id:
+        return
+    evm_key = evm.lower()
+    owned_evm = str(row.get("wallet_evm") or "").strip()
+    owned_sol = str(row.get("wallet_sol") or "").strip()
+    legacy = str(row.get("wallet") or "").strip()
+    next_evm = "" if evm_key and owned_evm.lower() == evm_key else owned_evm
+    next_sol = "" if sol and owned_sol == sol else owned_sol
+    next_legacy = legacy
+    if evm_key and legacy.lower() == evm_key:
+        next_legacy = next_evm or next_sol
+    if sol and legacy == sol:
+        next_legacy = next_sol or next_evm
+    patch = {"wallet_evm": next_evm, "wallet_sol": next_sol, "wallet": next_legacy or next_evm or next_sol}
+    client = supabase()
+    if client is None:
+        saved = MEM.data["profiles"].get(discord_id)
+        if isinstance(saved, dict):
+            saved.update(patch)
+            MEM.save()
+        return
+    try:
+        client.table("profiles").update(patch).eq("discord_id", discord_id).execute()
+    except Exception as exc:
+        print(f"wallet clear {discord_id}: {exc}")
+
+
+async def strip_catalog_roles(discord_id: str) -> None:
+    """Take back every role this bot can assign. The staff role stays."""
+    if not str(discord_id).isdigit():
+        return
+    staff_role = str(ADMIN_ROLE_ID or "")
+    for role in load_roles():
+        discord_role = str(role.get("discord_role_id") or "")
+        if not discord_role.isdigit() or discord_role == staff_role:
+            continue
+        try:
+            note = await set_discord_role(discord_id, discord_role, False)
+            if note:
+                print(f"role strip {discord_id}: {note}")
+        except Exception as exc:
+            print(f"role strip {discord_id}: {exc}")
+    client = supabase()
+    if client is None:
+        for row in MEM.data.setdefault("user_roles", []):
+            if str(row.get("discord_id") or "") == discord_id:
+                row["granted"] = False
+        MEM.save()
+        return
+    try:
+        client.table("user_roles").update({"granted": False}).eq("discord_id", discord_id).execute()
+    except Exception as exc:
+        print(f"role strip rows {discord_id}: {exc}")
+
+
+async def release_shared_wallets(evm: str, sol: str, keeper: str) -> str:
+    holders = wallet_holders(evm, sol, keeper)
+    if not holders:
+        return ""
+    for row in holders:
+        discord_id = str(row.get("discord_id") or "")
+        await strip_catalog_roles(discord_id)
+        clear_shared_wallet(row, evm, sol)
+    count = len(holders)
+    if count == 1:
+        return "This wallet is already registered to another Discord account. Roles were removed from that account."
+    return f"This wallet is already registered to {count} other Discord accounts. Roles were removed from those accounts."
+
+
 async def http_join(request: web.Request) -> web.Response:
     try:
         body = await request.json()
@@ -1099,33 +1226,41 @@ async def http_join(request: web.Request) -> web.Response:
     country = str(body.get("country") or "").strip()[:8]
     evm_ok = valid_evm(evm)
     sol_ok = valid_sol(sol)
+    existing = profile_row(discord_id)
+    if not evm_ok:
+        kept = str(existing.get("wallet_evm") or "").strip()
+        evm = kept if valid_evm(kept) else ""
+        evm_ok = bool(evm)
+    if not sol_ok:
+        kept = str(existing.get("wallet_sol") or "").strip()
+        sol = kept if valid_sol(kept) else ""
+        sol_ok = bool(sol)
     if not evm_ok and not sol_ok:
         return web.json_response({"error": "bad wallet"}, status=400)
-    if not evm_ok:
-        evm = ""
-    if not sol_ok:
-        sol = ""
     if not country:
         return web.json_response({"error": "bad country"}, status=400)
+    warning = await release_shared_wallets(evm if evm_ok else "", sol if sol_ok else "", discord_id)
+    staff = await member_is_staff(discord_id)
+    if staff:
+        await release_automatic_pause(discord_id)
     row = {"discord_id": discord_id, "username": username, "wallet": evm or sol, "wallet_evm": evm, "wallet_sol": sol, "country": country}
     client = supabase()
     if client is None:
         saved = MEM.profile(discord_id, username)
         saved.update(row)
         MEM.save()
-        return web.json_response({"ok": True, "is_admin": await member_is_staff(discord_id)})
+        return web.json_response({"ok": True, "is_admin": staff, "warning": warning})
     client.table("profiles").upsert(row, on_conflict="discord_id").execute()
-    staff = await member_is_staff(discord_id)
     client.table("profiles").update({"is_admin": staff}).eq("discord_id", discord_id).execute()
-    return web.json_response({"ok": True, "is_admin": staff})
+    return web.json_response({"ok": True, "is_admin": staff, "warning": warning})
 
 
 EVENT_URL = re.compile(r"discord(?:app)?\.com/events/(\d{15,22})/(\d{15,22})", re.I)
 
 
-async def discord_json(path: str) -> tuple[int, dict[str, Any]]:
+async def discord_payload(path: str) -> tuple[int, Any]:
     if not TOKEN:
-        return 500, {}
+        return 500, None
     async with aiohttp.ClientSession() as session:
         async with session.get(
             f"https://discord.com/api/v10{path}",
@@ -1135,8 +1270,13 @@ async def discord_json(path: str) -> tuple[int, dict[str, Any]]:
             try:
                 body = await res.json(content_type=None)
             except Exception:
-                body = {}
-            return res.status, body if isinstance(body, dict) else {}
+                body = None
+            return res.status, body
+
+
+async def discord_json(path: str) -> tuple[int, dict[str, Any]]:
+    status, body = await discord_payload(path)
+    return status, body if isinstance(body, dict) else {}
 
 
 def stage_task(event_id: str) -> dict[str, Any] | None:
@@ -1182,10 +1322,8 @@ async def http_stage_open(request: web.Request) -> web.Response:
         points = 0
     if points < 1 or points > 1000:
         return web.json_response({"ok": False, "error": "Points must be from 1 to 1000."}, status=400)
-    status, member = await discord_json(f"/guilds/{guild_id}/members/{discord_id}")
-    roles = {str(role) for role in member.get("roles", [])} if isinstance(member.get("roles"), list) else set()
-    if status != 200 or not ADMIN_ROLE_ID or ADMIN_ROLE_ID not in roles:
-        return web.json_response({"ok": False, "error": "Only the staff role can publish a stage."}, status=403)
+    if not await member_is_staff(discord_id):
+        return web.json_response({"ok": False, "error": "Only staff can publish a stage."}, status=403)
     status, event = await discord_json(f"/guilds/{guild_id}/scheduled-events/{event_id}")
     if status != 200:
         return web.json_response({"ok": False, "error": "Discord could not find that event. The bot has to be in the server."}, status=400)
@@ -1286,17 +1424,88 @@ def public_role(row: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-async def member_is_staff(discord_id: str) -> bool:
-    if not GUILD_ID or not ADMIN_ROLE_ID or not str(discord_id).isdigit():
+def role_has_administrator(value: Any) -> bool:
+    try:
+        return bool(int(str(value)) & 8)
+    except (TypeError, ValueError):
         return False
-    status, member = await discord_json(f"/guilds/{GUILD_ID}/members/{discord_id}")
-    roles = {str(role) for role in member.get("roles", [])} if isinstance(member.get("roles"), list) else set()
-    return status == 200 and ADMIN_ROLE_ID in roles
+
+
+def account_is_staff(discord_id: str, owner_id: str, member_roles: set[str], admin_roles: set[str], username: str) -> bool:
+    """Staff is the configured role, the server owner, a Discord administrator, or the official @rarible account."""
+    if not str(discord_id).isdigit():
+        return False
+    if ADMIN_ROLE_ID and ADMIN_ROLE_ID in member_roles:
+        return True
+    if owner_id and str(discord_id) == str(owner_id):
+        return True
+    if member_roles & admin_roles:
+        return True
+    return str(username or "").lstrip("@").lower() == "rarible"
+
+
+_guild_marks: tuple[float, str, set[str]] | None = None
+
+
+async def guild_staff_marks() -> tuple[str, set[str]]:
+    global _guild_marks
+    now = time.time()
+    if _guild_marks and now - _guild_marks[0] < 600:
+        return _guild_marks[1], set(_guild_marks[2])
+    owner = ""
+    admins: set[str] = set()
+    if GUILD_ID and TOKEN:
+        status, guild = await discord_json(f"/guilds/{GUILD_ID}")
+        if status == 200:
+            owner = str(guild.get("owner_id") or "")
+        status, payload = await discord_payload(f"/guilds/{GUILD_ID}/roles")
+        if status == 200 and isinstance(payload, list):
+            for role in payload:
+                if isinstance(role, dict) and role_has_administrator(role.get("permissions")):
+                    role_id = str(role.get("id") or "")
+                    if role_id:
+                        admins.add(role_id)
+    _guild_marks = (now, owner, admins)
+    return owner, set(admins)
+
+
+async def discord_username(discord_id: str) -> str:
+    if not TOKEN or not str(discord_id).isdigit():
+        return ""
+    status, user = await discord_json(f"/users/{discord_id}")
+    if status != 200:
+        return ""
+    return str(user.get("username") or "")
+
+
+async def member_is_staff(discord_id: str) -> bool:
+    if not str(discord_id).isdigit():
+        return False
+    now = time.time()
+    hit = _staff_cache.get(discord_id)
+    if hit and now - hit[0] < (600 if hit[1] else 45):
+        return hit[1]
+    member_roles: set[str] = set()
+    if GUILD_ID and TOKEN:
+        status, member = await discord_json(f"/guilds/{GUILD_ID}/members/{discord_id}")
+        if status == 200 and isinstance(member.get("roles"), list):
+            member_roles = {str(role) for role in member["roles"]}
+        if ADMIN_ROLE_ID and ADMIN_ROLE_ID in member_roles:
+            _staff_cache[discord_id] = (now, True)
+            _ip_allow.add(discord_id)
+            return True
+    owner_id, admin_roles = await guild_staff_marks() if GUILD_ID and TOKEN else ("", set())
+    username = await discord_username(discord_id)
+    staff = account_is_staff(discord_id, owner_id, member_roles, admin_roles, username)
+    _staff_cache[discord_id] = (now, staff)
+    if staff:
+        _ip_allow.add(discord_id)
+    return staff
 
 
 
-GAME_ROLE_IDS = {'hex-match','klondike','freecell','tripeaks','snakes','bust-a-bot','orbit','mint-rush','r-hunt','slots','roulette','r-stack','r-ari'}
-GAME_ROLE_REASONS = {'klondike':'Klondike','freecell':'FreeCell','tripeaks':'TriPeaks','snakes':'R-Snakes','bust-a-bot':'Bust','orbit':'Orbit','mint-rush':'Mint Rush','r-hunt':'R-Hunt','slots':'Slots','roulette':'Roulette','r-stack':'R-Stack','r-ari':'R-Ari'}
+GAME_ROLE_IDS = {'hex-match','klondike','freecell','tripeaks','snakes','bust-a-bot','orbit','mint-rush','r-hunt','slots','roulette','r-stack','r-ari','rariman','volt-dodge','the-abyss','r-pool','r-snooker','solvable'}
+GAME_ROLE_REASONS = {'klondike':'Klondike','freecell':'FreeCell','tripeaks':'TriPeaks','snakes':'R-Snakes','bust-a-bot':'Bust','orbit':'Orbit','mint-rush':'Mint Rush','r-hunt':'R-Hunt','slots':'Slots','roulette':'Roulette','r-stack':'R-Stack','r-ari':'R-Ari','rariman':'Rariman','volt-dodge':'Volt Dodge','the-abyss':'The Abyss','r-pool':'R-Pool','r-snooker':'R-Snooker','solvable':'Solvable'}
 
 def game_play_count(discord_id: str, game_id: str) -> int:
     db = supabase()
@@ -1428,6 +1637,8 @@ async def http_access(request: web.Request) -> web.Response:
     if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     staff = await member_is_staff(discord_id)
+    if staff:
+        await release_automatic_pause(discord_id)
     username = " ".join(str(body.get("username") or "").split())[:32]
     client = supabase()
     row: dict[str, Any] = {}
@@ -1489,7 +1700,7 @@ async def http_roles_save(request: web.Request) -> web.Response:
     if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await member_is_staff(discord_id):
-        return web.json_response({"ok": False, "error": "Only the staff role from Heroku can save roles."}, status=403)
+        return web.json_response({"ok": False, "error": "Only staff can save roles."}, status=403)
     row = clean_role(body)
     if row is None:
         return web.json_response({"ok": False, "error": "Check the chain, the collection address, and the amounts."}, status=400)
@@ -1513,7 +1724,7 @@ async def http_roles_delete(request: web.Request) -> web.Response:
     if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await member_is_staff(discord_id):
-        return web.json_response({"ok": False, "error": "Only the staff role from Heroku can remove roles."}, status=403)
+        return web.json_response({"ok": False, "error": "Only staff can remove roles."}, status=403)
     role_id = str(body.get("role_id") or "")
     client = supabase()
     if client is None:
@@ -1543,6 +1754,179 @@ def week_key(moment: datetime | None = None) -> str:
     year_start = datetime(thursday.year, 1, 1, tzinfo=timezone.utc)
     week = ((thursday - year_start).days + 1 + 6) // 7
     return f"{thursday.year}-W{week:02d}"
+
+
+def week_start(key: str) -> datetime:
+    """Monday 00:00 UTC of an ISO week key such as 2026-W45."""
+    year = int(key[:4])
+    week = int(key.split("W", 1)[1])
+    return datetime.fromisocalendar(year, week, 1).replace(tzinfo=timezone.utc)
+
+
+def past_week_keys(now: datetime | None = None, count: int = 25) -> list[str]:
+    """Finished weeks only, newest first. The open week is left off."""
+    start = week_start(week_key(now))
+    return [week_key(start - timedelta(weeks=i)) for i in range(1, count + 1)]
+
+
+def winners_from_rows(rows: list[dict[str, Any]], now: datetime | None = None, count: int = 25) -> list[dict[str, Any]]:
+    """One winner per finished week. Only earns count, same as weekly_points. A tie goes to whoever got there first."""
+    moment = now or datetime.now(timezone.utc)
+    keys = past_week_keys(moment, count)
+    allowed = set(keys)
+    totals: dict[str, dict[str, int]] = {key: {} for key in keys}
+    events: list[tuple[float, str, int, str]] = []
+    for row in rows:
+        if str(row.get("kind") or "") != "earn":
+            continue
+        delta = as_int(row.get("delta"))
+        if delta <= 0:
+            continue
+        at = stamp_of(row.get("created_at") or row.get("at"))
+        if at <= 0:
+            continue
+        key = week_key(datetime.fromtimestamp(at, timezone.utc))
+        if key not in allowed:
+            continue
+        discord_id = str(row.get("discord_id") or "")
+        if not discord_id:
+            continue
+        totals[key][discord_id] = totals[key].get(discord_id, 0) + delta
+        events.append((at, discord_id, delta, key))
+    events.sort()
+    reached: dict[str, dict[str, float]] = {key: {} for key in keys}
+    running: dict[str, dict[str, int]] = {key: {} for key in keys}
+    best = {key: max(scores.values()) if scores else 0 for key, scores in totals.items()}
+    for at, discord_id, delta, key in events:
+        bucket = running[key]
+        bucket[discord_id] = bucket.get(discord_id, 0) + delta
+        if bucket[discord_id] >= best[key] and discord_id not in reached[key]:
+            reached[key][discord_id] = at
+    out: list[dict[str, Any]] = []
+    for key in keys:
+        start = week_start(key)
+        end = start + timedelta(days=6)
+        scores = totals[key]
+        row: dict[str, Any] = {
+            "week": key,
+            "start": start.strftime("%-d %b"),
+            "end": end.strftime("%-d %b %Y"),
+            "discord_id": "",
+            "username": "",
+            "points": 0,
+            "tied": 0,
+        }
+        if not scores:
+            out.append(row)
+            continue
+        top = best[key]
+        tied = [discord_id for discord_id, points in scores.items() if points == top]
+        tied.sort(key=lambda discord_id: (reached[key].get(discord_id, 0), discord_id))
+        row["discord_id"] = tied[0]
+        row["points"] = top
+        row["tied"] = len(tied) - 1
+        out.append(row)
+    return out
+
+
+def ledger_earns_since(since_iso: str) -> list[dict[str, Any]]:
+    client_db = supabase()
+    if client_db is None:
+        since = stamp_of(since_iso)
+        return [row for row in MEM.data.get("ledger", []) if stamp_of(row.get("at")) >= since]
+    out: list[dict[str, Any]] = []
+    start = 0
+    while start < 80_000:
+        try:
+            batch = (
+                client_db.table("point_ledger")
+                .select("discord_id,delta,kind,created_at")
+                .eq("kind", "earn")
+                .gte("created_at", since_iso)
+                .order("created_at")
+                .range(start, start + 999)
+                .execute()
+                .data
+                or []
+            )
+        except Exception as exc:
+            print(f"week winners: {exc}")
+            return out
+        out.extend(batch)
+        if len(batch) < 1000:
+            return out
+        start += 1000
+    print("week winners: stopped after 80000 ledger rows")
+    return out
+
+
+def attach_winner_names(rows: list[dict[str, Any]]) -> None:
+    ids = [str(row.get("discord_id") or "") for row in rows if row.get("discord_id")]
+    if not ids:
+        return
+    names: dict[str, str] = {}
+    client_db = supabase()
+    if client_db is None:
+        for discord_id in ids:
+            profile = MEM.data["profiles"].get(discord_id) or {}
+            names[discord_id] = str(profile.get("username") or "")
+    else:
+        try:
+            found = client_db.table("profiles").select("discord_id,username").in_("discord_id", ids).execute()
+            for profile in found.data or []:
+                names[str(profile.get("discord_id") or "")] = str(profile.get("username") or "")
+        except Exception as exc:
+            print(f"week winner names: {exc}")
+    for row in rows:
+        discord_id = str(row.get("discord_id") or "")
+        if not discord_id:
+            continue
+        row["username"] = names.get(discord_id, "").strip() or "collector"
+
+
+def save_week_winners(rows: list[dict[str, Any]]) -> None:
+    """Keep a copy of each finished week so the archive survives a later ledger trim."""
+    packed = [
+        {
+            "week": row["week"],
+            "discord_id": row["discord_id"],
+            "username": row["username"],
+            "points": row["points"],
+        }
+        for row in rows
+        if row.get("discord_id")
+    ]
+    client_db = supabase()
+    if client_db is None:
+        MEM.data["week_winners"] = packed
+        MEM.save()
+        return
+    for row in packed:
+        try:
+            client_db.table("verify_nonces").upsert(
+                {
+                    "nonce": f"week-winner:{row['week']}",
+                    "discord_id": json.dumps(
+                        {"id": row["discord_id"], "name": row["username"], "points": row["points"]},
+                        ensure_ascii=False,
+                    ),
+                    "expires_at": PAID_UNTIL,
+                },
+                on_conflict="nonce",
+            ).execute()
+        except Exception as exc:
+            print(f"week winner save: {exc}")
+            return
+
+
+def weekly_winner_rows(count: int = 25) -> list[dict[str, Any]]:
+    now = datetime.now(timezone.utc)
+    keys = past_week_keys(now, count)
+    ledger = ledger_earns_since(week_start(keys[-1]).isoformat())
+    rows = winners_from_rows(ledger, now, count)
+    attach_winner_names(rows)
+    save_week_winners(rows)
+    return rows
 
 
 BOARD_WEEK_NONCE = "board-week"
@@ -1836,30 +2220,69 @@ async def held_site_roles(discord_id: str) -> list[str]:
     return sorted(granted)
 
 
-async def set_discord_role(discord_id: str, role_id: str, grant: bool) -> str:
+async def set_discord_role(discord_id: str, role_id: str, grant: bool, held: set[str] | None = None) -> str:
     if not GUILD_ID or not role_id.isdigit() or not TOKEN:
         return ""
-    path = f"/guilds/{GUILD_ID}/members/{discord_id}/roles/{role_id}"
+    if held is not None and (role_id in held) == grant:
+        return ""
+    path = f"https://discord.com/api/v10/guilds/{GUILD_ID}/members/{discord_id}/roles/{role_id}"
     async with aiohttp.ClientSession() as session:
         method = session.put if grant else session.delete
-        async with method(
-            f"https://discord.com/api/v10{path}",
-            headers={"Authorization": f"Bot {TOKEN}"},
-            timeout=aiohttp.ClientTimeout(total=15),
-        ) as res:
-            if res.status in {200, 204}:
-                return ""
-            return "Discord did not change that role. The bot needs Manage Roles, above the role it assigns."
+        for attempt in range(4):
+            async with method(path, headers={"Authorization": f"Bot {TOKEN}"}, timeout=aiohttp.ClientTimeout(total=15)) as res:
+                if res.status in {200, 204}:
+                    if held is not None:
+                        if grant:
+                            held.add(role_id)
+                        else:
+                            held.discard(role_id)
+                    return ""
+                detail = ""
+                code = 0
+                retry_after = 0.0
+                try:
+                    payload = await res.json(content_type=None)
+                    if isinstance(payload, dict):
+                        detail = str(payload.get("message") or "")
+                        code = int(payload.get("code") or 0)
+                        retry_after = float(payload.get("retry_after") or 0)
+                except Exception:
+                    detail = ""
+                limited = res.status == 429 or "rate limited" in detail.lower()
+                if limited and attempt < 3:
+                    header_wait = res.headers.get("Retry-After") or res.headers.get("X-RateLimit-Reset-After") or ""
+                    try:
+                        retry_after = retry_after or float(header_wait)
+                    except ValueError:
+                        pass
+                    wait = min(max(retry_after or 1, 0.25), 4)
+                    print(f"discord role rate limit {role_id} wait={wait}")
+                    await asyncio.sleep(wait)
+                    continue
+                print(f"discord role {role_id} for {discord_id} grant={grant} status={res.status} code={code} {detail}")
+                if code == 50013 or "Missing Permissions" in detail:
+                    return "Move this role under the Rarible Droid bot in Server Settings → Roles, then check again."
+                if code == 10011 or "Unknown Role" in detail:
+                    return "That role ID is not in this Discord server."
+                if limited:
+                    return "Discord is busy. Wait a few seconds and check roles again."
+                return detail or "Discord did not change that role. The bot needs Manage Roles, and its role must sit above this one."
+    return "Discord did not change that role."
 
 
-def assigned_message(role_ids: list[str]) -> str:
+def assigned_message(role_ids: list[str], blocked: list[str] | None = None) -> str:
     ids = [role_id for role_id in role_ids if role_id.isdigit()]
-    if not ids:
-        return "No roles were added."
-    return "Roles added:\n" + "\n".join(f"<@&{role_id}>" for role_id in ids)
+    parts: list[str] = []
+    if ids:
+        parts.append("Roles added:\n" + "\n".join(f"<@&{role_id}>" for role_id in ids))
+    else:
+        parts.append("No roles were added.")
+    if blocked:
+        parts.append("Not added in Discord:\n" + "\n".join(blocked))
+    return "\n\n".join(parts)
 
 
-async def edit_verify_reply(discord_id: str, role_ids: list[str]) -> str:
+async def edit_verify_reply(discord_id: str, role_ids: list[str], blocked: list[str] | None = None) -> str:
     saved = VERIFY_REPLIES.get(discord_id)
     if not saved:
         return "Run /verify again, then check roles. I can only update that message."
@@ -1871,7 +2294,7 @@ async def edit_verify_reply(discord_id: str, role_ids: list[str]) -> str:
         return "Run /verify again, then check roles."
     ids = [role_id for role_id in role_ids if role_id.isdigit()]
     payload = {
-        "content": assigned_message(ids),
+        "content": assigned_message(ids, blocked),
         "embeds": [],
         "allowed_mentions": {"parse": [], "roles": ids},
     }
@@ -1906,6 +2329,7 @@ async def http_roles_check(request: web.Request) -> web.Response:
         evm = ""
     if not sol_ok:
         sol = ""
+    warning = await release_shared_wallets(evm, sol, discord_id)
     client = supabase()
     profile = {"discord_id": discord_id, "username": username, "wallet": evm or sol, "wallet_evm": evm, "wallet_sol": sol}
     if country:
@@ -1925,6 +2349,11 @@ async def http_roles_check(request: web.Request) -> web.Response:
     added_names: list[str] = []
     added_roles: list[str] = []
     blocked_names: list[str] = []
+    try:
+        held_discord = await discord_member_role_ids(discord_id)
+    except Exception as exc:
+        print(f"discord roles: {exc}")
+        held_discord = set()
     for role in load_roles():
         rule = role_rule(role.get("rule"))
         kind = str(rule.get("type") or "manual")
@@ -2007,7 +2436,7 @@ async def http_roles_check(request: web.Request) -> web.Response:
             ).execute()
         label = str(role.get("name") or role_id)
         discord_role = str(role.get("discord_role_id") or "")
-        note = await set_discord_role(discord_id, discord_role, granted)
+        note = await set_discord_role(discord_id, discord_role, granted, held_discord)
         if granted:
             if not discord_role.isdigit():
                 blocked_names.append(f"{label} (no Discord role is linked to this rule)")
@@ -2018,8 +2447,8 @@ async def http_roles_check(request: web.Request) -> web.Response:
                 added_names.append(label)
                 added_roles.append(discord_role)
         hits.append({"id": role_id, "name": label, "granted": granted, "why": why, "points": given})
-    notice = await edit_verify_reply(discord_id, added_roles)
-    return web.json_response({"ok": True, "is_admin": staff, "hits": hits, "awarded": awarded, "added": added_names, "dm": notice})
+    notice = await edit_verify_reply(discord_id, added_roles, blocked_names)
+    return web.json_response({"ok": True, "is_admin": staff, "hits": hits, "awarded": awarded, "added": added_names, "dm": notice, "warning": warning})
 
 
 async def env_channel(name: str) -> discord.TextChannel | None:
@@ -2045,7 +2474,7 @@ async def http_raffle_open(request: web.Request) -> web.Response:
     if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await member_is_staff(discord_id):
-        return web.json_response({"ok": False, "error": "Only the staff role from Heroku can open a raffle."}, status=403)
+        return web.json_response({"ok": False, "error": "Only staff can open a raffle."}, status=403)
     title = " ".join(str(body.get("title") or "").split())[:80]
     detail = " ".join(str(body.get("detail") or "").split())[:400]
     image = str(body.get("image") or "").strip()
@@ -2498,27 +2927,37 @@ async def publish_board(bot: discord.Client) -> None:
 
 _client_earns: dict[str, list[tuple[float, int, str]]] = {}
 _run_stakes: dict[str, list[float]] = {}
+_run_paid: dict[str, int] = {}
 _slot_spends: dict[str, list[float]] = {}
 _ttt_spends: dict[str, list[tuple[float, int]]] = {}
 _exact_earn_at: dict[str, float] = {}
 _refill_at: dict[str, float] = {}
 
 _STAKE_GAMES = {
-    "Bust-A-Bot": 100,
+    "Bust-A-Bot": 600,
     "R-Snakes": 80,
     "Mint Rush+": 80,
     "R-Hunt": 80,
     "Orbit Rush": 500,
 }
 _EXACT_EARNS = {
-    "Klondike clear": (60, 600),
-    "FreeCell clear": (80, 600),
-    "TriPeaks clear": (50, 600),
+    "Klondike clear": 60,
+    "FreeCell clear": 80,
+    "TriPeaks clear": 50,
 }
 
 
 def _recent(rows: list[tuple[float, int, str]], now: float, window: float) -> list[tuple[float, int, str]]:
     return [row for row in rows if now - row[0] < window]
+
+
+def _stake_reason(reason: str) -> tuple[str, bool] | None:
+    """Return (game, partial). A trailing ' +' is a mid-run Bust-A-Bot credit."""
+    if reason in _STAKE_GAMES:
+        return reason, False
+    if reason.endswith(" +") and reason[:-2] in _STAKE_GAMES:
+        return reason[:-2], True
+    return None
 
 
 def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> str | None:
@@ -2530,11 +2969,16 @@ def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> st
     if kind == "refund":
         return "Refunds are paid by the bot, not the browser."
     if kind == "spend":
-        if reason in _STAKE_GAMES:
+        stake = _stake_reason(reason)
+        if stake and not stake[1]:
+            game, _partial = stake
             if delta != -10:
                 return "That stake was not accepted."
-            key = f"{discord_id}|{reason}"
+            key = f"{discord_id}|{game}"
             held = [stamp for stamp in _run_stakes.get(key, []) if now - stamp < 3600]
+            if game == "Bust-A-Bot":
+                while held and _run_paid.get(f"{key}|{held[0]}", 0) > 0:
+                    _run_paid.pop(f"{key}|{held.pop(0)}", None)
             if held and now - held[-1] < 8:
                 return "Wait a moment before starting another run."
             held.append(now)
@@ -2560,32 +3004,38 @@ def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> st
     if kind != "earn" or delta < 1:
         return "That score was not accepted."
     history = _recent(_client_earns.get(discord_id, []), now, 6 * 3600)
-    if sum(amount for stamp, amount, _why in history if now - stamp < 600) + delta > 600:
-        return "Point awards are paused for a few minutes."
-    if sum(amount for stamp, amount, _why in history if now - stamp < 3600) + delta > 1500:
-        return "Point awards are paused for this hour."
-    if sum(amount for _stamp, amount, _why in history) + delta > 3000:
-        return "Point awards are paused for a few hours."
-    same = [row for row in history if row[2] == reason]
-    if reason == "R-Stack":
-        if delta > 20 or sum(amount for stamp, amount, _why in same if now - stamp < 600) + delta > 400:
-            return "That R-Stack score was not accepted."
-    elif reason == "R-Ari":
-        if delta > 15 or sum(amount for stamp, amount, _why in same if now - stamp < 3600) + delta > 80:
-            return "That R-Ari score was not accepted."
-    elif reason in _STAKE_GAMES:
-        cap = _STAKE_GAMES[reason]
-        key = f"{discord_id}|{reason}"
+    if reason == "Pinball":
+        if delta != 10:
+            return "That Pinball score was not accepted."
+    elif (stake := _stake_reason(reason)):
+        game, partial = stake
+        cap = _STAKE_GAMES[game]
+        key = f"{discord_id}|{game}"
         open_runs = [stamp for stamp in _run_stakes.get(key, []) if now - stamp < 3600]
-        if delta > cap or not open_runs:
+        if not open_runs:
             return "Start a paid run before banking that score."
-        open_runs.pop(0)
-        _run_stakes[key] = open_runs
+        if game == "Bust-A-Bot":
+            stamp = open_runs[0]
+            paid_key = f"{key}|{stamp}"
+            used = _run_paid.get(paid_key, 0)
+            if delta > cap or used + delta > cap:
+                return "That score was not accepted."
+            used += delta
+            if used >= cap:
+                open_runs.pop(0)
+                _run_stakes[key] = open_runs
+                _run_paid.pop(paid_key, None)
+            else:
+                _run_paid[paid_key] = used
+                _run_stakes[key] = open_runs
+        else:
+            if partial:
+                return "That score was not accepted."
+            open_runs.pop(0)
+            _run_stakes[key] = open_runs
     elif reason in _EXACT_EARNS:
-        amount, gap = _EXACT_EARNS[reason]
-        if delta != amount or now - _exact_earn_at.get(f"{discord_id}|{reason}", 0) < gap:
+        if delta != _EXACT_EARNS[reason]:
             return "That clear was not accepted."
-        _exact_earn_at[f"{discord_id}|{reason}"] = now
     elif reason == "Floor refill":
         if delta != 40 or now - _refill_at.get(discord_id, 0) < 20 * 3600:
             return "Refill already used."
@@ -2593,8 +3043,6 @@ def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> st
             return "You still have points."
         _refill_at[discord_id] = now
     elif reason == "Slots win":
-        if delta > 2240:
-            return "That slots win was not accepted."
         open_spins = [stamp for stamp in _slot_spends.get(discord_id, []) if now - stamp < 120]
         if not open_spins:
             return "Spin before claiming a slots win."
@@ -2602,10 +3050,10 @@ def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> st
         _slot_spends[discord_id] = open_spins
     elif reason == "Tic Tac Toe win":
         held = [row for row in _ttt_spends.get(discord_id, []) if now - row[0] < 900]
-        if delta > 900 or delta > 3 * sum(amount for _stamp, amount in held):
+        if not held:
             return "That tic-tac-toe win was not accepted."
         _ttt_spends[discord_id] = []
-    else:
+    elif reason not in {"R-Stack", "Rariman", "Volt Dodge", "The Abyss", "Dump Guys", "R-Ari", "R-Snooker", "R-Pool", "Solvable"}:
         return "That score was not accepted."
     history.append((now, delta, reason))
     _client_earns[discord_id] = history
@@ -2627,21 +3075,20 @@ async def http_points(request: web.Request) -> web.Response:
         delta = int(body.get("delta"))
     except (TypeError, ValueError):
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
-    if delta == 0 or abs(delta) > 100000:
+    if delta == 0:
         return web.json_response({"ok": False, "error": "Bad amount."}, status=400)
     if kind == "spend" and delta > 0:
         delta = -delta
     if kind != "spend" and delta < 0:
         return web.json_response({"ok": False, "error": "Bad amount."}, status=400)
     reason = " ".join(str(body.get("reason") or "Table").split())[:80] or "Table"
-    if not limited(f"pts:{discord_id}", 40, 30):
-        return web.json_response({"ok": False, "error": "Too many point updates. Wait a moment."}, status=429)
     saved = {
         "earns": list(_client_earns.get(discord_id, [])),
         "slots": list(_slot_spends.get(discord_id, [])),
         "ttt": list(_ttt_spends.get(discord_id, [])),
         "refill": _refill_at.get(discord_id),
         "stakes": {f"{discord_id}|{name}": list(_run_stakes.get(f"{discord_id}|{name}", [])) for name in _STAKE_GAMES},
+        "paid": dict(_run_paid),
         "exact": {f"{discord_id}|{name}": _exact_earn_at.get(f"{discord_id}|{name}") for name in _EXACT_EARNS},
     }
     refused = client_point_gate(discord_id, kind, delta, reason)
@@ -2658,6 +3105,8 @@ async def http_points(request: web.Request) -> web.Response:
         else:
             _refill_at[discord_id] = saved["refill"]
         _run_stakes.update(saved["stakes"])
+        _run_paid.clear()
+        _run_paid.update(saved["paid"])
         for key, stamp in saved["exact"].items():
             if stamp is None:
                 _exact_earn_at.pop(key, None)
@@ -2683,7 +3132,7 @@ async def http_points_adjust(request: web.Request) -> web.Response:
     if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await member_is_staff(discord_id):
-        return web.json_response({"ok": False, "error": "Only the staff role from Heroku can adjust points."}, status=403)
+        return web.json_response({"ok": False, "error": "Only staff can adjust points."}, status=403)
     target = str(body.get("target") or "")
     if not target.isdigit():
         return web.json_response({"ok": False, "error": "That member is not a Discord account."}, status=400)
@@ -3172,6 +3621,9 @@ GAME_NAMES = (
     ("slots", "Slots"),
     ("mint rush", "Mint Rush"),
     ("orbit", "Orbit Rush"),
+    ("rariman", "Rariman"),
+    ("volt dodge", "Volt Dodge"),
+    ("the abyss", "The Abyss"),
     ("snakes", "Snakes"),
     ("klondike", "Klondike"),
     ("freecell", "FreeCell"),
@@ -3401,6 +3853,23 @@ async def http_analytics(request: web.Request) -> web.Response:
     if not await member_is_staff(discord_id):
         return web.json_response({"ok": False, "error": "Only staff can read analytics."}, status=403)
     return web.json_response(analytics_report(str(body.get("range") or "7d")))
+
+
+async def http_weekly_winners(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    if not await member_is_staff(discord_id):
+        return web.json_response({"ok": False, "error": "Only staff can read weekly winners."}, status=403)
+    try:
+        return web.json_response({"ok": True, "weeks": weekly_winner_rows()})
+    except Exception as exc:
+        print(f"week winners: {exc}")
+        return web.json_response({"ok": False, "error": "Weekly winners could not be read."}, status=500)
 
 
 def public_audience_draw(row: dict[str, Any]) -> dict[str, Any]:
@@ -3737,13 +4206,35 @@ def forget_hosting_visits() -> None:
 
 
 async def staff_cached(discord_id: str) -> bool:
-    now = time.time()
-    hit = _staff_cache.get(discord_id)
-    if hit and now - hit[0] < 600:
-        return hit[1]
-    staff = await member_is_staff(discord_id)
-    _staff_cache[discord_id] = (now, staff)
-    return staff
+    return await member_is_staff(discord_id)
+
+
+async def release_automatic_pause(discord_id: str) -> None:
+    """Open a staff account the duplicate-IP rule paused. A deliberate staff pause stays."""
+    if not str(discord_id).isdigit():
+        return
+    _ip_allow.add(discord_id)
+    _banned_done.discard(discord_id)
+    client = supabase()
+    if client is None:
+        row = MEM.data.get("profiles", {}).get(discord_id)
+        if isinstance(row, dict):
+            row["banned_until"] = None
+        return
+    try:
+        found = client.table("bans").select("reason").eq("discord_id", discord_id).limit(1).execute().data or []
+    except Exception as exc:
+        print(f"staff pause read: {exc}")
+        return
+    if not found or not str(found[0].get("reason") or "").startswith("Duplicate IP"):
+        return
+    try:
+        client.table("profiles").update({"banned_until": None}).eq("discord_id", discord_id).execute()
+        client.table("bans").delete().eq("discord_id", discord_id).execute()
+        client.table("ip_allows").upsert({"discord_id": discord_id}, on_conflict="discord_id").execute()
+        print(f"opened staff account {discord_id}")
+    except Exception as exc:
+        print(f"staff pause release: {exc}")
 
 
 def _remember_ip(ip: str, discord_id: str) -> list[str]:
@@ -3763,12 +4254,14 @@ async def ban_duplicate(discord_id: str, ip: str) -> None:
         row = MEM.profile(discord_id)
         row["banned_until"] = time.time() + 3650 * 86400
         _banned_done.add(discord_id)
+        await strip_catalog_roles(discord_id)
         return
     try:
         client.table("profiles").upsert({"discord_id": discord_id}, on_conflict="discord_id").execute()
         client.table("profiles").update({"banned_until": until}).eq("discord_id", discord_id).execute()
         client.table("bans").upsert({"discord_id": discord_id, "until": until, "reason": reason}, on_conflict="discord_id").execute()
         drop_open_tickets(discord_id)
+        await strip_catalog_roles(discord_id)
         print(f"duplicate ip ban {discord_id} {ip}")
         _banned_done.add(discord_id)
     except Exception as exc:
@@ -4033,6 +4526,7 @@ async def start_http() -> None:
     app.router.add_post("/v1/members", http_members)
     app.router.add_post("/v1/roles/census", http_role_census)
     app.router.add_post("/v1/analytics", http_analytics)
+    app.router.add_post("/v1/weekly-winners", http_weekly_winners)
     app.router.add_post("/v1/ip-log", http_ip_log)
     app.router.add_post("/v1/bans/lift", http_ban_lift)
     app.router.add_post("/v1/bans/set", http_ban_set)

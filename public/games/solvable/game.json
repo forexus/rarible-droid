@@ -1,0 +1,23 @@
+{
+  "id": "solvable",
+  "title": "Solvable",
+  "section": "Arcade",
+  "description": "Gravity-shifting 3D ball puzzle. Roll every face of the floating blocks, find the keys and reach the exit before time runs out.",
+  "entry": "index.html",
+  "thumbnailVideo": "thumbnail.mp4",
+  "thumbnailVideoWebm": "thumbnail.webm",
+  "poster": "poster.jpg",
+  "logo": "rarible-logo.png",
+  "aspect": "any",
+  "orientation": "any",
+  "events": {
+    "channel": "postMessage",
+    "source": "rarible-droid-game",
+    "types": [
+      "ready",
+      "game_start",
+      "level_complete",
+      "game_over"
+    ]
+  }
+}

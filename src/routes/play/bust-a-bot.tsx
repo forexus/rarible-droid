@@ -9,6 +9,7 @@ export const Route = createFileRoute("/play/bust-a-bot")({ component: Page });
 
 const STAKE = 10;
 const PAY = 100;
+const CAP = 600;
 const GAME = "rarible-droid-bust-a-bot";
 const HOST = "rarible-droid-host";
 
@@ -18,7 +19,7 @@ function Page() {
       <p className="text-xs font-semibold uppercase tracking-widest text-volt">Solo</p>
       <h1 className="mt-2 font-wordmark text-4xl">Bust-A-Bot</h1>
       <p className="mt-1 max-w-xl text-sm text-mute">
-        Aim, match three, drop the cluster. {STAKE} points a run. Every {PAY} on the board pays 1 point.
+        Aim, match three, drop the cluster. {STAKE} points a run. Every {PAY} on the board pays 1 point, as soon as a sector clears and again if the run goes on, up to {CAP}.
       </p>
       <PauseNote />
       <NeedLink>
@@ -34,6 +35,7 @@ function Cabinet() {
   practiceRef.current = practice;
   const frameRef = useRef<HTMLIFrameElement | null>(null);
   const awarded = useRef(true);
+  const banked = useRef(0);
   const [score, setScore] = useState(0);
   const [live, setLive] = useState(false);
   const [shot, setShot] = useState("normal");
@@ -46,17 +48,21 @@ function Cabinet() {
     frame.postMessage({ source: HOST, command }, window.location.origin);
   }
 
-  function payout(raw: number) {
-    if (awarded.current || practiceRef.current) return;
-    awarded.current = true;
-    const earned = Math.floor(Math.max(0, raw) / PAY);
-    setLive(false);
-    if (earned <= 0) {
-      toast("Run over. No points back.");
+  function payout(raw: number, settle: boolean) {
+    if (practiceRef.current) return;
+    const due = Math.min(CAP, Math.floor(Math.max(0, raw) / PAY));
+    const delta = due - banked.current;
+    if (settle) {
+      awarded.current = true;
+      setLive(false);
+    }
+    if (delta <= 0) {
+      if (settle && banked.current === 0 && raw > 0) toast("Run over. No points back.");
       return;
     }
-    const res = useFloor.getState().movePoints("me", earned, "Bust-A-Bot", "earn");
-    toast(res.ok ? `+${formatPts(earned)} Bust-A-Bot` : res.note || "No points");
+    banked.current = due;
+    const res = useFloor.getState().movePoints("me", delta, "Bust-A-Bot", "earn");
+    toast(res.ok ? `+${formatPts(delta)} Bust-A-Bot` : res.note || "No points");
   }
 
   useEffect(() => {
@@ -69,9 +75,10 @@ function Cabinet() {
       if (data.event === "request-start") {
         const api = (frameRef.current?.contentWindow as (Window & { BustAMove?: { getState: () => { score: number; status: string } } }) | null)?.BustAMove;
         const prev = api?.getState();
-        if (prev && prev.status !== "playing" && prev.score > 0) payout(prev.score);
+        if (prev && prev.status !== "playing" && !awarded.current) payout(prev.score, true);
         if (practiceRef.current) {
           awarded.current = true;
+          banked.current = 0;
           setLive(true);
           setScore(0);
           tell("start");
@@ -84,14 +91,19 @@ function Cabinet() {
           return;
         }
         awarded.current = false;
+        banked.current = 0;
         setLive(true);
         setScore(0);
         tell("start");
         return;
       }
+      if (data.event === "menu") {
+        payout(Number(data.score) || 0, true);
+        return;
+      }
       if (data.event === "gameover") {
-        const finished = !data.won || data.mode !== "arcade" || Number(data.level) >= 12;
-        if (finished) payout(Number(data.score) || 0);
+        const continuing = data.won === true && data.mode === "arcade" && Number(data.level) < 12;
+        payout(Number(data.score) || 0, !continuing);
       }
     }
     window.addEventListener("message", onMessage);
@@ -99,7 +111,7 @@ function Cabinet() {
       window.removeEventListener("message", onMessage);
       const frame = frameRef.current?.contentWindow as (Window & { BustAMove?: { getState: () => { score: number; status: string } } }) | null;
       const state = frame?.BustAMove?.getState();
-      if (state && state.status !== "menu" && state.score > 0) payout(state.score);
+      if (state && state.status !== "menu" && state.score > 0) payout(state.score, true);
     };
   }, []);
 
@@ -140,7 +152,7 @@ function Cabinet() {
       </div>
       <iframe
         ref={frameRef}
-        src="/games/bust-a-bot/index.html?embed=1"
+        src="/games/bust-a-bot/index.html?embed=1&v=points"
         title="Bust-A-Bot"
         allow="autoplay; fullscreen"
         className="block h-[920px] w-full rounded-card border border-line bg-ink sm:h-[1000px]"

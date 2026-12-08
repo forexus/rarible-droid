@@ -19,12 +19,53 @@ const dailyQuests = [
 
 const originals = [
   {
+    href: "/play/solvable",
+    title: "Solvable",
+    copy: "Gravity-shifting 3D ball puzzle. Roll every face, find the keys, reach the exit. 10 points a level, 25 more for all 15.",
+    poster: "/games/solvable/poster.jpg?v=originals",
+    video: "/games/solvable/thumbnail.mp4?v=originals",
+    webm: "/games/solvable/thumbnail.webm?v=originals",
+  },
+  {
+    href: "/play/dump-guys",
+    title: "Dump Guys",
+    copy: "Race, survive and grab your way to the crown. 100 points for a win.",
+    poster: "/games/dump-guys/assets/game-card.jpg?v=play",
+    video: "/games/dump-guys/assets/Dump-Guys-promo.mp4?v=play",
+    webm: "/games/dump-guys/assets/Dump-Guys-promo.webm?v=play",
+  },
+  {
+    href: "/play/the-abyss",
+    title: "The Abyss",
+    copy: "Cyberpunk prison football. Eight-man crews, 15 weapons, 20 brawling moves and a cell block that throws things. 1 point for every 100 score.",
+    poster: "/games/the-abyss/assets/game-card.jpg",
+    video: "/games/the-abyss/assets/The-Abyss-promo.mp4",
+    hidden: true,
+  },
+  {
+    href: "/play/volt-dodge",
+    title: "Volt Dodge",
+    copy: "Futuristic team dodgeball. Six squads, six super shots, five arenas to the Volt Cup. 1 point for every 100 score.",
+    poster: "/games/volt-dodge/assets/game-card.jpg",
+    video: "/games/volt-dodge/assets/Volt-Dodge-promo.mp4",
+    hidden: true,
+  },
+  {
+    href: "/play/rariman",
+    title: "Rariman",
+    copy: "3D maze chase. Clear the grid, knock the bots offline, hop over trouble. 1 point for every 100 score.",
+    poster: "/games/rariman/assets/game-card.jpg",
+    video: "/games/rariman/assets/Rariman-promo.mp4",
+    webm: "/games/rariman/assets/Rariman-promo.webm",
+  },
+  {
     href: "/play/hex-match",
     title: "Hex & Match",
     copy: "Halloween crystals. Spectral chains. Clear levels to earn points.",
     poster: "/games/hex-match/assets/game-card.jpg",
     video: "/games/hex-match/assets/Hex-and-Match-promo.mp4",
     webm: "/games/hex-match/assets/Hex-and-Match-promo.webm",
+    hidden: true,
   },
   {
     href: "/play/r-stack",
@@ -52,6 +93,30 @@ const casino = [
 ] as const;
 
 const arcade = [
+  {
+    href: "/play/r-pool",
+    title: "R-Pool",
+    copy: "8-ball in full 3D with real spin. Beat the Droid to the 8-ball. 25, 50 or 100 points for a win.",
+    poster: "/games/r-pool/poster.jpg?v=arcade",
+    video: "/games/r-pool/thumbnail.mp4?v=arcade",
+    webm: "/games/r-pool/thumbnail.webm?v=arcade",
+  },
+  {
+    href: "/play/r-snooker",
+    title: "R-Snooker",
+    copy: "Full 3D snooker on a 12 ft table. Red, colour, repeat. 25 to 200 points when you beat the Droid.",
+    poster: "/games/r-snooker/poster.jpg?v=arcade",
+    video: "/games/r-snooker/thumbnail.mp4?v=arcade",
+    webm: "/games/r-snooker/thumbnail.webm?v=arcade",
+  },
+  {
+    href: "/play/pinball",
+    title: "Pinball",
+    copy: "Six drops on a Rarible table. 10 points for every 1,000,000 score.",
+    poster: "/games/pinball/assets/game-card.jpg?v=card",
+    video: "/games/pinball/assets/Pinball-promo.mp4?v=card",
+    webm: "/games/pinball/assets/Pinball-promo.webm?v=card",
+  },
   {
     href: "/play/r-ari",
     title: "R-Ari",
@@ -89,8 +154,8 @@ function PlayPage() {
         <NeedLink>
           <Group title="Daily quests" items={dailyQuests} />
           <Group title="Rarible Originals" items={originals} />
-          <Group title="Casino" items={casino} />
           <Group title="Arcade" items={arcade} />
+          <Group title="Casino" items={casino} />
           <Group title="Relaxation" items={relax} />
         </NeedLink>
       </div>

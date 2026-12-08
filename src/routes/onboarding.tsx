@@ -7,7 +7,7 @@ import { countryList, Flag } from "@/lib/flags";
 import { assignedRoles, useFloor, useMe } from "@/lib/store";
 import { checkRoles, pullAccount, type RoleHit } from "@/lib/floor-api";
 import { pushJoin } from "@/lib/join";
-import { isEvmAddress, isSolAddress } from "@/lib/wallets";
+import { evmAddress, isEvmAddress, isSolAddress, solAddress } from "@/lib/wallets";
 import { connectWallet, discoverWallets, hasWalletProvider, WALLETS } from "@/lib/wallet-connect";
 import { isMobileBrowser, walletBrowseLink, walletIcon, walletTarget } from "@/lib/wallet-mobile";
 
@@ -42,6 +42,11 @@ function OnboardPage() {
     setMobile(isMobileBrowser(navigator.userAgent, navigator.maxTouchPoints));
     discoverWallets();
   }, []);
+  useEffect(() => {
+    if (!me) return;
+    setEvm((current) => current || evmAddress(me));
+    setSol((current) => current || solAddress(me));
+  }, [me]);
   const [walletNote, setWalletNote] = useState("");
   const [retryId, setRetryId] = useState("");
   const [country, setCountry] = useState("");
@@ -82,6 +87,7 @@ function OnboardPage() {
     setChecked(true);
     if (res.added.length) toast(`Roles added: ${res.added.join(", ")}`);
     else toast("No roles were added.");
+    if (res.warning) toast(res.warning);
     if (res.dm) toast(res.dm);
   }
 
@@ -159,12 +165,18 @@ function OnboardPage() {
 
   function finish() {
     if (!ready || !country) return;
-    complete({ evm: evm.trim(), sol: sol.trim(), preview, country });
+    const saved = useFloor.getState().members.find((member) => member.id === "me");
+    const nextEvm = isEvmAddress(evm) ? evm.trim() : evmAddress(saved ?? {});
+    const nextSol = isSolAddress(sol) ? sol.trim() : solAddress(saved ?? {});
+    complete({ evm: nextEvm, sol: nextSol, preview, country });
     const meNow = useFloor.getState().members.find((member) => member.id === "me");
     if (meNow?.discordId) {
-      void pushJoin({ discordId: meNow.discordId, name: meNow.name, evm: evm.trim(), sol: sol.trim(), country }).then((note) => {
-        if (note) toast(note);
-        else void pullAccount();
+      void pushJoin({ discordId: meNow.discordId, name: meNow.name, evm: nextEvm, sol: nextSol, country }).then((saved) => {
+        if (saved.error) toast(saved.error);
+        else {
+          if (saved.warning) toast(saved.warning);
+          void pullAccount();
+        }
       });
     }
     void navigate({ to: "/play" });

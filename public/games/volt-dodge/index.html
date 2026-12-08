@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#06080a">
+<title>Volt Dodge · Rarible Droid Originals</title>
+<meta name="description" content="Futuristic team dodgeball. Pick a squad, charge your super shot and fight through five arenas to win the Volt Cup.">
+<link rel="stylesheet" href="style.css?v=1">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<script>
+  if (new URLSearchParams(location.search).has("embed")) document.documentElement.classList.add("embedded");
+  if (new URLSearchParams(location.search).has("capture")) { document.documentElement.classList.add("capture"); window.__voltCapture = true; }
+</script>
+</head>
+<body data-screen="title">
+<header class="topbar">
+  <div class="brand"><img class="brand-mark" src="assets/rarible-mark.jpg" alt="Rarible"><span>RARIBLE DROID<small>ORIGINALS / VOLT DODGE</small></span></div>
+  <div class="top-actions">
+    <button id="sound" aria-pressed="true">SOUND ON</button>
+    <button id="effects" aria-pressed="true">FX · FULL</button>
+    <button id="pause" aria-label="Pause game">Ⅱ</button>
+  </div>
+</header>
+
+<main id="stage">
+  <div id="scene"></div>
+  <div class="vignette"></div>
+  <div id="flash"></div>
+  <div id="popups" aria-hidden="true"></div>
+
+  <!-- title -->
+  <section class="panel title" id="title-screen">
+    <p class="eyebrow"><span class="signal"></span> RARIBLE ORIGINALS / ARENA SPORT</p>
+    <h1>VOLT<br><em>DODGE</em></h1>
+    <p class="intro">Three on court. One outfielder. Five arenas between you and the Volt Cup.</p>
+    <p class="copy">Throw, catch, dodge and charge your team's super shot. Knock out the other side's three infielders to win.</p>
+    <button id="play" class="primary">CHOOSE YOUR TEAM <span>↗</span></button>
+    <button id="how" class="text-button">HOW TO PLAY <span>＋</span></button>
+    <div class="meta"><span>6 TEAMS</span><span>6 SUPER SHOTS</span><span>5-MATCH CUP</span><span>1 PT / 100 SCORE</span></div>
+  </section>
+
+  <!-- team select -->
+  <section class="panel select" id="select-screen">
+    <p class="eyebrow">SELECT YOUR TEAM</p>
+    <h2>Who do you ride with?</h2>
+    <div class="teams" id="teams"></div>
+    <div class="select-actions"><button id="back" class="text-button">← BACK</button></div>
+  </section>
+
+  <!-- ladder -->
+  <section class="panel ladder" id="ladder-screen">
+    <p class="eyebrow" id="ladder-kicker">VOLT CUP</p>
+    <h2 id="ladder-title">The road to the cup</h2>
+    <div class="rungs" id="rungs"></div>
+    <button id="fight" class="primary">ENTER THE ARENA <span>↗</span></button>
+  </section>
+
+  <!-- match hud -->
+  <div class="hud" id="hud">
+    <div class="side left" id="side0"></div>
+    <div class="clock"><b id="clock">90</b><small id="match-label">MATCH 1</small></div>
+    <div class="side right" id="side1"></div>
+  </div>
+  <div class="super-banner" id="super-banner"><small id="super-team"></small><b id="super-name"></b></div>
+  <div class="center-label" id="feedback" aria-live="polite"></div>
+  <div class="vs" id="vs"><div class="vs-l" id="vs-l"></div><b>VS</b><div class="vs-r" id="vs-r"></div></div>
+  <div class="keys-hint" id="keys-hint">MOVE ← ↑ → ↓ · DASH SHIFT · <b>J</b> THROW / CATCH · <b>K</b> PASS / DODGE · <b>SPACE</b> JUMP</div>
+
+  <!-- touch -->
+  <div class="control-dock" id="controls">
+    <div class="stick" id="stick"><i id="stick-knob"></i></div>
+    <div class="buttons">
+      <button data-act="jump" class="b-jump" aria-label="Jump"><b>JUMP</b></button>
+      <button data-hold="dash" class="b-dash" aria-label="Dash (hold)"><b>DASH</b></button>
+      <button data-act="pass" class="b-pass" aria-label="Pass or dodge"><b>PASS</b><span>DODGE</span></button>
+      <button data-act="throw" class="b-throw" aria-label="Throw or catch"><b>THROW</b><span>CATCH</span></button>
+    </div>
+  </div>
+</main>
+
+<div class="dialog-backdrop" id="dialog" hidden>
+  <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+    <p class="eyebrow" id="dialog-kicker">PAUSED</p>
+    <h2 id="dialog-title">Time out.</h2>
+    <div id="dialog-body"></div>
+    <button id="dialog-main" class="primary">RESUME ↗</button>
+    <button id="dialog-secondary" class="secondary">QUIT THE CUP</button>
+  </section>
+</div>
+<div id="toast" class="toast" role="status"></div>
+<span id="accessible-state" class="sr-only" aria-live="polite"></span>
+<script type="module" src="game.js?v=2"></script>
+</body>
+</html>

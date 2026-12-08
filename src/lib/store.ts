@@ -43,6 +43,7 @@ export type FloorState = {
     country: string;
   }) => void;
   setWallets: (evm: string, sol: string) => { ok: boolean; note?: string };
+  setWalletSide: (chain: "evm" | "solana", address: string) => { ok: boolean; note?: string; evm: string; sol: string };
   setX: (handle: string) => void;
   setAvatar: (url: string) => void;
   replayOnboarding: () => void;
@@ -392,6 +393,25 @@ export const useFloor = create<FloorState>()(
           ),
         }));
         return { ok: true };
+      },
+      setWalletSide: (chain, address) => {
+        const clean = address.trim();
+        const current = get().members.find((m) => m.id === "me");
+        const evm = chain === "evm" ? clean : evmAddress(current ?? {});
+        const sol = chain === "solana" ? clean : solAddress(current ?? {});
+        if (chain === "evm" && !/^0x[a-fA-F0-9]{40}$/.test(evm)) return { ok: false, note: "That is not an EVM address.", evm, sol };
+        if (chain === "solana" && !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(sol)) return { ok: false, note: "That is not a Solana address.", evm, sol };
+        set((s) => ({
+          members: syncAll(
+            s.members.map((m) =>
+              m.id === "me"
+                ? { ...m, wallet: evm || sol, walletEvm: evm || null, walletSol: sol || null, chain: evm ? "evm" : "solana", walletPreview: false }
+                : m,
+            ),
+            s.roles,
+          ),
+        }));
+        return { ok: true, evm, sol };
       },
       setX: (handle) =>
         set((s) => ({

@@ -1,4 +1,4 @@
-type Verification = { discordId?: string; name?: string; stamp?: string; signature?: string };
+type Verification = { discordId?: string; name?: string; stamp?: string; signature?: string; back?: "profile" };
 
 export function isMobileBrowser(userAgent: string, touchPoints = 0): boolean {
   return /Android|iPhone|iPad|iPod/i.test(userAgent) || (/Macintosh/i.test(userAgent) && touchPoints > 1);
@@ -12,16 +12,19 @@ export function walletIcon(id: string): string {
 // Only copy the existing signed Discord verification, never the browser's full
 // persisted state or service credentials. Fragments stay out of HTTP requests.
 export function walletTarget(origin: string, wallet: string, verification: Verification = {}): string {
-  const url = new URL("/onboarding", origin);
+  const back = verification.back === "profile" ? "/profile" : "/onboarding";
+  const url = new URL(back, origin);
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Unsupported site URL");
   url.searchParams.set("wallet", wallet);
   if (/^\d{15,22}$/.test(verification.discordId ?? "") && verification.stamp && verification.signature) {
     url.pathname = "/verify";
     url.search = "";
-    url.hash = new URLSearchParams({
+    const hash = new URLSearchParams({
       d: verification.discordId!, u: verification.name || "collector",
       t: verification.stamp, s: verification.signature, wallet,
-    }).toString();
+    });
+    if (verification.back === "profile") hash.set("back", "profile");
+    url.hash = hash.toString();
   }
   return url.href;
 }

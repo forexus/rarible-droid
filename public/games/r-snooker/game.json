@@ -1,0 +1,22 @@
+{
+  "id": "r-snooker",
+  "title": "R-Snooker",
+  "section": "Arcade",
+  "description": "Full 3D snooker on a 12 ft table. Red, colour, repeat \u2014 out-score the Droid.",
+  "entry": "index.html",
+  "thumbnailVideo": "thumbnail.mp4",
+  "thumbnailVideoWebm": "thumbnail.webm",
+  "poster": "poster.jpg",
+  "logo": "rarible-logo.png",
+  "aspect": "16:9",
+  "orientation": "any",
+  "events": {
+    "channel": "postMessage",
+    "source": "rarible-droid-game",
+    "types": [
+      "ready",
+      "game_start",
+      "game_over"
+    ]
+  }
+}

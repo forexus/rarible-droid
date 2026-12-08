@@ -1,9 +1,9 @@
 import { askBot } from "./bot-proxy";
 import { useFloor } from "./store";
 
-export async function pushJoin(input: { evm: string; sol: string; country: string; name: string; discordId: string }): Promise<string | null> {
+export async function pushJoin(input: { evm: string; sol: string; country: string; name: string; discordId: string }): Promise<{ error: string | null; warning: string }> {
   const { verifyT, verifyS } = useFloor.getState();
-  if (!input.discordId || !verifyT || !verifyS) return "Open your /verify link again, then save the wallet.";
+  if (!input.discordId || !verifyT || !verifyS) return { error: "Open your /verify link again, then save the wallet.", warning: "" };
   const res = await askBot("POST", "/v1/join", {
         discord_id: input.discordId,
         username: input.name,
@@ -13,10 +13,10 @@ export async function pushJoin(input: { evm: string; sol: string; country: strin
         t: verifyT,
         s: verifyS,
   });
-  if (!res) return "The bot did not save this account.";
-  if (!res.ok) return text(res.body.error) || "The bot did not save this account.";
+  if (!res) return { error: "The bot did not save this account.", warning: "" };
+  if (!res.ok) return { error: text(res.body.error) || "The bot did not save this account.", warning: "" };
   if (typeof res.body.is_admin === "boolean") useFloor.getState().setAdmin(res.body.is_admin);
-  return null;
+  return { error: null, warning: text(res.body.warning) };
 }
 
 function text(value: unknown): string {

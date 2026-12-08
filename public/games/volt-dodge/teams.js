@@ -1,0 +1,103 @@
+// Volt Dodge rosters: six original teams. Stats: spd (run m/s), pow (throw), cat (catching), dod (dodging), hp.
+// build: 0 lean · 1 standard · 2 heavy. helm: visor | fin | dome | horns | crest | halo
+
+export const TEAMS = [
+  {
+    id: "volts",
+    name: "Rarible Volts",
+    short: "VOLTS",
+    color: 0xf3ff45,
+    accent: 0x111417,
+    glow: 0xf3ff45,
+    arena: "Volt Grid Arena",
+    super: { id: "lance", name: "VOLT LANCE", copy: "A lightning spear that zigzags through the air and shocks on impact." },
+    players: [
+      { name: "Rex Volta", num: 1, captain: true, build: 1, helm: "visor", spd: 6.6, pow: 1.25, cat: 0.72, dod: 0.55, hp: 64 },
+      { name: "Mina Arc", num: 7, build: 0, helm: "fin", spd: 7.2, pow: 1.0, cat: 0.62, dod: 0.7, hp: 54 },
+      { name: "Duke Ohm", num: 22, build: 2, helm: "dome", spd: 5.8, pow: 1.2, cat: 0.8, dod: 0.35, hp: 70 },
+      { name: "Pixel", num: 9, build: 0, helm: "crest", spd: 6.8, pow: 1.05, cat: 0.6, dod: 0.6, hp: 56 },
+    ],
+  },
+  {
+    id: "prism",
+    name: "Prism Syndicate",
+    short: "PRISM",
+    color: 0xff4fd8,
+    accent: 0x1b0f2a,
+    glow: 0x4ff3ff,
+    arena: "Prism Atrium",
+    super: { id: "split", name: "PRISM SPLIT", copy: "The ball splits into three light shards that strike three targets." },
+    players: [
+      { name: "Lux Prism", num: 3, captain: true, build: 0, helm: "halo", spd: 7.0, pow: 1.15, cat: 0.68, dod: 0.68, hp: 58 },
+      { name: "Shard", num: 11, build: 1, helm: "fin", spd: 6.5, pow: 1.05, cat: 0.6, dod: 0.6, hp: 58 },
+      { name: "Kade Spectra", num: 17, build: 1, helm: "visor", spd: 6.4, pow: 1.1, cat: 0.62, dod: 0.55, hp: 60 },
+      { name: "Iris Vale", num: 5, build: 0, helm: "crest", spd: 6.9, pow: 1.0, cat: 0.58, dod: 0.66, hp: 54 },
+    ],
+  },
+  {
+    id: "orbit",
+    name: "Iron Orbit",
+    short: "ORBIT",
+    color: 0xff8a1f,
+    accent: 0x2a2f36,
+    glow: 0xffb35c,
+    arena: "Orbital Dock 9",
+    super: { id: "crusher", name: "ORBIT CRUSHER", copy: "The ball climbs into a high orbit, then slams down with a shockwave." },
+    players: [
+      { name: "Bastion Kerr", num: 44, captain: true, build: 2, helm: "horns", spd: 5.9, pow: 1.35, cat: 0.74, dod: 0.35, hp: 72 },
+      { name: "Gantry", num: 31, build: 2, helm: "dome", spd: 5.6, pow: 1.2, cat: 0.7, dod: 0.3, hp: 74 },
+      { name: "Rivet Okoro", num: 8, build: 1, helm: "visor", spd: 6.3, pow: 1.1, cat: 0.6, dod: 0.5, hp: 62 },
+      { name: "Sola Venn", num: 14, build: 1, helm: "crest", spd: 6.4, pow: 1.1, cat: 0.6, dod: 0.5, hp: 60 },
+    ],
+  },
+  {
+    id: "glacier",
+    name: "Glacier Unit",
+    short: "GLACIER",
+    color: 0x7fe9ff,
+    accent: 0x0e2233,
+    glow: 0xdff8ff,
+    arena: "Cryo Dome",
+    super: { id: "comet", name: "CRYO COMET", copy: "Hangs for a heartbeat, then rockets forward and freezes the target solid." },
+    players: [
+      { name: "Sven Halvard", num: 2, captain: true, build: 1, helm: "dome", spd: 6.2, pow: 1.2, cat: 0.78, dod: 0.5, hp: 66 },
+      { name: "Frost Ito", num: 19, build: 0, helm: "visor", spd: 6.9, pow: 1.0, cat: 0.7, dod: 0.62, hp: 56 },
+      { name: "Nell Rime", num: 6, build: 1, helm: "fin", spd: 6.4, pow: 1.05, cat: 0.72, dod: 0.55, hp: 60 },
+      { name: "Aurora Kask", num: 28, build: 0, helm: "halo", spd: 6.7, pow: 1.05, cat: 0.66, dod: 0.6, hp: 56 },
+    ],
+  },
+  {
+    id: "void",
+    name: "Void Raiders",
+    short: "VOID",
+    color: 0xa66bff,
+    accent: 0x0b0714,
+    glow: 0xc9a6ff,
+    arena: "Event Horizon",
+    super: { id: "phase", name: "PHASE SHOT", copy: "The ball blinks through space in three jumps. It can't be caught, only dodged." },
+    players: [
+      { name: "Nyx Calder", num: 13, captain: true, build: 0, helm: "horns", spd: 7.1, pow: 1.2, cat: 0.7, dod: 0.72, hp: 60 },
+      { name: "Hollow", num: 0, build: 1, helm: "visor", spd: 6.6, pow: 1.15, cat: 0.66, dod: 0.62, hp: 60 },
+      { name: "Vesper Quill", num: 21, build: 0, helm: "halo", spd: 6.9, pow: 1.05, cat: 0.64, dod: 0.7, hp: 56 },
+      { name: "Grim Taro", num: 66, build: 2, helm: "dome", spd: 6.0, pow: 1.25, cat: 0.72, dod: 0.4, hp: 70 },
+    ],
+  },
+  {
+    id: "solar",
+    name: "Solar Flares",
+    short: "SOLAR",
+    color: 0xff3b2f,
+    accent: 0x2a0c06,
+    glow: 0xffc531,
+    arena: "Helios Furnace",
+    super: { id: "nova", name: "NOVA BURST", copy: "A fireball that explodes on impact and scorches everyone nearby." },
+    players: [
+      { name: "Blaze Montaro", num: 10, captain: true, build: 2, helm: "crest", spd: 6.4, pow: 1.4, cat: 0.8, dod: 0.5, hp: 74 },
+      { name: "Cinder", num: 23, build: 1, helm: "horns", spd: 6.8, pow: 1.25, cat: 0.72, dod: 0.6, hp: 62 },
+      { name: "Ash Delacroix", num: 4, build: 1, helm: "fin", spd: 6.7, pow: 1.2, cat: 0.74, dod: 0.58, hp: 62 },
+      { name: "Kira Sol", num: 12, build: 0, helm: "visor", spd: 7.0, pow: 1.15, cat: 0.7, dod: 0.66, hp: 58 },
+    ],
+  },
+];
+
+export const teamById = (id) => TEAMS.find((t) => t.id === id) || TEAMS[0];

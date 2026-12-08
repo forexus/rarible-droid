@@ -1,15 +1,22 @@
-import { createFileRoute, Link, useNavigate } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Avatar, BadgeCheck, Button, Field, Panel } from "@/components/bits";
 import { Shell } from "@/components/shell";
+import { WalletDialog } from "@/components/wallet-dialog";
 import { formatPts, shortAddr } from "@/lib/cards";
 import { checkRoles, pullAccount, saveAvatar } from "@/lib/floor-api";
 import { countryName, Flag } from "@/lib/flags";
 import { banActive, useFloor, useMe } from "@/lib/store";
+import { WALLETS } from "@/lib/wallet-connect";
 import { evmAddress, hasWallet, solAddress } from "@/lib/wallets";
 
-export const Route = createFileRoute("/profile")({ component: ProfilePage });
+export const Route = createFileRoute("/profile")({
+  validateSearch: (search: Record<string, unknown>): { wallet?: string } => ({
+    wallet: typeof search.wallet === "string" ? search.wallet : undefined,
+  }),
+  component: ProfilePage,
+});
 
 function ago(at: number): string {
   const s = Math.max(1, Math.round((Date.now() - at) / 1000));
@@ -28,12 +35,16 @@ function ProfilePage() {
   const ledgerAll = useFloor((s) => s.ledger);
   const ledger = ledgerAll.filter((l) => l.memberId === "me");
   const setAvatar = useFloor((s) => s.setAvatar);
-  const replay = useFloor((s) => s.replayOnboarding);
   const linked = useFloor((s) => s.discordLinked);
   const onboarded = useFloor((s) => s.onboarded);
-  const navigate = useNavigate();
+  const picked = Route.useSearch().wallet;
   const [avatar, setAvatarUrl] = useState("");
   const [checking, setChecking] = useState(false);
+  const [adding, setAdding] = useState<"evm" | "solana" | null>(null);
+  useEffect(() => {
+    const wallet = WALLETS.find((item) => item.id === picked);
+    if (wallet) setAdding(wallet.chain);
+  }, [picked]);
   useEffect(() => {
     if (!me) return;
     setAvatarUrl(me.avatarUrl ?? "");
@@ -76,8 +87,12 @@ function ProfilePage() {
       for (const hit of res.hits) grants[hit.id] = hit.granted;
       useFloor.getState().applyRoleResult({ isAdmin: res.isAdmin, grants, awarded: res.awarded });
       void pullAccount();
-      const got = res.hits.filter((hit) => hit.granted).map((hit) => hit.name);
-      toast(res.added.length ? `Roles added: ${res.added.join(", ")}` : got.length ? `Matched, but not added in Discord: ${got.join(", ")}` : "No roles were added.");
+      const got = res.hits.filter((hit) => hit.granted);
+      const missed = got.filter((hit) => !res.added.includes(hit.name));
+      if (res.added.length) toast(`Roles added: ${res.added.join(", ")}`);
+      if (missed.length) toast(`Not added in Discord: ${missed.map((hit) => hit.name).join(", ")}. ${missed.map((hit) => hit.why).filter(Boolean).join(" ")}`);
+      if (!res.added.length && !got.length) toast("No roles were added.");
+      if (res.warning) toast(res.warning);
       if (res.dm) toast(res.dm);
     });
   }
@@ -186,17 +201,12 @@ function ProfilePage() {
             <div className="flex items-start justify-between gap-3">
               <div>
                 <h2 className="font-wordmark text-2xl">Wallets</h2>
-                <p className="mt-1 text-sm text-mute">Saved from the last connection. Connect again to replace them.</p>
+                <p className="mt-1 text-sm text-mute">Add an EVM wallet and a Solana wallet separately. Connecting one does not remove the other.</p>
               </div>
-              <Button
-                variant="ghost"
-                onClick={() => {
-                  replay();
-                  void navigate({ to: "/onboarding" });
-                }}
-              >
-                Re-connect
-              </Button>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="ghost" onClick={() => setAdding("evm")}>{evmAddress(me) ? "Replace EVM" : "Add EVM"}</Button>
+              <Button variant="ghost" onClick={() => setAdding("solana")}>{solAddress(me) ? "Replace Solana" : "Add Solana"}</Button>
             </div>
             <WalletLine label="EVM" value={evmAddress(me)} onCopy={copyAddress} />
             <WalletLine label="Solana" value={solAddress(me)} onCopy={copyAddress} />
@@ -269,6 +279,7 @@ function ProfilePage() {
           ))}
         </ol>
       </Panel>
+      {adding ? <WalletDialog chain={adding} highlight={picked} onClose={() => setAdding(null)} /> : null}
     </Shell>
   );
 }

@@ -37,7 +37,8 @@ function VerifyPage() {
     linkDiscord(id, name, false, null, q.get("t") ?? "", q.get("s") ?? "");
     void pullAccount().then((account) => {
       if (wallet) {
-        void navigate({ to: "/onboarding", search: { wallet }, replace: true });
+        const back = q.get("back") === "profile" ? "/profile" : "/onboarding";
+        void navigate({ to: back, search: { wallet }, replace: true });
         return;
       }
       if (account?.onboarded) {

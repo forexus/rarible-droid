@@ -1,0 +1,22 @@
+{
+  "id": "r-pool",
+  "title": "R-Pool",
+  "section": "Arcade",
+  "description": "8-ball in full 3D with real spin physics. Beat the Droid to the 8-ball.",
+  "entry": "index.html",
+  "thumbnailVideo": "thumbnail.mp4",
+  "thumbnailVideoWebm": "thumbnail.webm",
+  "poster": "poster.jpg",
+  "logo": "rarible-logo.png",
+  "aspect": "16:9",
+  "orientation": "any",
+  "events": {
+    "channel": "postMessage",
+    "source": "rarible-droid-game",
+    "types": [
+      "ready",
+      "game_start",
+      "game_over"
+    ]
+  }
+}

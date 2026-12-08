@@ -26,6 +26,7 @@ const ROUTES = new Set([
   "POST /v1/audience/draws",
   "POST /v1/members",
   "POST /v1/analytics",
+  "POST /v1/weekly-winners",
   "POST /v1/ip-log",
   "POST /v1/bans/lift",
   "POST /v1/bans/set",

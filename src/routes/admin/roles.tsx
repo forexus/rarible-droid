@@ -29,6 +29,9 @@ const games: Record<string, string> = {
   "r-hunt": "R-Hunt",
   slots: "Rarible Slots",
   roulette: "Roulette",
+  "r-pool": "R-Pool",
+  "r-snooker": "R-Snooker",
+  solvable: "Solvable",
 };
 
 type Holder = { discordId: string; username: string; avatarUrl: string };
@@ -306,7 +309,7 @@ function RuleEditor({ rule, onChange }: { rule: RoleRule; onChange: (rule: RoleR
       </select>
       {rule.type === "game_played" ? (<>
         <label className="block text-sm"><span className="mb-1 block text-mute">Game</span><select className="min-h-11 w-full rounded-lg border border-line bg-ink px-3" value={rule.game} onChange={(e) => onChange({ ...rule, game: e.target.value })}>
-          {[["hex-match","Hex & Match"],["klondike","Solitaire"],["freecell","FreeCell"],["tripeaks","TriPeaks Solitaire"],["snakes","R-Snakes"],["bust-a-bot","Bust-A-Bot"],["orbit","Orbit Rush"],["mint-rush","Mint Rush+"],["r-hunt","R-Hunt"],["slots","Rarible Slots"],["roulette","Roulette"]].map(([id,label]) => <option value={id} key={id}>{label}</option>)}
+          {[["hex-match","Hex & Match"],["klondike","Solitaire"],["freecell","FreeCell"],["tripeaks","TriPeaks Solitaire"],["snakes","R-Snakes"],["bust-a-bot","Bust-A-Bot"],["orbit","Orbit Rush"],["mint-rush","Mint Rush+"],["r-hunt","R-Hunt"],["slots","Rarible Slots"],["roulette","Roulette"],["r-pool","R-Pool"],["r-snooker","R-Snooker"],["solvable","Solvable"]].map(([id,label]) => <option value={id} key={id}>{label}</option>)}
         </select></label>
         <Field label="Minimum recorded plays" type="number" min={1} max={10000} value={rule.min} onChange={(e) => onChange({ ...rule, min: Math.max(1, Math.min(10000, Number(e.target.value) || 1)) })} />
         <p className="text-xs text-mute">Hex & Match counts the first valid swap on each attempt, not opening the page. Other games use their recorded game rewards or wagers. Enter the existing Discord role ID above. The bot needs Manage Roles and a higher role position.</p>

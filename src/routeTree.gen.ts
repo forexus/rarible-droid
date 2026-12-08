@@ -20,6 +20,7 @@ import { Route as VerifyRouteImport } from './routes/verify'
 import { Route as AdminIndexRouteImport } from './routes/admin/index'
 import { Route as AdminAnalyticsRouteImport } from './routes/admin/analytics'
 import { Route as AdminBansRouteImport } from './routes/admin/bans'
+import { Route as AdminBoardRouteImport } from './routes/admin/board'
 import { Route as AdminChannelsRouteImport } from './routes/admin/channels'
 import { Route as AdminDrawsRouteImport } from './routes/admin/draws'
 import { Route as AdminFeedRouteImport } from './routes/admin/feed'
@@ -33,20 +34,28 @@ import { Route as PlayIndexRouteImport } from './routes/play/index'
 import { Route as PlayBlackjackRouteImport } from './routes/play/blackjack'
 import { Route as PlayBustABotRouteImport } from './routes/play/bust-a-bot'
 import { Route as PlayDailyFortuneRouteImport } from './routes/play/daily-fortune'
+import { Route as PlayDumpGuysRouteImport } from './routes/play/dump-guys'
 import { Route as PlayFreecellRouteImport } from './routes/play/freecell'
 import { Route as PlayHexMatchRouteImport } from './routes/play/hex-match'
 import { Route as PlayKlondikeRouteImport } from './routes/play/klondike'
 import { Route as PlayMintRushRouteImport } from './routes/play/mint-rush'
 import { Route as PlayOrbitRouteImport } from './routes/play/orbit'
+import { Route as PlayPinballRouteImport } from './routes/play/pinball'
 import { Route as PlayPokerRouteImport } from './routes/play/poker'
 import { Route as PlayRAriRouteImport } from './routes/play/r-ari'
 import { Route as PlayRHuntRouteImport } from './routes/play/r-hunt'
+import { Route as PlayRPoolRouteImport } from './routes/play/r-pool'
+import { Route as PlayRSnookerRouteImport } from './routes/play/r-snooker'
 import { Route as PlayRStackRouteImport } from './routes/play/r-stack'
+import { Route as PlayRarimanRouteImport } from './routes/play/rariman'
 import { Route as PlayRouletteRouteImport } from './routes/play/roulette'
 import { Route as PlaySlotsRouteImport } from './routes/play/slots'
 import { Route as PlaySnakesRouteImport } from './routes/play/snakes'
+import { Route as PlaySolvableRouteImport } from './routes/play/solvable'
+import { Route as PlayTheAbyssRouteImport } from './routes/play/the-abyss'
 import { Route as PlayTictactoeRouteImport } from './routes/play/tictactoe'
 import { Route as PlayTripeaksRouteImport } from './routes/play/tripeaks'
+import { Route as PlayVoltDodgeRouteImport } from './routes/play/volt-dodge'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -101,6 +110,11 @@ const AdminAnalyticsRoute = AdminAnalyticsRouteImport.update({
 const AdminBansRoute = AdminBansRouteImport.update({
   id: '/bans',
   path: '/bans',
+  getParentRoute: () => AdminRouteRoute,
+} as any)
+const AdminBoardRoute = AdminBoardRouteImport.update({
+  id: '/board',
+  path: '/board',
   getParentRoute: () => AdminRouteRoute,
 } as any)
 const AdminChannelsRoute = AdminChannelsRouteImport.update({
@@ -168,6 +182,11 @@ const PlayDailyFortuneRoute = PlayDailyFortuneRouteImport.update({
   path: '/play/daily-fortune',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayDumpGuysRoute = PlayDumpGuysRouteImport.update({
+  id: '/play/dump-guys',
+  path: '/play/dump-guys',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayFreecellRoute = PlayFreecellRouteImport.update({
   id: '/play/freecell',
   path: '/play/freecell',
@@ -193,6 +212,11 @@ const PlayOrbitRoute = PlayOrbitRouteImport.update({
   path: '/play/orbit',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayPinballRoute = PlayPinballRouteImport.update({
+  id: '/play/pinball',
+  path: '/play/pinball',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayPokerRoute = PlayPokerRouteImport.update({
   id: '/play/poker',
   path: '/play/poker',
@@ -208,9 +232,24 @@ const PlayRHuntRoute = PlayRHuntRouteImport.update({
   path: '/play/r-hunt',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayRPoolRoute = PlayRPoolRouteImport.update({
+  id: '/play/r-pool',
+  path: '/play/r-pool',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PlayRSnookerRoute = PlayRSnookerRouteImport.update({
+  id: '/play/r-snooker',
+  path: '/play/r-snooker',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayRStackRoute = PlayRStackRouteImport.update({
   id: '/play/r-stack',
   path: '/play/r-stack',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PlayRarimanRoute = PlayRarimanRouteImport.update({
+  id: '/play/rariman',
+  path: '/play/rariman',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PlayRouletteRoute = PlayRouletteRouteImport.update({
@@ -228,6 +267,16 @@ const PlaySnakesRoute = PlaySnakesRouteImport.update({
   path: '/play/snakes',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlaySolvableRoute = PlaySolvableRouteImport.update({
+  id: '/play/solvable',
+  path: '/play/solvable',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PlayTheAbyssRoute = PlayTheAbyssRouteImport.update({
+  id: '/play/the-abyss',
+  path: '/play/the-abyss',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayTictactoeRoute = PlayTictactoeRouteImport.update({
   id: '/play/tictactoe',
   path: '/play/tictactoe',
@@ -236,6 +285,11 @@ const PlayTictactoeRoute = PlayTictactoeRouteImport.update({
 const PlayTripeaksRoute = PlayTripeaksRouteImport.update({
   id: '/play/tripeaks',
   path: '/play/tripeaks',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const PlayVoltDodgeRoute = PlayVoltDodgeRouteImport.update({
+  id: '/play/volt-dodge',
+  path: '/play/volt-dodge',
   getParentRoute: () => rootRouteImport,
 } as any)
 
@@ -250,6 +304,7 @@ export interface FileRoutesByFullPath {
   '/verify': typeof VerifyRoute
   '/admin/analytics': typeof AdminAnalyticsRoute
   '/admin/bans': typeof AdminBansRoute
+  '/admin/board': typeof AdminBoardRoute
   '/admin/channels': typeof AdminChannelsRoute
   '/admin/draws': typeof AdminDrawsRoute
   '/admin/feed': typeof AdminFeedRoute
@@ -262,20 +317,28 @@ export interface FileRoutesByFullPath {
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
+  '/play/dump-guys': typeof PlayDumpGuysRoute
   '/play/freecell': typeof PlayFreecellRoute
   '/play/hex-match': typeof PlayHexMatchRoute
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/mint-rush': typeof PlayMintRushRoute
   '/play/orbit': typeof PlayOrbitRoute
+  '/play/pinball': typeof PlayPinballRoute
   '/play/poker': typeof PlayPokerRoute
   '/play/r-ari': typeof PlayRAriRoute
   '/play/r-hunt': typeof PlayRHuntRoute
+  '/play/r-pool': typeof PlayRPoolRoute
+  '/play/r-snooker': typeof PlayRSnookerRoute
   '/play/r-stack': typeof PlayRStackRoute
+  '/play/rariman': typeof PlayRarimanRoute
   '/play/roulette': typeof PlayRouletteRoute
   '/play/slots': typeof PlaySlotsRoute
   '/play/snakes': typeof PlaySnakesRoute
+  '/play/solvable': typeof PlaySolvableRoute
+  '/play/the-abyss': typeof PlayTheAbyssRoute
   '/play/tictactoe': typeof PlayTictactoeRoute
   '/play/tripeaks': typeof PlayTripeaksRoute
+  '/play/volt-dodge': typeof PlayVoltDodgeRoute
   '/admin/': typeof AdminIndexRoute
   '/play/': typeof PlayIndexRoute
 }
@@ -289,6 +352,7 @@ export interface FileRoutesByTo {
   '/verify': typeof VerifyRoute
   '/admin/analytics': typeof AdminAnalyticsRoute
   '/admin/bans': typeof AdminBansRoute
+  '/admin/board': typeof AdminBoardRoute
   '/admin/channels': typeof AdminChannelsRoute
   '/admin/draws': typeof AdminDrawsRoute
   '/admin/feed': typeof AdminFeedRoute
@@ -301,20 +365,28 @@ export interface FileRoutesByTo {
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
+  '/play/dump-guys': typeof PlayDumpGuysRoute
   '/play/freecell': typeof PlayFreecellRoute
   '/play/hex-match': typeof PlayHexMatchRoute
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/mint-rush': typeof PlayMintRushRoute
   '/play/orbit': typeof PlayOrbitRoute
+  '/play/pinball': typeof PlayPinballRoute
   '/play/poker': typeof PlayPokerRoute
   '/play/r-ari': typeof PlayRAriRoute
   '/play/r-hunt': typeof PlayRHuntRoute
+  '/play/r-pool': typeof PlayRPoolRoute
+  '/play/r-snooker': typeof PlayRSnookerRoute
   '/play/r-stack': typeof PlayRStackRoute
+  '/play/rariman': typeof PlayRarimanRoute
   '/play/roulette': typeof PlayRouletteRoute
   '/play/slots': typeof PlaySlotsRoute
   '/play/snakes': typeof PlaySnakesRoute
+  '/play/solvable': typeof PlaySolvableRoute
+  '/play/the-abyss': typeof PlayTheAbyssRoute
   '/play/tictactoe': typeof PlayTictactoeRoute
   '/play/tripeaks': typeof PlayTripeaksRoute
+  '/play/volt-dodge': typeof PlayVoltDodgeRoute
   '/admin': typeof AdminIndexRoute
   '/play': typeof PlayIndexRoute
 }
@@ -330,6 +402,7 @@ export interface FileRoutesById {
   '/verify': typeof VerifyRoute
   '/admin/analytics': typeof AdminAnalyticsRoute
   '/admin/bans': typeof AdminBansRoute
+  '/admin/board': typeof AdminBoardRoute
   '/admin/channels': typeof AdminChannelsRoute
   '/admin/draws': typeof AdminDrawsRoute
   '/admin/feed': typeof AdminFeedRoute
@@ -342,20 +415,28 @@ export interface FileRoutesById {
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
+  '/play/dump-guys': typeof PlayDumpGuysRoute
   '/play/freecell': typeof PlayFreecellRoute
   '/play/hex-match': typeof PlayHexMatchRoute
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/mint-rush': typeof PlayMintRushRoute
   '/play/orbit': typeof PlayOrbitRoute
+  '/play/pinball': typeof PlayPinballRoute
   '/play/poker': typeof PlayPokerRoute
   '/play/r-ari': typeof PlayRAriRoute
   '/play/r-hunt': typeof PlayRHuntRoute
+  '/play/r-pool': typeof PlayRPoolRoute
+  '/play/r-snooker': typeof PlayRSnookerRoute
   '/play/r-stack': typeof PlayRStackRoute
+  '/play/rariman': typeof PlayRarimanRoute
   '/play/roulette': typeof PlayRouletteRoute
   '/play/slots': typeof PlaySlotsRoute
   '/play/snakes': typeof PlaySnakesRoute
+  '/play/solvable': typeof PlaySolvableRoute
+  '/play/the-abyss': typeof PlayTheAbyssRoute
   '/play/tictactoe': typeof PlayTictactoeRoute
   '/play/tripeaks': typeof PlayTripeaksRoute
+  '/play/volt-dodge': typeof PlayVoltDodgeRoute
   '/admin/': typeof AdminIndexRoute
   '/play/': typeof PlayIndexRoute
 }
@@ -372,6 +453,7 @@ export interface FileRouteTypes {
     | '/verify'
     | '/admin/analytics'
     | '/admin/bans'
+    | '/admin/board'
     | '/admin/channels'
     | '/admin/draws'
     | '/admin/feed'
@@ -384,20 +466,28 @@ export interface FileRouteTypes {
     | '/play/blackjack'
     | '/play/bust-a-bot'
     | '/play/daily-fortune'
+    | '/play/dump-guys'
     | '/play/freecell'
     | '/play/hex-match'
     | '/play/klondike'
     | '/play/mint-rush'
     | '/play/orbit'
+    | '/play/pinball'
     | '/play/poker'
     | '/play/r-ari'
     | '/play/r-hunt'
+    | '/play/r-pool'
+    | '/play/r-snooker'
     | '/play/r-stack'
+    | '/play/rariman'
     | '/play/roulette'
     | '/play/slots'
     | '/play/snakes'
+    | '/play/solvable'
+    | '/play/the-abyss'
     | '/play/tictactoe'
     | '/play/tripeaks'
+    | '/play/volt-dodge'
     | '/admin/'
     | '/play/'
   fileRoutesByTo: FileRoutesByTo
@@ -411,6 +501,7 @@ export interface FileRouteTypes {
     | '/verify'
     | '/admin/analytics'
     | '/admin/bans'
+    | '/admin/board'
     | '/admin/channels'
     | '/admin/draws'
     | '/admin/feed'
@@ -423,20 +514,28 @@ export interface FileRouteTypes {
     | '/play/blackjack'
     | '/play/bust-a-bot'
     | '/play/daily-fortune'
+    | '/play/dump-guys'
     | '/play/freecell'
     | '/play/hex-match'
     | '/play/klondike'
     | '/play/mint-rush'
     | '/play/orbit'
+    | '/play/pinball'
     | '/play/poker'
     | '/play/r-ari'
     | '/play/r-hunt'
+    | '/play/r-pool'
+    | '/play/r-snooker'
     | '/play/r-stack'
+    | '/play/rariman'
     | '/play/roulette'
     | '/play/slots'
     | '/play/snakes'
+    | '/play/solvable'
+    | '/play/the-abyss'
     | '/play/tictactoe'
     | '/play/tripeaks'
+    | '/play/volt-dodge'
     | '/admin'
     | '/play'
   id:
@@ -451,6 +550,7 @@ export interface FileRouteTypes {
     | '/verify'
     | '/admin/analytics'
     | '/admin/bans'
+    | '/admin/board'
     | '/admin/channels'
     | '/admin/draws'
     | '/admin/feed'
@@ -463,20 +563,28 @@ export interface FileRouteTypes {
     | '/play/blackjack'
     | '/play/bust-a-bot'
     | '/play/daily-fortune'
+    | '/play/dump-guys'
     | '/play/freecell'
     | '/play/hex-match'
     | '/play/klondike'
     | '/play/mint-rush'
     | '/play/orbit'
+    | '/play/pinball'
     | '/play/poker'
     | '/play/r-ari'
     | '/play/r-hunt'
+    | '/play/r-pool'
+    | '/play/r-snooker'
     | '/play/r-stack'
+    | '/play/rariman'
     | '/play/roulette'
     | '/play/slots'
     | '/play/snakes'
+    | '/play/solvable'
+    | '/play/the-abyss'
     | '/play/tictactoe'
     | '/play/tripeaks'
+    | '/play/volt-dodge'
     | '/admin/'
     | '/play/'
   fileRoutesById: FileRoutesById
@@ -493,20 +601,28 @@ export interface RootRouteChildren {
   PlayBlackjackRoute: typeof PlayBlackjackRoute
   PlayBustABotRoute: typeof PlayBustABotRoute
   PlayDailyFortuneRoute: typeof PlayDailyFortuneRoute
+  PlayDumpGuysRoute: typeof PlayDumpGuysRoute
   PlayFreecellRoute: typeof PlayFreecellRoute
   PlayHexMatchRoute: typeof PlayHexMatchRoute
   PlayKlondikeRoute: typeof PlayKlondikeRoute
   PlayMintRushRoute: typeof PlayMintRushRoute
   PlayOrbitRoute: typeof PlayOrbitRoute
+  PlayPinballRoute: typeof PlayPinballRoute
   PlayPokerRoute: typeof PlayPokerRoute
   PlayRAriRoute: typeof PlayRAriRoute
   PlayRHuntRoute: typeof PlayRHuntRoute
+  PlayRPoolRoute: typeof PlayRPoolRoute
+  PlayRSnookerRoute: typeof PlayRSnookerRoute
   PlayRStackRoute: typeof PlayRStackRoute
+  PlayRarimanRoute: typeof PlayRarimanRoute
   PlayRouletteRoute: typeof PlayRouletteRoute
   PlaySlotsRoute: typeof PlaySlotsRoute
   PlaySnakesRoute: typeof PlaySnakesRoute
+  PlaySolvableRoute: typeof PlaySolvableRoute
+  PlayTheAbyssRoute: typeof PlayTheAbyssRoute
   PlayTictactoeRoute: typeof PlayTictactoeRoute
   PlayTripeaksRoute: typeof PlayTripeaksRoute
+  PlayVoltDodgeRoute: typeof PlayVoltDodgeRoute
   PlayIndexRoute: typeof PlayIndexRoute
 }
 
@@ -587,6 +703,13 @@ declare module '@tanstack/react-router' {
       path: '/bans'
       fullPath: '/admin/bans'
       preLoaderRoute: typeof AdminBansRouteImport
+      parentRoute: typeof AdminRouteRoute
+    }
+    '/admin/board': {
+      id: '/admin/board'
+      path: '/board'
+      fullPath: '/admin/board'
+      preLoaderRoute: typeof AdminBoardRouteImport
       parentRoute: typeof AdminRouteRoute
     }
     '/admin/channels': {
@@ -680,6 +803,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayDailyFortuneRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/dump-guys': {
+      id: '/play/dump-guys'
+      path: '/play/dump-guys'
+      fullPath: '/play/dump-guys'
+      preLoaderRoute: typeof PlayDumpGuysRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/play/freecell': {
       id: '/play/freecell'
       path: '/play/freecell'
@@ -715,6 +845,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayOrbitRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/pinball': {
+      id: '/play/pinball'
+      path: '/play/pinball'
+      fullPath: '/play/pinball'
+      preLoaderRoute: typeof PlayPinballRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/play/poker': {
       id: '/play/poker'
       path: '/play/poker'
@@ -736,11 +873,32 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayRHuntRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/r-pool': {
+      id: '/play/r-pool'
+      path: '/play/r-pool'
+      fullPath: '/play/r-pool'
+      preLoaderRoute: typeof PlayRPoolRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/play/r-snooker': {
+      id: '/play/r-snooker'
+      path: '/play/r-snooker'
+      fullPath: '/play/r-snooker'
+      preLoaderRoute: typeof PlayRSnookerRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/play/r-stack': {
       id: '/play/r-stack'
       path: '/play/r-stack'
       fullPath: '/play/r-stack'
       preLoaderRoute: typeof PlayRStackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/play/rariman': {
+      id: '/play/rariman'
+      path: '/play/rariman'
+      fullPath: '/play/rariman'
+      preLoaderRoute: typeof PlayRarimanRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/play/roulette': {
@@ -764,6 +922,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlaySnakesRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/solvable': {
+      id: '/play/solvable'
+      path: '/play/solvable'
+      fullPath: '/play/solvable'
+      preLoaderRoute: typeof PlaySolvableRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/play/the-abyss': {
+      id: '/play/the-abyss'
+      path: '/play/the-abyss'
+      fullPath: '/play/the-abyss'
+      preLoaderRoute: typeof PlayTheAbyssRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/play/tictactoe': {
       id: '/play/tictactoe'
       path: '/play/tictactoe'
@@ -778,12 +950,20 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayTripeaksRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/volt-dodge': {
+      id: '/play/volt-dodge'
+      path: '/play/volt-dodge'
+      fullPath: '/play/volt-dodge'
+      preLoaderRoute: typeof PlayVoltDodgeRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 interface AdminRouteRouteChildren {
   AdminAnalyticsRoute: typeof AdminAnalyticsRoute
   AdminBansRoute: typeof AdminBansRoute
+  AdminBoardRoute: typeof AdminBoardRoute
   AdminChannelsRoute: typeof AdminChannelsRoute
   AdminDrawsRoute: typeof AdminDrawsRoute
   AdminFeedRoute: typeof AdminFeedRoute
@@ -799,6 +979,7 @@ interface AdminRouteRouteChildren {
 const AdminRouteRouteChildren: AdminRouteRouteChildren = {
   AdminAnalyticsRoute: AdminAnalyticsRoute,
   AdminBansRoute: AdminBansRoute,
+  AdminBoardRoute: AdminBoardRoute,
   AdminChannelsRoute: AdminChannelsRoute,
   AdminDrawsRoute: AdminDrawsRoute,
   AdminFeedRoute: AdminFeedRoute,
@@ -827,20 +1008,28 @@ const rootRouteChildren: RootRouteChildren = {
   PlayBlackjackRoute: PlayBlackjackRoute,
   PlayBustABotRoute: PlayBustABotRoute,
   PlayDailyFortuneRoute: PlayDailyFortuneRoute,
+  PlayDumpGuysRoute: PlayDumpGuysRoute,
   PlayFreecellRoute: PlayFreecellRoute,
   PlayHexMatchRoute: PlayHexMatchRoute,
   PlayKlondikeRoute: PlayKlondikeRoute,
   PlayMintRushRoute: PlayMintRushRoute,
   PlayOrbitRoute: PlayOrbitRoute,
+  PlayPinballRoute: PlayPinballRoute,
   PlayPokerRoute: PlayPokerRoute,
   PlayRAriRoute: PlayRAriRoute,
   PlayRHuntRoute: PlayRHuntRoute,
+  PlayRPoolRoute: PlayRPoolRoute,
+  PlayRSnookerRoute: PlayRSnookerRoute,
   PlayRStackRoute: PlayRStackRoute,
+  PlayRarimanRoute: PlayRarimanRoute,
   PlayRouletteRoute: PlayRouletteRoute,
   PlaySlotsRoute: PlaySlotsRoute,
   PlaySnakesRoute: PlaySnakesRoute,
+  PlaySolvableRoute: PlaySolvableRoute,
+  PlayTheAbyssRoute: PlayTheAbyssRoute,
   PlayTictactoeRoute: PlayTictactoeRoute,
   PlayTripeaksRoute: PlayTripeaksRoute,
+  PlayVoltDodgeRoute: PlayVoltDodgeRoute,
   PlayIndexRoute: PlayIndexRoute,
 }
 export const routeTree = rootRouteImport

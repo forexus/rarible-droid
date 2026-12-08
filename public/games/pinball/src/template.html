@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Rarible Droid Pinball</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;700&display=swap" rel="stylesheet">
+<style>
+/* Rarible black and yellow, flat and angular: table in the middle, rings and drops left, objectives right. */
+:root {
+  color-scheme: dark;
+  --ink: #0a0a0a;        /* page and type on yellow */
+  --slab: #151515;       /* panels */
+  --rule: #2e2e2e;       /* hairlines */
+  --paper: #ffffff;      /* text */
+  --dim: #9a9a9a;        /* quiet text */
+  --volt: #faff00;       /* Rarible yellow */
+  --bad: #ff4a2e;
+  --cut: 12px;           /* chamfer size, from the logo's cut corners */
+  --type: 'Chakra Petch', 'Arial Narrow', Arial, sans-serif;
+}
+* { box-sizing: border-box; }
+html, body { height: 100%; margin: 0; }
+body { background: var(--ink); color: var(--paper); font-family: var(--type); overflow: hidden; -webkit-user-select: none; user-select: none; touch-action: none; }
+#app { height: 100%; display: grid; grid-template-rows: minmax(0, 1fr); grid-template-columns: minmax(0, 270px) minmax(0, 1fr) minmax(0, 290px); max-width: 1120px; margin: 0 auto; gap: 18px; padding: 12px 16px; }
+aside { display: flex; flex-direction: column; gap: 10px; min-height: 0; overflow-y: auto; }
+.panel { background: var(--slab); padding: 12px 14px; clip-path: polygon(0 0, calc(100% - var(--cut)) 0, 100% var(--cut), 100% 100%, var(--cut) 100%, 0 calc(100% - var(--cut))); }
+.brand { background: var(--volt); color: var(--ink); display: flex; align-items: center; gap: 12px; }
+.brand img.mark { width: 54px; height: 54px; flex: none; }
+.brand .word { display: block; color: #0a0a0a; background: transparent; font-weight: 700; font-size: 28px; line-height: .85; letter-spacing: .5px; }
+.brand h1 { color: #0a0a0a; }
+h1 { font-weight: 700; font-size: 15px; letter-spacing: 4px; margin: 6px 0 0; color: var(--ink); text-wrap: balance; }
+h2 { font-size: 12px; letter-spacing: 3px; text-transform: uppercase; color: var(--volt); margin: 0 0 8px; font-weight: 700; }
+p { margin: 6px 0 0; font-size: 14.5px; line-height: 1.35; color: var(--dim); font-weight: 500; }
+ul { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 3px; }
+#roster li { display: flex; align-items: center; gap: 10px; padding: 4px 6px; border-left: 3px solid transparent; }
+#roster em { font-style: normal; font-weight: 700; font-size: 13px; width: 24px; height: 24px; flex: none; display: grid; place-items: center; color: var(--dim); background: #242424; clip-path: polygon(0 0, 70% 0, 100% 30%, 100% 100%, 30% 100%, 0 70%); }
+#roster b { display: block; font-size: 14.5px; letter-spacing: 1px; font-weight: 700; color: var(--dim); }
+#roster div > span, #objectives div > span, #rings div > span { display: block; font-size: 12.5px; color: var(--dim); font-weight: 500; line-height: 1.25; }
+#roster li[data-s="in"] { border-left-color: var(--volt); } #roster li[data-s="in"] em { background: var(--volt); color: var(--ink); } #roster li[data-s="in"] b { color: var(--volt); }
+#roster li[data-s="hunt"] { background: var(--volt); } #roster li[data-s="hunt"] em { background: var(--ink); color: var(--volt); } #roster li[data-s="hunt"] b, #roster li[data-s="hunt"] span { color: var(--ink); }
+#roster li[data-s="next"] { border-left-color: var(--paper); } #roster li[data-s="next"] b { color: var(--paper); }
+#roster li[data-s="fail"] em { color: var(--paper); }
+#objectives li, #rings li { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 5px 0; border-bottom: 1px solid var(--rule); }
+#objectives li:last-child, #rings li:last-child { border-bottom: 0; }
+#objectives b, #rings b { font-size: 14.5px; font-weight: 700; letter-spacing: .5px; }
+.pips { display: flex; gap: 2px; flex: none; flex-wrap: wrap; max-width: 96px; justify-content: flex-end; }
+.pips i { width: 8px; height: 8px; background: #2e2e2e; }
+.pips i.on { background: var(--c); }
+table { width: 100%; border-collapse: collapse; font-size: 14px; }
+td { padding: 3px 0; vertical-align: top; color: var(--dim); font-weight: 500; }
+td:first-child { color: var(--paper); white-space: nowrap; padding-right: 10px; font-weight: 700; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.hi { font-weight: 700; font-size: 22px; color: var(--volt); font-variant-numeric: tabular-nums; }
+button { font-family: var(--type); font-weight: 700; font-size: 13px; letter-spacing: .5px; color: var(--paper); background: #242424; border: 1px solid #3a3a3a; padding: 6px 10px; cursor: pointer; }
+button:hover { border-color: var(--volt); }
+button:focus-visible { outline: 2px solid var(--volt); outline-offset: 2px; }
+button[aria-pressed="false"] { opacity: .5; }
+aside, main { height: 100%; min-height: 0; }
+main { display: flex; flex-direction: column; gap: 0; min-width: 0; }
+.score-panel { flex: none; padding: 6px 8px 0; }
+.table-panel { flex: 1; min-height: 0; position: relative; display: flex; align-items: flex-start; justify-content: center; padding: 0 6px 6px; overflow: hidden; }
+#dmd { display: block; width: 100%; border: 0; background: #060606; }
+#table { display: block; }
+#strip { display: none; gap: 5px; justify-content: center; }
+#strip i { width: 22px; height: 6px; background: #2e2e2e; }
+#strip i[data-s="in"] { background: var(--volt); }
+#strip i[data-s="hunt"] { background: var(--bad); }
+#strip i[data-s="next"] { background: var(--paper); }
+#overlay { position: absolute; inset: 0; display: grid; place-items: center; pointer-events: none; }
+#overlay.hidden { display: none; }
+.card { pointer-events: auto; text-align: center; background: var(--volt); color: var(--ink); padding: 22px 22px 20px; width: min(320px, 86%); margin-top: 18%; box-shadow: 10px 10px 0 rgba(0, 0, 0, .65); clip-path: polygon(0 0, calc(100% - 22px) 0, 100% 22px, 100% 100%, 22px 100%, 0 calc(100% - 22px)); }
+.card img.mark { width: 76px; height: 76px; }
+.card .ttl { font-weight: 700; font-size: 25px; letter-spacing: 1px; line-height: 1.05; margin-top: 8px; text-wrap: balance; }
+.card p { color: #2b2b00; }
+#btnStart { font-size: 18px; letter-spacing: 3px; color: var(--volt); background: var(--ink); border: 0; padding: 13px 28px; margin-top: 14px; clip-path: polygon(0 0, calc(100% - 10px) 0, 100% 10px, 100% 100%, 10px 100%, 0 calc(100% - 10px)); }
+#btnStart:hover { color: var(--paper); }
+.touch-hint { display: none; }
+@media (max-width: 880px) {
+  #app { grid-template-columns: 1fr; padding: 8px 16px; gap: 6px; }
+  aside { display: none; }
+  #strip { display: flex; }
+  .touch-hint { display: block; } .key-hint { display: none; }
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <aside id="left">
+    <div class="panel brand"><img class="mark" alt=""><div><b class="word">RARIBLE</b><h1>DROID PINBALL</h1></div></div>
+    <div class="panel"><h2>Rarity rings</h2><ul id="rings"></ul></div>
+    <div class="panel"><h2>Drops</h2><ul id="roster"></ul></div>
+  </aside>
+  <main>
+    <div class="panel score-panel">
+      <canvas id="dmd" aria-label="Score display"></canvas>
+    </div>
+    <div id="strip" aria-hidden="true"></div>
+    <div id="stage" class="panel table-panel">
+      <canvas id="table" aria-label="Pinball table"></canvas>
+      <div id="overlay">
+        <div class="card">
+          <img class="mark" alt="Rarible">
+          <div class="ttl" id="ovTitle">RARIBLE DROID PINBALL</div>
+          <p id="ovText">Collect Legendaries, shoot the Ring to start a Drop, and sell out all six.</p>
+          <button id="btnStart">START GAME</button>
+          <p class="key-hint">Flippers: ← → or Z and /. Hold Space to pull the plunger.</p>
+          <p class="touch-hint">Tap the left or right side to flip. Hold the right side to pull the plunger.</p>
+        </div>
+      </div>
+    </div>
+  </main>
+  <aside id="right">
+    <div class="panel"><h2>Objectives</h2><ul id="objectives"></ul></div>
+    <div class="panel"><h2>Controls</h2>
+      <table>
+        <tr><td>← or Z</td><td>Left flipper</td></tr>
+        <tr><td>→ or /</td><td>Right flipper</td></tr>
+        <tr><td>Space</td><td>Hold and release to launch. In play it nudges the table</td></tr>
+        <tr><td>X, N</td><td>Nudge left, right. Three nudges tilt</td></tr>
+        <tr><td>P</td><td>Pause</td></tr>
+      </table>
+    </div>
+    <div class="panel"><h2>High score</h2>
+      <div class="row"><span class="hi" id="hi">0</span><span><button id="btnSound" aria-pressed="true">Sound on</button> <button id="btnMusic" aria-pressed="true">Music on</button></span></div>
+    </div>
+  </aside>
+</div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const MARK_SRC = '__MARK__', WORD_SRC = '__WORD__';
+__JS__
+</script>
+</body>
+</html>

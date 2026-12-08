@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>The Abyss · Rarible Droid</title>
+<meta name="description" content="Cyberpunk prison football. Eight-man crews, fifteen weapons, twenty brawling moves and a cell block that throws things.">
+<link rel="stylesheet" href="style.css?v=1">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<script>
+  document.documentElement.dataset.boot = "1";
+  if (new URLSearchParams(location.search).has("embed")) document.documentElement.classList.add("embedded");
+</script>
+</head>
+<body data-screen="title">
+<header class="topbar">
+  <div class="brand"><img class="brand-mark" src="assets/rarible-mark.jpg" alt="Rarible"><span>RARIBLE DROID<small>ORIGINALS / THE ABYSS</small></span></div>
+  <div class="top-actions">
+    <button id="sound" aria-pressed="true">SOUND ON</button>
+    <button id="effects" aria-pressed="true">FX · FULL</button>
+    <button id="pause" aria-label="Pause game">Ⅱ</button>
+  </div>
+</header>
+
+<main id="stage">
+  <div id="scene"></div>
+  <div class="vignette"></div>
+  <div class="scan"></div>
+  <div id="flash"></div>
+  <div id="popups" aria-hidden="true"></div>
+
+  <!-- title -->
+  <section class="panel title" id="title-screen">
+    <p class="eyebrow"><span class="signal"></span>RARIBLE ORIGINALS · BLOCK ZERO</p>
+    <h1 class="logo" data-text="THE ABYSS">THE <em>ABYSS</em></h1>
+    <p class="intro">Football behind bars. No referee. No rules.</p>
+    <p class="copy">Two eight-man crews, four quarters, one steel ball. Carry it through the gate for 1, hit a ring for 3, slam it through the Eye for 5. Weapons are legal, the cage is live and the cell block throws whatever it can reach.</p>
+    <div class="menu">
+      <button class="primary" id="career-btn">CAREER<span>→</span></button>
+      <button class="secondary" id="quick-btn">QUICK MATCH<span>→</span></button>
+      <button class="text-button" id="howto-btn">HOW TO PLAY <span>?</span></button>
+    </div>
+    <div class="meta"><span id="best-line">BEST MATCH 0</span><span>15 WEAPONS</span><span>20 MOVES</span><span>7 PRISONS</span></div>
+  </section>
+
+  <!-- crew select -->
+  <section class="panel sheet" id="crew-screen">
+    <p class="eyebrow">NEW CAREER · STEP 1</p>
+    <h2>Choose your crew</h2>
+    <p class="sub">You manage them from the Cell Block League to the GeoSphere. Bodies don't come back.</p>
+    <div class="crews" id="crews"></div>
+    <div class="sheet-actions"><button class="text-button" data-back>← BACK</button></div>
+  </section>
+
+  <!-- quick match -->
+  <section class="panel sheet" id="quick-screen">
+    <p class="eyebrow">QUICK MATCH</p>
+    <h2>Set up the fight</h2>
+    <div class="quick">
+      <label>YOUR CREW<select id="q-crew"></select></label>
+      <label>OPPONENT<select id="q-opp"></select></label>
+      <label>PRISON<select id="q-arena"></select></label>
+      <label>QUARTER LENGTH<select id="q-len"><option value="45">45 s</option><option value="75" selected>75 s</option><option value="120">2 min</option></select></label>
+    </div>
+    <div class="sheet-actions"><button class="text-button" data-back>← BACK</button><button class="primary" id="q-start">ENTER THE CAGE<span>→</span></button></div>
+  </section>
+
+  <!-- the block: career hub -->
+  <section class="panel block" id="block-screen">
+    <div class="block-head">
+      <div><p class="eyebrow" id="b-league">CELL BLOCK LEAGUE · ROUND 1</p><h2 id="b-crew">Rarible Reapers</h2></div>
+      <div class="purse"><small>CREDITS</small><b id="b-credits">₵0</b><small id="b-record">0W · 0L</small></div>
+    </div>
+    <div class="block-grid">
+      <div class="roster-wrap">
+        <div class="roster-head"><span>STARTING EIGHT</span><button class="mini" id="heal-all">HEAL ALL</button></div>
+        <ol class="roster" id="roster"></ol>
+      </div>
+      <div class="side">
+        <nav class="tabs" id="tabs">
+          <button data-tab="fixture" class="on">FIXTURE</button><button data-tab="player">INMATE</button><button data-tab="armory">ARMORY</button><button data-tab="market">MARKET</button><button data-tab="table">TABLE</button>
+        </nav>
+        <div class="tab" id="tab-fixture"></div>
+        <div class="tab" id="tab-player" hidden></div>
+        <div class="tab" id="tab-armory" hidden></div>
+        <div class="tab" id="tab-market" hidden></div>
+        <div class="tab" id="tab-table" hidden></div>
+      </div>
+    </div>
+    <div class="sheet-actions"><button class="text-button" id="b-menu">← MAIN MENU</button><button class="primary" id="b-play">PLAY NEXT MATCH<span>→</span></button></div>
+  </section>
+
+  <!-- versus -->
+  <div class="vs" id="vs" aria-hidden="true">
+    <div class="vs-side l"><canvas id="vs-l" width="160" height="160"></canvas><b id="vs-ln"></b><small id="vs-lr"></small></div>
+    <div class="vs-mid"><span>VS</span><small id="vs-arena"></small></div>
+    <div class="vs-side r"><canvas id="vs-r" width="160" height="160"></canvas><b id="vs-rn"></b><small id="vs-rr"></small></div>
+  </div>
+
+  <!-- HUD -->
+  <div class="hud" id="hud">
+    <div class="board">
+      <div class="bt l"><i id="h-c0"></i><span id="h-n0">RRP</span><b id="h-g0">0</b></div>
+      <div class="bclock"><small id="h-q">Q1</small><b id="h-clock">1:15</b></div>
+      <div class="bt r"><b id="h-g1">0</b><span id="h-n1">BCB</span><i id="h-c1"></i></div>
+    </div>
+    <div class="heat"><span>BLOCK HEAT</span><i><u id="h-heat"></u></i><em id="h-riot">RIOT</em></div>
+    <div class="zones"><span>GATE <b>1</b></span><span>RING <b>3</b></span><span>EYE <b>5</b></span></div>
+    <div class="card" id="h-card">
+      <canvas id="h-pt" width="96" height="96"></canvas>
+      <div class="cinfo">
+        <b id="h-name">#00 NAME</b>
+        <small id="h-role">STRIKER</small>
+        <div class="bar hp"><i id="h-hp"></i><s></s></div>
+        <div class="bar st"><i id="h-st"></i></div>
+        <div class="wpn" id="h-wpn"><canvas id="h-wi" width="40" height="40"></canvas><span id="h-wn">UNARMED</span></div>
+      </div>
+    </div>
+    <div class="charge" id="h-charge"><i id="h-chg"></i><span>GATE</span><span>RING</span><span>EYE</span></div>
+    <ol class="feed" id="feed"></ol>
+    <canvas class="radar" id="radar" width="200" height="120"></canvas>
+    <div class="callout" id="callout"><b></b><small></small></div>
+    <p class="keys-hint" id="keys-hint">MOVE ←↑→↓ / WASD · SPRINT SHIFT · <b>J</b> TACKLE / SHOOT (HOLD) · <b>K</b> PASS (×2 ONE-TWO) · <b>SPACE</b> JUMP · <b>L</b> WEAPON / GRAPPLE · P PAUSE</p>
+  </div>
+
+  <!-- in-game touch controls (standalone only; the site draws its own when embedded) -->
+  <div class="control-dock" id="controls">
+    <div class="stick" id="stick"><i></i></div>
+    <div class="btns">
+      <button data-act="brawl" class="b-brawl"><b>WEAPON</b><span>GRAB</span></button>
+      <button data-act="jump" class="b-jump"><b>JUMP</b></button>
+      <button data-act="sprint" class="b-sprint"><b>SPRINT</b></button>
+      <button data-act="pass" class="b-pass"><b>PASS</b><span>SWITCH</span></button>
+      <button data-act="shoot" class="b-shoot"><b>SHOOT</b><span>TACKLE</span></button>
+    </div>
+  </div>
+
+  <div id="toast" role="status"></div>
+
+  <dialog id="dialog"><div id="dialog-body"></div></dialog>
+</main>
+<script type="module" src="game.js?v=1"></script>
+</body>
+</html>

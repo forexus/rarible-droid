@@ -1,0 +1,83 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { useEffect, useRef } from "react";
+import { toast } from "sonner";
+import { NeedLink, Shell, usePractice } from "@/components/shell";
+import { useFloor } from "@/lib/store";
+
+export const Route = createFileRoute("/play/dump-guys")({ component: Page });
+
+const RUN_CAP = 100;
+const STEP = 20;
+
+function Game() {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const practice = usePractice();
+  const practiceRef = useRef(practice);
+  practiceRef.current = practice;
+  const run = useRef(0);
+  const given = useRef(0);
+
+  useEffect(() => {
+    function credit(data: { run?: unknown; points?: unknown }) {
+      const nextRun = Number(data.run);
+      if (Number.isFinite(nextRun) && nextRun !== run.current) {
+        run.current = nextRun;
+        given.current = 0;
+      }
+      const stated = Math.floor(Number(data.points));
+      const target = Math.min(RUN_CAP, Math.max(0, Number.isFinite(stated) ? stated : 0));
+      if (target <= given.current || practiceRef.current) {
+        given.current = Math.max(given.current, target);
+        return;
+      }
+      let paid = 0;
+      while (given.current < target) {
+        const delta = Math.min(STEP, target - given.current);
+        const res = useFloor.getState().movePoints("me", delta, "Dump Guys", "earn");
+        if (!res.ok) {
+          if (res.note) toast(res.note);
+          break;
+        }
+        given.current += delta;
+        paid += delta;
+      }
+      if (paid > 0) toast(`+${paid} Dump Guys`);
+    }
+    function receive(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return;
+      const frameWindow = frame.current?.contentWindow;
+      if (!frameWindow || event.source !== frameWindow) return;
+      const data = event.data;
+      if (!data || typeof data !== "object") return;
+      if (data.channel === "dump-guys-run-end") credit(data);
+    }
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, []);
+
+  return (
+    <iframe
+      ref={frame}
+      title="Dump Guys 3D knockout party game"
+      src="/games/dump-guys/index.html?embed=1"
+      allow="autoplay; fullscreen; gamepad"
+      className="mt-4 w-full rounded-card border border-line bg-ink"
+      style={{ height: "max(550px, calc(100svh - 160px))" }}
+    />
+  );
+}
+
+function Page() {
+  return (
+    <Shell>
+      <p className="text-xs font-semibold uppercase tracking-widest text-volt">Rarible Originals</p>
+      <h1 className="mt-1 font-wordmark text-4xl">Dump Guys</h1>
+      <p className="mt-2 max-w-xl text-sm text-mute">
+        Twenty runners. Five knockout rounds on the neon grid. One crown. Win the show for 100 points.
+      </p>
+      <NeedLink>
+        <Game />
+      </NeedLink>
+    </Shell>
+  );
+}

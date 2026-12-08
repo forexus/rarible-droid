@@ -8,6 +8,7 @@ export const Route = createFileRoute("/admin")({ component: AdminLayout });
 const links = [
   { to: "/admin", label: "Overview" },
   { to: "/admin/analytics", label: "Analytics" },
+  { to: "/admin/board", label: "Winners" },
   { to: "/admin/roles", label: "Roles" },
   { to: "/admin/members", label: "Members" },
   { to: "/admin/bans", label: "Bans" },
@@ -50,7 +51,7 @@ function AdminLayout() {
       ) : (
         <div>
           <h1 className="font-wordmark text-4xl">Staff only</h1>
-          <p className="mt-2 max-w-md text-sm text-mute">The deck opens for the Discord admin role. In this preview, verify and choose Continue as staff.</p>
+          <p className="mt-2 max-w-md text-sm text-mute">The deck opens for the server owner, a Discord administrator, the staff role, and the @rarible account. Run /verify with that account, then reload this page.</p>
           <Link to="/verify" className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-volt px-4 text-sm font-semibold text-ink">
             Verify as staff
           </Link>

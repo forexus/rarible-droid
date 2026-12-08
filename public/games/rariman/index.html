@@ -1,0 +1,96 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#080a0b">
+<title>Rariman · Rarible Droid Originals</title>
+<meta name="description" content="A 3D maze chase. Collect every data bit, grab volt cores to knock the rogue bots offline, and hop out of trouble.">
+<link rel="stylesheet" href="style.css?v=1">
+<script type="importmap">{"imports":{"three":"./vendor/three.module.js"}}</script>
+<script>
+  if (new URLSearchParams(location.search).has("embed")) document.documentElement.classList.add("embedded");
+  if (new URLSearchParams(location.search).has("capture")) { document.documentElement.classList.add("capture"); window.__rarimanCapture = true; }
+</script>
+</head>
+<body data-phase="ready">
+<header class="topbar">
+  <div class="brand"><img class="brand-mark" src="assets/rarible-mark.jpg" alt="Rarible"><span>RARIBLE DROID<small>ORIGINALS / RARIMAN</small></span></div>
+  <div class="top-actions">
+    <button id="camera" aria-label="Change camera view">VIEW · ARCADE</button>
+    <button id="sound" aria-pressed="true">SOUND ON</button>
+    <button id="effects" aria-pressed="true">FX · FULL</button>
+    <button id="pause" aria-label="Pause game">Ⅱ</button>
+  </div>
+</header>
+
+<main id="stage">
+  <div id="scene"></div>
+  <div class="vignette"></div>
+  <div class="scanline"></div>
+  <div id="flash"></div>
+  <div id="popups" aria-hidden="true"></div>
+
+  <section class="menu" id="menu">
+    <p class="eyebrow"><span class="signal"></span> RARIBLE ORIGINALS / 3D MAZE CHASE</p>
+    <h1>RARIMAN<br><em>CLEAR THE GRID.</em></h1>
+    <p class="intro">Every bit counts. Every bot wants you offline.</p>
+    <p class="menu-copy">Steer the droid through the maze and collect every data bit.<br>Grab a volt core and the rogue bots go offline. That's your moment.</p>
+    <div class="roster" aria-label="Rogue bots">
+      <div class="bot-chip" style="--c:#ff2d55"><i></i><b>RUGPULL</b><span>Hunts you directly</span></div>
+      <div class="bot-chip" style="--c:#a66bff"><i></i><b>FRONTRUNNER</b><span>Aims where you're going</span></div>
+      <div class="bot-chip" style="--c:#2bffa6"><i></i><b>SANDWICH</b><span>Traps you with Rugpull</span></div>
+      <div class="bot-chip" style="--c:#e9eef7"><i></i><b>PAPERHANDS</b><span>Rushes in, then panics</span></div>
+    </div>
+    <button id="start" class="primary">START RUN <span>↗</span></button>
+    <button id="how" class="text-button">HOW TO PLAY <span>＋</span></button>
+    <div class="menu-meta"><span>REAL-TIME 3D</span><span>4 ROGUE BOTS</span><span>HOP OVER TROUBLE</span><span>1 PT / 100 SCORE</span></div>
+  </section>
+
+  <aside class="hud hud-left">
+    <p class="eyebrow">RARIMAN / LIVE RUN</p>
+    <div class="score-panel"><label>SCORE</label><strong id="score">000000</strong><small>BEST <span id="best">0</span></small></div>
+    <div class="metrics">
+      <div><label>LEVEL</label><b id="level">01</b></div>
+      <div><label>BITS LEFT</label><b id="bits">000</b></div>
+    </div>
+    <div class="lives"><label>LIVES</label><div id="lives"></div></div>
+    <div class="zone"><label>ZONE</label><span id="zone">VOLT GRID</span></div>
+    <div class="earn"><label>POINTS THIS RUN</label><span id="earned">0</span><small>/ 400</small></div>
+  </aside>
+
+  <aside class="hud hud-right">
+    <div class="mode-panel"><label>BOT MODE</label><b id="mode">SCATTER</b><div class="meter"><i id="mode-meter"></i></div></div>
+    <div class="hop-panel"><label>HOP <span>SPACE</span></label><div class="meter"><i id="hop-meter"></i></div><small id="hop-note">READY</small></div>
+    <div class="bonus-panel"><label>NEXT DROP</label><canvas id="bonus-icon" width="96" height="96" aria-hidden="true"></canvas><small id="bonus-name">GAS TOKEN</small></div>
+    <div class="desktop-keys"><span>← ↑ → ↓</span> STEER<br><span>SPACE</span> HOP<br><span>C</span> CAMERA<br><span>P</span> PAUSE</div>
+  </aside>
+
+  <div class="center-label" id="feedback" aria-live="polite"></div>
+
+  <div class="control-dock" id="controls" role="group" aria-label="Touch controls">
+    <div class="dpad">
+      <button data-command="up" aria-label="Up"><b>▲</b></button>
+      <button data-command="left" aria-label="Left"><b>◀</b></button>
+      <button data-command="right" aria-label="Right"><b>▶</b></button>
+      <button data-command="down" aria-label="Down"><b>▼</b></button>
+    </div>
+    <button data-command="hop" class="hop" aria-label="Hop"><b>⤒</b><span>HOP</span></button>
+  </div>
+</main>
+
+<div class="dialog-backdrop" id="dialog" hidden>
+  <section class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title">
+    <p class="eyebrow" id="dialog-kicker">PAUSED</p>
+    <h2 id="dialog-title">Take a breath.</h2>
+    <div id="dialog-copy"></div>
+    <div id="end-stats"></div>
+    <button id="dialog-main" class="primary">RESUME ↗</button>
+    <button id="dialog-secondary" class="secondary">END RUN</button>
+  </section>
+</div>
+<div id="toast" class="toast" role="status"></div>
+<span id="accessible-state" class="sr-only" aria-live="polite"></span>
+<script type="module" src="game.js?v=2"></script>
+</body>
+</html>

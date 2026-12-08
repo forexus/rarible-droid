@@ -1,0 +1,15 @@
+.vd-platform-controls{position:fixed;left:0;right:0;bottom:18px;z-index:35;display:none;justify-content:space-between;align-items:flex-end;padding:0 max(14px,env(safe-area-inset-right,0px)) 0 max(14px,env(safe-area-inset-left,0px));pointer-events:none}
+.vd-stick{width:124px;height:124px;border-radius:50%;border:2px solid #f3ff4566;background:radial-gradient(circle,#10161acc,#0a0e11ee);position:relative;pointer-events:auto;touch-action:none}
+.vd-stick i{position:absolute;left:50%;top:50%;width:50px;height:50px;margin:-25px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fbffa0,#f3ff45);box-shadow:0 0 18px #f3ff4588}
+.vd-buttons{display:grid;grid-template-columns:68px 68px;grid-template-rows:52px 68px;gap:8px;pointer-events:auto}
+.vd-buttons button{border-radius:50%;border:2px solid #f3ff4566;background:#10161add;color:#f3f4e9;display:flex;flex-direction:column;align-items:center;justify-content:center;touch-action:none;user-select:none;cursor:pointer}
+.vd-buttons button:active{filter:brightness(1.4);transform:scale(.96)}
+.vd-buttons button:focus-visible{outline:2px solid #f3ff45;outline-offset:3px}
+.vd-buttons b{font:900 11px 'Arial Black',Arial}
+.vd-buttons span{font:bold 7px monospace;letter-spacing:1px;color:#9aa5aa}
+.vd-buttons .vd-throw{background:#f3ff45;color:#0b0f0a;border-color:#f3ff45}
+.vd-buttons .vd-throw span{color:#2b3010}
+.vd-buttons .vd-jump,.vd-buttons .vd-dash{border-radius:14px}
+@media (hover:none),(pointer:coarse){.vd-platform-controls{display:flex}}
+@media(max-width:1023px){.vd-platform-controls{bottom:calc(84px + env(safe-area-inset-bottom,0px))}}
+@media(min-width:1024px){.vd-platform-controls{right:20rem}}

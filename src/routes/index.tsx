@@ -14,7 +14,7 @@ const doors = [
 ] as const;
 
 const outs = [
-  { href: "https://rarible.com/gacha/?ref=rarible&campaign=raribledroid&utm_source=rarible&utm_medium=discord&utm_id=raribledroid", title: "Open a pack", copy: "Gacha pulls also show in Live Activity. Points on this site do not buy packs." },
+  { href: "https://rwa.rarible.com/gacha/?ref=rarible&campaign=raribledroid&utm_source=rarible&utm_medium=discord&utm_id=raribledroid", title: "Open a pack", copy: "Gacha pulls also show in Live Activity. Points on this site do not buy packs." },
   { href: "https://rarible.com/", title: "Marketplace", copy: "Sales in Live Activity open the item. The board and the tables stay here." },
 ] as const;
 
