@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { NeedLink, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
+import { useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/dump-guys")({ component: Page });
 
@@ -10,6 +11,7 @@ const RUN_CAP = 100;
 const STEP = 20;
 
 function Game() {
+  useGameRun("Dump Guys");
   const frame = useRef<HTMLIFrameElement>(null);
   const practice = usePractice();
   const practiceRef = useRef(practice);

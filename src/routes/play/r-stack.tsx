@@ -4,10 +4,12 @@ import { toast } from "sonner";
 import { RStackControls } from "@/components/r-stack-controls";
 import { NeedLink, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
+import { useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/r-stack")({ component: Page });
 
 function Game() {
+  useGameRun("R-Stack");
   const frame = useRef<HTMLIFrameElement>(null);
   const practice = usePractice();
   const practiceRef = useRef(practice);

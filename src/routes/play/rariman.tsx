@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { RarimanControls } from "@/components/rariman-controls";
 import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
+import { useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/rariman")({ component: Page });
 
@@ -12,6 +13,7 @@ const RUN_CAP = 400;
 const STEP = 20;
 
 function Game() {
+  useGameRun("Rariman");
   const frame = useRef<HTMLIFrameElement>(null);
   const practice = usePractice();
   const practiceRef = useRef(practice);

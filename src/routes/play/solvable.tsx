@@ -3,6 +3,7 @@ import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { NeedLink, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
+import { useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/solvable")({ component: Page });
 
@@ -11,6 +12,7 @@ const BONUS = 5;
 const CLEAR = 25;
 
 function Game() {
+  useGameRun("Solvable");
   const frame = useRef<HTMLIFrameElement>(null);
   const practice = usePractice();
   const practiceRef = useRef(practice);

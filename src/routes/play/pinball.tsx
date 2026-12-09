@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { NeedLink, Shell, usePractice } from "@/components/shell";
 import { PinballControls } from "@/components/pinball-controls";
 import { useFloor } from "@/lib/store";
+import { useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/pinball")({ component: Page });
 
@@ -11,6 +12,7 @@ const STEP = 10;
 const PER_MILLION = 10;
 
 function Game() {
+  useGameRun("Pinball");
   const frame = useRef<HTMLIFrameElement>(null);
   const practice = usePractice();
   const practiceRef = useRef(practice);

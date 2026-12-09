@@ -7,6 +7,7 @@ import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import type { OrbitHandle, OrbitHud, Weapon } from "@/lib/orbit";
 import { useFloor } from "@/lib/store";
+import { useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/orbit")({ component: Page });
 
@@ -31,6 +32,7 @@ function Page() {
 }
 
 function Field() {
+  useGameRun("Orbit Rush");
   const practice = usePractice();
   const practiceRef = useRef(practice);
   practiceRef.current = practice;

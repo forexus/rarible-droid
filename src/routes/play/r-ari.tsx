@@ -4,9 +4,11 @@ import { toast } from "sonner";
 import { RAriControls } from "@/components/r-ari-controls";
 import { NeedLink, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
+import { useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/r-ari")({ component: Page });
 function Game() {
+  useGameRun("R-Ari");
   const frame = useRef<HTMLIFrameElement>(null);
   const practice = usePractice();
   const practiceRef = useRef(practice);

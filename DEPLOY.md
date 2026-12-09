@@ -79,7 +79,7 @@ heroku config:set \
   RARIBLE_API_KEY="your-rarible-api-key"
 
 git init
-git add Procfile runtime.txt requirements.txt rarible_droid.py wallet_proof.py hex_http.py hex_match.py daily_fortune_http.py rooms.py room_serve.py
+git add Procfile runtime.txt requirements.txt rarible_droid.py wallet_proof.py house_games.py hex_http.py hex_match.py daily_fortune_http.py rooms.py room_serve.py
 git commit -m "Rarible Droid bot"
 git push heroku HEAD:main
 heroku ps:scale web=1
@@ -130,4 +130,5 @@ The bot posts gacha pulls only, into `GACHA_CHANNEL_ID`. Marketplace sales stay 
 - **Lock the bot to the website:** once the site has the token, run `heroku config:set BOT_REQUIRE_TOKEN=1`. The bot then refuses any `/v1` call that did not come through the website, so the duplicate-IP check cannot be dodged by calling Heroku directly.
 - **Wallets:** connecting a wallet now asks it to sign a free message (no transaction). Holder roles, gacha roles, OG roles, allowlists, and purchase rewards only use signed wallets. Members who saved a wallet before this change keep it unchanged: the first run of `security-hardening.sql` counts every wallet already saved as signed. Only new or changed wallets need a signature.
 - **Links:** `/verify` links still last 7 days. Staff pages need a link from the last 24 hours. `/signout` turns off every link a member was sent.
+- **Game scores:** each game page opens a run ticket with the bot, and a run cannot pay faster than that game really can (`RUN_RATES` in `rarible_droid.py`). Only one game earns at a time. There are no hourly or daily totals. Slots and the Tic Tac Toe table are decided by the bot, which charges and pays.
 

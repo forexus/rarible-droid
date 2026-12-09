@@ -1,5 +1,5 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/bits";
 import { PlayingCard } from "@/components/playing-card";
@@ -7,7 +7,8 @@ import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts, freshDeck, shuffle } from "@/lib/cards";
 import { cn } from "@/lib/cn";
 import { score5 } from "@/lib/poker";
-import { useFloor, useMe } from "@/lib/store";
+import { useMe } from "@/lib/store";
+import { playHouse } from "@/lib/floor-api";
 import type { Card } from "@/lib/types";
 
 export const Route = createFileRoute("/play/tictactoe")({ component: Page });
@@ -208,27 +209,39 @@ function Game() {
   const [table, setTable] = useState<Table | null>(null);
   const lock = useRef(false);
 
-  function charge(amount: number) {
-    if (practice) return true;
-    const spent = useFloor.getState().movePoints("me", -amount, "Tic Tac Toe", "spend");
-    if (!spent.ok) {
-      toast(spent.note ?? "Not enough points");
-      return false;
-    }
-    return true;
+  // With real points the bot deals, keeps the cards you may not see, charges and pays.
+  // Hidden cards arrive as null and are only read once they are face up.
+  useEffect(() => {
+    if (practice) return;
+    let on = true;
+    void playHouse("/v1/games/table", { action: "state" }).then((res) => {
+      if (on && res.ok && res.body.table) setTable(res.body.table as Table);
+    });
+    return () => {
+      on = false;
+    };
+  }, [practice]);
+
+  async function serverMove(input: Record<string, unknown>) {
+    if (lock.current) return;
+    lock.current = true;
+    const res = await playHouse("/v1/games/table", input);
+    if (res.body.table) setTable(res.body.table as Table);
+    if (!res.ok) toast(res.error);
+    lock.current = false;
   }
 
   function commit(next: Table) {
-    if (next.phase === "done" && next.payout > 0 && !practice) {
-      useFloor.getState().movePoints("me", next.payout, "Tic Tac Toe win", "earn");
-    }
     setTable(next);
     lock.current = false;
   }
 
   function deal() {
     if (lock.current) return;
-    if (!charge(stake)) return;
+    if (!practice) {
+      void serverMove({ action: "deal", stake });
+      return;
+    }
     lock.current = true;
     const deck = shuffle(freshDeck());
     const cells = deck.slice(6, 15) as Card[];
@@ -256,7 +269,10 @@ function Game() {
     if ((kind === "check" || kind === "bet") && table.phase !== "you") return;
     if ((kind === "call" || kind === "fold") && table.phase === "idle") return;
     if (kind === "fold" && table.phase === "done") return;
-    if ((kind === "bet" || kind === "call") && !charge(table.stake)) return;
+    if (!practice) {
+      void serverMove({ action: kind });
+      return;
+    }
     lock.current = true;
     const next = kind === "bet" ? applyBet(table) : kind === "check" ? applyCheck(table) : kind === "call" ? applyCall(table) : applyFold(table);
     commit(next);

@@ -3082,8 +3082,43 @@ _CLAIM_MAX = {
     "R-Pool": 100,
     "Solvable": 25,
 }
-_SLOTS_TOP_WIN = 2240  # 1,600 middle-line jackpot plus two 320 edge lines
-_TTT_SEATS = 3
+# Points per second of play each game can really pay, set well above top play.
+# A run can never pay faster than this, so a faked score takes as long as a real one.
+RUN_RATES = {
+    "R-Stack": 4, "Rariman": 4, "Volt Dodge": 4, "The Abyss": 4, "R-Ari": 4,
+    "Dump Guys": 2, "Pinball": 6, "R-Pool": 2, "R-Snooker": 3, "Solvable": 2,
+    "Klondike clear": 1, "FreeCell clear": 1.5, "TriPeaks clear": 2,
+    "Bust-A-Bot": 6, "Orbit Rush": 6, "R-Snakes": 2, "Mint Rush+": 2, "R-Hunt": 2,
+}
+RUN_GRACE = 90  # seconds a queued claim may still settle against the run you just left
+_runs: dict[str, dict[str, Any]] = {}
+
+
+def start_run(discord_id: str, game: str, now: float | None = None) -> None:
+    """One game at a time: starting a run ends the one before it."""
+    now = time.time() if now is None else now
+    current = _runs.get(discord_id, {}).get("current")
+    previous = {**current, "ended": now} if current and current["game"] != game else None
+    _runs[discord_id] = {"current": {"game": game, "started": now, "paid": 0}, "previous": previous}
+
+
+def run_budget_problem(discord_id: str, game: str, delta: int, now: float) -> tuple[str | None, dict[str, Any] | None]:
+    """Return (error, run to charge). The run is charged only after the award succeeds."""
+    slot = _runs.get(discord_id) or {}
+    run = None
+    for key in ("current", "previous"):
+        found = slot.get(key)
+        if found and found["game"] == game:
+            if key == "previous" and now - found.get("ended", now) > RUN_GRACE:
+                continue
+            run = found
+            break
+    if run is None:
+        return "Open the game again to keep earning points.", None
+    until = run.get("ended", now)
+    if run["paid"] + delta > RUN_RATES[game] * max(0.0, until - run["started"]):
+        return "Points arrive as fast as the game can really pay them. Keep playing.", None
+    return None, run
 
 
 def _recent(rows: list[tuple[float, int, str]], now: float, window: float) -> list[tuple[float, int, str]]:
@@ -3123,25 +3158,16 @@ def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> st
             held.append(now)
             _run_stakes[key] = held
             return None
-        if reason == "Slots spin":
-            if delta not in {-20, -25, -30}:
-                return "That spin cost was not accepted."
-            held = [stamp for stamp in _slot_spends.get(discord_id, []) if now - stamp < 120]
-            if held and now - held[-1] < 2:
-                return "Wait a moment before spinning again."
-            held.append(now)
-            _slot_spends[discord_id] = held
-            return None
-        if reason == "Tic Tac Toe":
-            if delta not in {-10, -25, -50, -100}:
-                return "That ante was not accepted."
-            held = [row for row in _ttt_spends.get(discord_id, []) if now - row[0] < 900]
-            held.append((now, -delta))
-            _ttt_spends[discord_id] = held
-            return None
+        if reason in {"Slots spin", "Tic Tac Toe"}:
+            return "This game now runs on the server. Reload the page."
         return "That spend was not accepted."
     if kind != "earn" or delta < 1:
         return "That score was not accepted."
+    run_game = (_stake_reason(reason) or (reason, False))[0]
+    if run_game in RUN_RATES:
+        problem, _run = run_budget_problem(discord_id, run_game, delta, now)
+        if problem:
+            return problem
     history = _recent(_client_earns.get(discord_id, []), now, 6 * 3600)
     if reason == "Pinball":
         if delta != 10:
@@ -3181,19 +3207,8 @@ def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> st
         if int(profile_row(discord_id).get("points") or 0) >= 20:
             return "You still have points."
         _refill_at[discord_id] = now
-    elif reason == "Slots win":
-        if delta > _SLOTS_TOP_WIN:
-            return "That slots win was not accepted."
-        open_spins = [stamp for stamp in _slot_spends.get(discord_id, []) if now - stamp < 120]
-        if not open_spins:
-            return "Spin before claiming a slots win."
-        open_spins.pop(0)
-        _slot_spends[discord_id] = open_spins
-    elif reason == "Tic Tac Toe win":
-        held = [row for row in _ttt_spends.get(discord_id, []) if now - row[0] < 900]
-        if not held or delta > _TTT_SEATS * sum(amount for _stamp, amount in held):
-            return "That tic-tac-toe win was not accepted."
-        _ttt_spends[discord_id] = []
+    elif reason in {"Slots win", "Tic Tac Toe win"}:
+        return "This game now runs on the server. Reload the page."
     elif reason in _CLAIM_MAX:
         if delta > _CLAIM_MAX[reason]:
             return "That score was not accepted."
@@ -3235,6 +3250,7 @@ async def http_points(request: web.Request) -> web.Response:
         "paid": dict(_run_paid),
         "exact": {f"{discord_id}|{name}": _exact_earn_at.get(f"{discord_id}|{name}") for name in _EXACT_EARNS},
     }
+    run_game = (_stake_reason(reason) or (reason, False))[0] if kind == "earn" else ""
     refused = client_point_gate(discord_id, kind, delta, reason)
     if refused:
         return web.json_response({"ok": False, "error": refused}, status=400)
@@ -3257,6 +3273,10 @@ async def http_points(request: web.Request) -> web.Response:
             else:
                 _exact_earn_at[key] = stamp
         return web.json_response({"ok": False, "error": "Not enough points."}, status=400)
+    if run_game in RUN_RATES:
+        _problem, run = run_budget_problem(discord_id, run_game, 0, time.time())
+        if run is not None:
+            run["paid"] += delta
     if kind in {"earn","spend"}:
         for game_id, needle in GAME_ROLE_REASONS.items():
             expected = "spend" if game_id in {"slots","roulette"} else "earn"
@@ -3265,6 +3285,21 @@ async def http_points(request: web.Request) -> web.Response:
                 break
     weekly = int(profile_row(discord_id).get("weekly_points") or 0)
     return web.json_response({"ok": True, "points": balance, "weekly_points": weekly})
+
+
+async def http_run_start(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    game = str(body.get("game") or "")
+    if game not in RUN_RATES:
+        return web.json_response({"ok": False, "error": "Unknown game."}, status=400)
+    start_run(discord_id, game)
+    return web.json_response({"ok": True, "game": game})
 
 
 async def http_points_adjust(request: web.Request) -> web.Response:
@@ -4696,6 +4731,7 @@ async def start_http() -> None:
     app.router.add_post("/v1/raffles/remove", http_raffles_remove)
     app.router.add_post("/v1/points", http_points)
     app.router.add_post("/v1/points/adjust", http_points_adjust)
+    app.router.add_post("/v1/runs/start", http_run_start)
     app.router.add_post("/v1/rooms", http_room)
     app.router.add_post("/v1/stage/open", http_stage_open)
     app.router.add_post("/v1/stage/claim", http_stage_claim)
@@ -4709,6 +4745,8 @@ async def start_http() -> None:
     app.router.add_post("/v1/bans/set", http_ban_set)
     import hex_http
     hex_http.register(app, signature_ok, profile_row, supabase, grant_game_roles, award)
+    import house_games
+    house_games.register(app, signature_ok, award, profile_row, check_recorded_game_roles)
     app.router.add_post("/v1/games/slots", http_slots)
     app.router.add_post("/v1/games/roulette", http_roulette)
     import daily_fortune_http

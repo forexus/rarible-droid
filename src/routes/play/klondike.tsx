@@ -19,6 +19,7 @@ import {
   type Sel,
 } from "@/lib/solitaire";
 import { useFloor } from "@/lib/store";
+import { useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/klondike")({ component: Page });
 
@@ -47,6 +48,7 @@ function tops(pile: PileCard[], h: number) {
 }
 
 function Game() {
+  useGameRun("Klondike clear");
   const practice = usePractice();
   const [g, setG] = useState<Klondike>(() => dealKlondike(1));
   const [sel, setSel] = useState<Sel>(null);
