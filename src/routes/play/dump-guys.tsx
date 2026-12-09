@@ -87,7 +87,7 @@ function Page() {
       <p className="text-xs font-semibold uppercase tracking-widest text-volt">Rarible Originals</p>
       <h1 className="mt-1 font-wordmark text-4xl">Dump Guys</h1>
       <p className="mt-2 max-w-xl text-sm text-mute">
-        Twenty runners. Five knockout rounds on the neon grid. One crown. Win the show for 100 points.
+        Twenty beans. Five knockout rounds across floating islands. One crown. Play solo or online with friends. Win the show for 100 points.
       </p>
       <NeedLink>
         <Game />
