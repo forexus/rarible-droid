@@ -222,30 +222,7 @@ export function rollWeekly(): Promise<{ reset: boolean; week: string }> {
 
 export async function loadBoard(): Promise<{ ok: boolean; note: string; rows: BoardRow[]; reset: boolean }> {
   const rolled = await rollWeekly();
-  const { supaUrl, supaKey } = useFloor.getState();
-  if (supaUrl && supaKey) {
-    try {
-      const res = await fetch(
-        `${supaUrl.replace(/\/$/, "")}/rest/v1/profiles?select=discord_id,username,avatar_url,country,points,weekly_points,banned_until&order=weekly_points.desc,points.desc&limit=200`,
-        { headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}` } },
-      );
-      if (res.ok) {
-        const data = (await res.json()) as unknown;
-        const rows = Array.isArray(data)
-          ? data.flatMap((item) => {
-              const raw = item && typeof item === "object" ? (item as Record<string, unknown>) : {};
-              const until = raw.banned_until ? Date.parse(String(raw.banned_until)) : 0;
-              if (until > Date.now()) return [];
-              const row = asBoard(raw);
-              return row ? [row] : [];
-            })
-          : [];
-        return { ok: true, note: "", rows, reset: rolled.reset };
-      }
-    } catch {
-      /* the bot still has the board */
-    }
-  }
+  // The board always comes from the bot. The public anon key cannot read profiles.
   const res = await askBot("GET", "/v1/leaderboard");
   if (!res?.ok || res.body.ok === false) return { ok: false, note: text(res?.body.error) || "The board could not be loaded.", rows: [], reset: false };
   const rows = Array.isArray(res.body.rows) ? res.body.rows.map(asBoard).filter((row): row is BoardRow => !!row) : [];
