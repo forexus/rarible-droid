@@ -66,3 +66,8 @@ public/games/dump-guys/.
 - The game saves its own settings, profile and crown count in `localStorage` under `dumpguys.*` keys. It doesn't need the Droid's database or sign-in.
 - It loads the Orbitron and Rajdhani fonts from Google Fonts and falls back to system fonts if they're blocked.
 - Points are a client-side claim, the same as the Droid's other arcade games, so the 100-point cap is the safeguard.
+
+## Files to serve (rebuild, December 2026)
+Serve `index.html` **and `playroom.js`** from the same folder. `playroom.js` is the Playroom Kit library for online play and is fetched only when a player presses "Play online". The result message (`channel: 'dump-guys-run-end'`) is unchanged.
+
+Invite links: the play page forwards `#r=ROOMCODE` from its own address to the game iframe, so `/play/dump-guys#r=ROOMCODE` drops a friend straight into that room.

@@ -1,6 +1,6 @@
-# DUMP GUYS — knockout on the grid
+# DUMP GUYS — knockout party in orbit
 
-A 3D battle-royale party game for the browser, built for the **Rarible Droid** floor games. Up to 30 neon "programs" (you plus smart bots) on a strictly yellow-and-black grid run a show of procedurally generated rounds until one is crowned.
+A 3D battle-royale party game for the browser, built for the **Rarible Droid** floor games. Up to 30 beans (you plus smart bots, or friends online) race and brawl across floating islands of navy blocks until one is crowned.
 
 Open `index.html` to play. Works on desktop (keyboard + mouse), gamepads and phones (touch controls appear automatically).
 
@@ -13,7 +13,7 @@ Open `index.html` to play. Works on desktop (keyboard + mouse), gamepads and pho
 | Jump | Space | A | JUMP |
 | Dive | E, Ctrl or right-click | X / B | DIVE |
 | Grab (hold) | Shift or left-click | RT / RB | GRAB |
-| Dump Slam (when meter full) | Q or F | Y | SLAM |
+| Special move (when meter full) | Q or F | Y | button shows its name |
 | Pause | P | Start | ❚❚ button |
 
 ### Movement mechanics
@@ -28,15 +28,21 @@ Open `index.html` to play. Works on desktop (keyboard + mouse), gamepads and pho
 ### Power-up boxes (glowing yellow "?" cubes)
 Turbo (+40% speed) · Spring (super jump) · Shield (knockdown immunity) · Zap (lightning hits the 3 nearest rivals) · Slam (fills the special meter).
 
-### Special: Dump Slam
-The meter fills over time and from dives, grabs and getting knocked. When full, press Q to leap and slam down a shockwave that flattens everyone nearby.
+### Special moves (pick one under Customize)
+The meter fills over time and from dives, grabs and getting knocked. When full, press Q.
+- **Dump Slam**: leap up and crash down in a shockwave that flattens everyone nearby.
+- **Comet Dash**: rocket forward, knocking rivals out of the way.
+- **Gravity Well**: pull nearby rivals in for a moment, then blast them away.
 
 ## Rounds
 
 | Type | Round | Goal |
 |---|---|---|
-| Race | **Gauntlet Gallop** | Procedural course built from 6 of 9 segments: sweepers, pendulums, gap jumps with moving/spinning platforms, bumper discs, fake-door walls, ball-rolling slope, conveyor hurdles, side punchers, hex hops. Checkpoints respawn you. |
+| Race | **Gauntlet Gallop**, **Dizzy Heights**, **Sky Climb** | Procedural course built from 6 of 14 segments (also fans, carousels, crumbling bridges, step climbs, meteor alleys): sweepers, pendulums, gap jumps with moving/spinning platforms, bumper discs, fake-door walls, ball-rolling slope, conveyor hurdles, side punchers, hex hops. Flagged checkpoints sit on the solid bridge before each section, so a respawn never drops you into a gap. |
+| Race | **Summit Scramble** | A final variant: first to climb to the crown wins. |
 | Survival | **Spin Cycle** | Jump the low arm, dive under the high arm that appears after 12 s. Both speed up. |
+| Survival | **Meteor Storm** | Warning rings show where meteors land; they knock you flat and smash blocks away. |
+| Collect | **Key Rush** | Grab 5 golden keys before the qualifying spots run out. |
 | Hunt | **Tail Chase** | Hold a glowing tail when time runs out. Grab tail-holders to steal. |
 | Logic | **Pattern Panic** | Memorize symbols, stand on the one shown on the big screen before the floor drops. |
 | Team | **Ball Brawl** | Yellow vs White, push the giant ball into the other goal. Losers are out (tie → overtime). |
@@ -49,12 +55,32 @@ Once you qualify or get eliminated, the round auto fast-forwards at 6× (tap the
 
 Each bot has a skill rating (Settings → easy / normal / hard). They follow course waypoints, time jumps over sweepers, dive under high bars, wait out pendulums, jump-dive gaps, mantle ledges, pick doors and remember which were fake, chase and flee in Tail Chase, memorize tiles (imperfectly) in Pattern Panic, play attacker/defender roles in Ball Brawl, pick safe tiles in the final, grab pickups, and occasionally grief you.
 
+## Online play (Playroom Kit)
+**Play online** opens a Playroom lobby (game ID in `source/js/net.js`). Up to 12 people per room; empty places are filled with bots.
+- Each player simulates their own bean and sends its position about 15 times a second.
+- The host simulates the bots, picks the rounds and rules on finishing places, keys, tails and results.
+- Obstacles are a pure function of a shared seed and a shared clock, so everyone sees the same course.
+- Ball Brawl (team round) is left out online.
+- `playroom.js` (the Playroom library) is only downloaded when someone presses Play online.
+- Invite link on the site: `/play/dump-guys#r=ROOMCODE`.
+- Local test without Playroom servers: open two tabs on `index.html?mp=local&room=test&want=2`.
+
 ## Tech
 - three.js 0.160 (bundled), custom kinematic physics (sphere-vs-oriented-box/cylinder, moving-platform carry, rolling balls), substepped at 90 Hz+.
-- All textures, the sky, the neon void grid and every sound effect and music track are generated procedurally at runtime: no asset downloads.
-- Post-processing: ACES tone mapping, Unreal bloom, PCF soft shadows, additive light trails.
+- Characters, hats and props are modelled in Blender and shipped as `source/models.glb` (278 KB, meshopt-compressed, embedded in the page). Each model is one merged mesh with a single shared material, so a body part is one draw call.
+- Platforms are assembled from identical 2 x 2 x 2 rounded blocks (one instanced draw call per platform), so textures never stretch.
+- Textures, sky, cloud sea, sound effects and music are generated at runtime.
+- Post-processing: ACES tone mapping, bloom, a lens pass (impact punch, speed blur, flash), PCF soft shadows.
 - Graphics quality auto-drops on phones; change it in Settings.
 - Profile, settings and crown count persist in `localStorage`.
+- Test hooks: `?round=race|dizzy|skyway|climb|survival|storm|hunt|keys|logic|team|final`, `?segs=gaps,steps,...`, `DumpGuys.simulate(seconds)`.
+
+## Building
+```
+cd source
+npm install
+node build.mjs     # writes ../index.html and ../playroom.js
+```
 
 ## Integration
 See `GROK_INTEGRATION.md` for adding this game to the Rarible Droid with Grok Build, including the result message the game sends for awarding points.

@@ -4,11 +4,14 @@ import { EffectComposer } from 'three/addons/postprocessing/EffectComposer.js';
 import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
+import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { G, RNG, clamp, damp, lerp, angDiff, PALETTE, BOT_NAMES } from './util.js';
 import { initInput, pollInput, InputState, Settings, pointerLocked, releasePointer } from './input.js';
 import { Audio } from './audio.js';
 import { Effects, makeSky, makeDecor, animateDecor, stripeTex, tileTex, neonMat, makeSlime } from './fx.js';
-import { Char, HATS, PATTERNS } from './character.js';
+import { Char, HATS, PATTERNS, SPECIALS } from './character.js';
+import { loadAssets, model, kitMat } from './assets.js';
+import { connectNet } from './net.js';
 import { buildLevel, ROUND_INFO, TEAM_COLORS } from './levels.js';
 import { updateBot, resetBrain } from './ai.js';
 import { World } from './physics.js';
@@ -19,12 +22,15 @@ const show = (id, v = true) => { $(id).hidden = !v; };
 // ---------------- persistent profile ----------------
 const Profile = {
   name: 'You', color: '#00e5ff', pattern: 'plain', accent: '#ffffff', hat: 'disc',
-  crowns: 0, shows: 0, best: 0, players: 20, quality: 'auto', difficulty: 'normal',
+  crowns: 0, shows: 0, best: 0, players: 20, quality: 'auto', difficulty: 'normal', special: 'slam', look: 2,
   load() { try { Object.assign(this, JSON.parse(localStorage.getItem('dumpguys.profile') || '{}')); } catch (e) {} },
   save() { try { const { load, save, ...d } = this; localStorage.setItem('dumpguys.profile', JSON.stringify(d)); } catch (e) {} },
 };
 Profile.load(); Settings.load();
-if (!['none', 'disc', 'fin', 'halo', 'antenna', 'horns', 'crest', 'ears'].includes(Profile.hat)) Profile.hat = 'disc';
+if (!HATS.includes(Profile.hat)) Profile.hat = 'disc';
+if (!SPECIALS[Profile.special]) Profile.special = 'slam';
+// first run of the rebuilt game: move saved profiles off the old neon defaults
+if (Profile.look !== 2) { Profile.look = 2; if (Profile.color === '#00e5ff') Profile.color = '#38e8ff'; Profile.save(); }
 
 // ---------------- renderer ----------------
 const canvas = $('gl');
@@ -33,7 +39,7 @@ let quality = Profile.quality === 'auto' ? (isTouch ? 'low' : 'high') : Profile.
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.0;
+renderer.toneMappingExposure = 0.92;
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 G.renderer = renderer;
@@ -42,25 +48,45 @@ const scene = new THREE.Scene();
 G.scene = scene;
 const camera = new THREE.PerspectiveCamera(62, 1, 0.1, 2000);
 G.camera = camera;
-scene.fog = new THREE.Fog('#000000', 70, 420);
+scene.fog = new THREE.Fog('#0a1030', 150, 620);
 scene.environment = new THREE.PMREMGenerator(renderer).fromScene(new RoomEnvironment(), 0.04).texture;
-scene.environmentIntensity = 0.12;
+scene.environmentIntensity = 0.55;
 
-const hemi = new THREE.HemisphereLight('#fff6c8', '#000000', 0.38);
+// Soft studio-in-space lighting: cool sky fill, a warm key light with shadows, and a coloured rim from behind.
+const hemi = new THREE.HemisphereLight('#a9bcff', '#1c1238', 0.6);
 scene.add(hemi);
-const sun = new THREE.DirectionalLight('#fffbe0', 0.75);
+const sun = new THREE.DirectionalLight('#fff3dc', 1.7);
 sun.castShadow = true;
 sun.shadow.camera.left = -38; sun.shadow.camera.right = 38; sun.shadow.camera.top = 38; sun.shadow.camera.bottom = -38;
 sun.shadow.camera.near = 1; sun.shadow.camera.far = 160;
 sun.shadow.bias = -0.0004; sun.shadow.normalBias = 0.03;
 scene.add(sun); scene.add(sun.target);
-const fill = new THREE.DirectionalLight('#fbf000', 0.15); fill.position.set(-30, 20, -20); scene.add(fill);
-let sky = makeSky(scene, '#000000', '#0c0b00', '#fbf000');
+const fill = new THREE.DirectionalLight('#38e8ff', 0.55); scene.add(fill); scene.add(fill.target);
+let sky = makeSky(scene);
 
 const composer = new EffectComposer(renderer);
 composer.addPass(new RenderPass(scene, camera));
-const bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.38, 0.18, 0.9);
+const bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.38, 0.5, 0.9);
 composer.addPass(bloom);
+// Final "lens" pass: speed blur, a colour-split kick on big hits, flash, vignette and a touch of grain.
+const lens = new ShaderPass({
+  uniforms: { tDiffuse: { value: null }, punch: { value: 0 }, blur: { value: 0 }, flash: { value: 0 }, time: { value: 0 } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float punch; uniform float blur; uniform float flash; uniform float time; varying vec2 vUv;
+    float hash(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
+    void main(){ vec2 c = vUv - 0.5; float d = length(c);
+      vec3 col = texture2D(tDiffuse, vUv).rgb;
+      if (blur > 0.02) { vec3 acc = col; for (int i = 1; i < 6; i++) { float s = 1.0 - blur * 0.03 * float(i) * d * 2.0; acc += texture2D(tDiffuse, 0.5 + c * s).rgb; } col = mix(col, acc / 6.0, smoothstep(0.08, 0.5, d)); }
+      float ca = (0.0012 + punch * 0.014) * d;
+      col.r = mix(col.r, texture2D(tDiffuse, vUv + c * ca).r, 0.85);
+      col.b = mix(col.b, texture2D(tDiffuse, vUv - c * ca).b, 0.85);
+      float l = dot(col, vec3(0.299, 0.587, 0.114)); col = mix(vec3(l), col, 1.1);
+      col *= 1.0 - smoothstep(0.42, 0.95, d) * 0.42;
+      col += flash * vec3(1.0, 0.98, 0.9);
+      col += (hash(vUv * 900.0 + time) - 0.5) * 0.018;
+      gl_FragColor = vec4(col, 1.0); }`,
+});
+composer.addPass(lens);
 composer.addPass(new OutputPass());
 
 function applyQuality() {
@@ -69,7 +95,8 @@ function applyQuality() {
   composer.setPixelRatio && composer.setPixelRatio(dpr);
   const sz = quality === 'high' ? 2048 : 1024;
   if (sun.shadow.mapSize.x !== sz) { sun.shadow.mapSize.set(sz, sz); if (sun.shadow.map) { sun.shadow.map.dispose(); sun.shadow.map = null; } }
-  bloom.enabled = quality === 'high';
+  bloom.enabled = quality === 'high'; lens.enabled = quality === 'high';
+  renderer.shadowMap.type = quality === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFShadowMap;
   resize();
 }
 function resize() {
@@ -92,7 +119,7 @@ G.quality = quality;
 // ---------------- characters ----------------
 const HAT_ICONS = {};
 function makePlayerChar() {
-  return new Char({ name: Profile.name || 'You', color: Profile.color, pattern: Profile.pattern, accent: Profile.accent, hat: Profile.hat, isPlayer: true });
+  return new Char({ name: Profile.name || 'You', color: Profile.color, pattern: Profile.pattern, accent: Profile.accent, hat: Profile.hat, special: Profile.special, isPlayer: true });
 }
 function makeBots(n, rng) {
   const names = rng.shuffle(BOT_NAMES.slice());
@@ -101,7 +128,9 @@ function makeBots(n, rng) {
   for (let i = 0; i < n; i++) {
     const color = rng.pick(PALETTE);
     let accent = rng.pick(PALETTE); if (accent === color) accent = '#ffffff';
-    out.push(new Char({ name: names[i % names.length], color, accent, pattern: rng.pick(PATTERNS), hat: rng.pick(HATS), skill: rng.range(diff[0], diff[1]) }));
+    const c = new Char({ name: names[i % names.length], color, accent, pattern: rng.pick(PATTERNS), hat: rng.pick(HATS), special: rng.pick(Object.keys(SPECIALS)), skill: rng.range(diff[0], diff[1]) });
+    c.isBot = true; c.netId = 'b' + i;
+    out.push(c);
   }
   return out;
 }
@@ -159,6 +188,7 @@ function updateCamera(dt, focus) {
   const sc = focus ? focus.pos : cam.target;
   sun.position.set(sc.x + 30, sc.y + 60, sc.z + 18);
   sun.target.position.set(sc.x, sc.y, sc.z);
+  fill.position.set(sc.x - 26, sc.y + 14, sc.z - 30); fill.target.position.set(sc.x, sc.y, sc.z);
   sky.position.copy(camera.position);
 }
 
@@ -178,13 +208,12 @@ function buildLobby() {
   scene.add(g);
   const world = new World();
   G.world = world;
-  const podium = new THREE.Mesh(new THREE.CylinderGeometry(3.2, 3.6, 1.2, 48), neonMat(stripeTex('#fbf000', '#111111', 10), 1, 1));
-  podium.add(new THREE.LineSegments(new THREE.EdgesGeometry(podium.geometry, 20), new THREE.LineBasicMaterial({ color: new THREE.Color('#fbf000').multiplyScalar(2.5), toneMapped: false })));
-  podium.position.y = -0.6; podium.receiveShadow = true; podium.castShadow = true; g.add(podium);
-  world.addCyl(podium, 3.2, 1.2);
-  const base = new THREE.Mesh(new THREE.CylinderGeometry(18, 18, 1, 64), neonMat(tileTex('#fbf000', '#fbf000'), 8, 8, { glow: 0.8 }));
-  base.add(new THREE.LineSegments(new THREE.EdgesGeometry(base.geometry, 20), new THREE.LineBasicMaterial({ color: new THREE.Color('#fbf000').multiplyScalar(2.5), toneMapped: false })));
-  const voidGrid = makeSlime(1400, '#fbf000'); voidGrid.position.y = -14; g.add(voidGrid); S.voidGrid = voidGrid;
+  const podium = new THREE.Group(); podium.add(model('Podium', { receive: true, rim: 0.4, scale: [0.55, 1, 0.55] }));
+  podium.position.y = -0.6; g.add(podium);
+  world.addCyl(podium, 1.76, 1.2);
+  const top = neonMat(tileTex('#38e8ff', '#38e8ff'), 9, 9);
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(18, 18, 1, 64), [neonMat(stripeTex('#38e8ff', '#ffffff', 12), 8, 1), top, top]);
+  const voidGrid = makeSlime(1400, '#38e8ff'); voidGrid.position.y = -14; g.add(voidGrid); S.voidGrid = voidGrid;
   base.position.y = -1.7; base.receiveShadow = true; g.add(base);
   world.addCyl(base, 18, 1);
   const decor = new THREE.Group(); g.add(decor);
@@ -241,13 +270,14 @@ function newShow() {
   Profile.shows++; Profile.save();
   show('menu', false);
   if (urlRound && ROUND_INFO[urlRound]) S._force = urlRound;
+  if (urlSegs) G.forceSegs = urlSegs.split(',');
   startRound();
 }
 
 function paramFor(type, n) {
-  if (type === 'race') return Math.max(2, Math.round(n * 0.7));
-  if (type === 'survival') return Math.max(1, Math.round(n * 0.3));
-  if (type === 'hunt') return Math.max(2, Math.round(n * 0.62));
+  if (type === 'race' || type === 'dizzy' || type === 'skyway') return Math.max(2, Math.round(n * 0.7));
+  if (type === 'survival' || type === 'storm') return Math.max(1, Math.round(n * 0.3));
+  if (type === 'hunt' || type === 'keys') return Math.max(2, Math.round(n * 0.62));
   if (type === 'logic') return Math.max(1, Math.round(n * 0.35));
   return undefined;
 }
@@ -255,28 +285,34 @@ function planRound() {
   const n = S.alive.length;
   const last = S.history[S.history.length - 1];
   if (S._force) { const type = S._force; S._force = null; return { type, param: paramFor(type, n) }; }
-  if (S.roundIdx === 0) return { type: 'race', param: paramFor('race', n) };
-  if (n <= 7) return { type: 'final' };
-  const opts = ['survival', 'hunt', 'logic', 'race'];
-  if (n >= 8) opts.push('team', 'team');
-  const pool = opts.filter((o) => o !== last && !(o === 'race' && S.history.filter((h) => h === 'race').length > 1));
+  const RACES = ['race', 'dizzy', 'skyway'];
+  if (S.roundIdx === 0) { const type = S.rng.pick(RACES); return { type, param: paramFor(type, n) }; }
+  if (n <= 7) return { type: S.rng.chance(0.4) ? 'climb' : 'final' };
+  const opts = ['survival', 'storm', 'hunt', 'keys', 'logic', ...RACES];
+  if (n >= 8 && !G.net) opts.push('team', 'team');   // Ball Brawl is solo-only for now: its shared ball needs its own sync
+  const races = S.history.filter((h) => RACES.includes(h)).length;
+  const pool = opts.filter((o) => !S.history.includes(o) || (o === 'team' && o !== last)).filter((o) => !(RACES.includes(o) && races > 1));
+  if (!pool.length) pool.push(...opts.filter((o) => o !== last));
   const type = S.rng.pick(pool);
   return { type, param: paramFor(type, n) };
 }
 
 function startRound() {
+  if (G.net) { if (G.net.host) hostPlanRound(); return; }
+  beginRound(planRound(), S.rng.int(1, 1e9));
+}
+function beginRound(plan, seed) {
   clearLevel();
-  const plan = planRound();
   S.history.push(plan.type);
   for (const c of S.alive) { c.reset(); resetBrain(c); c.celebrate = false; c.crown.visible = false; c.setTail(false); c.setTeam(-1); }
-  const L = buildLevel(plan.type, S.rng.int(1, 1e9), S.alive, plan.param);
+  const L = buildLevel(plan.type, seed, S.alive, plan.param);
   S.level = L; G.level = L; G.world = L.world; G.chars = S.alive;
   for (const c of S.alive) scene.add(c.root);
   L.placeSpawns();
   if (L.start && plan.type === 'hunt') L.start();
   // theme lighting
   scene.remove(sky); sky = makeSky(scene, L.theme.sky[0], L.theme.sky[1], L.theme.glow);
-  fill.color.set('#fbf000');
+  fill.color.set(L.theme.glow);
   scene.fog.color.set(L.theme.fog);
   S.phase = 'intro'; S.phaseT = 0;
   G.roundActive = false;
@@ -286,7 +322,7 @@ function startRound() {
   $('cKind').textContent = info.kind;
   $('cTitle').textContent = info.title;
   $('cDesc').textContent = info.desc;
-  $('cRound').textContent = plan.type === 'final' ? 'FINAL ROUND' : `ROUND ${S.roundIdx + 1} · ${S.alive.length} PLAYERS`;
+  $('cRound').textContent = info.kind === 'FINAL' ? 'FINAL ROUND' : `ROUND ${S.roundIdx + 1} · ${S.alive.length} PLAYERS`;
   show('card'); show('hud', false); show('results', false); show('banner', false);
   $('cTitle').parentElement.style.animation = 'none'; void $('cTitle').offsetWidth; $('cTitle').parentElement.style.animation = '';
   audio.startMusic(info.music);
@@ -330,20 +366,22 @@ function startPlay() {
   $('hKind').textContent = info.kind; $('hName').textContent = info.title;
 }
 
-function endRound() {
+function endRound(netQ) {
+  if (G.net && !G.net.host && !netQ) return;   // online: wait for the host's result
   S.phase = 'roundEnd'; S.phaseT = 0; S.ff = false;
   G.roundActive = false;
   audio.play('whistle');
   const L = S.level;
-  let q = L.results();
+  let q = netQ ? new Set(netQ.map((id) => G.net.char(id)).filter(Boolean)) : L.results();
   if (q.size === 0) {
     const best = L.chars.filter((c) => !c.out).sort((a, b) => b.progress - a.progress)[0] || L.chars.slice().sort((a, b) => b.progress - a.progress)[0];
     if (best) q = new Set([best]);
   }
   S.lastQualified = q;
+  if (G.net && G.net.host && !netQ) G.net.publish('result', { idx: S.roundIdx, q: [...q].map((c) => c.netId) });
   const pq = q.has(S.player);
   if (!S.playerOut) {
-    if (pq) { if (L.type !== 'race' && L.type !== 'final') { banner('QUALIFIED!', 'q'); audio.play('qualify'); } }
+    if (pq) { if (L.type !== 'race' && L.type !== 'final' && !S.player.finished) { banner('QUALIFIED!', 'q'); audio.play('qualify'); } }
     else if (!S.player.out || L.type === 'race') { banner('ELIMINATED', 'e', 'Better luck next show'); audio.play('elim'); }
   }
   if (L.type === 'final' || q.size <= 1) {
@@ -375,14 +413,17 @@ function showResults() {
   acts.innerHTML = '';
   const playerIn = q.has(S.player) && !S.playerOut;
   const next = document.createElement('button');
-  next.className = 'btn primary'; next.textContent = playerIn ? 'Next round ▸' : 'Keep watching ▸';
+  const waitHost = G.net && !G.net.host;
+  next.className = 'btn primary'; next.textContent = waitHost ? 'Waiting for the host…' : playerIn ? 'Next round ▸' : 'Keep watching ▸';
+  next.disabled = !!waitHost;
   next.onclick = () => { audio.play('ui'); advance(); };
   acts.appendChild(next);
+  if (G.net && G.net.host) { const idx = S.roundIdx; setTimeout(() => { if (G.net && S.phase === 'results' && S.roundIdx === idx) advance(); }, 15000); }
   if (!playerIn) {
     const quit = document.createElement('button');
     quit.className = 'btn alt'; quit.textContent = 'New show';
     quit.onclick = () => { audio.play('ui'); newShow(); };
-    acts.appendChild(quit);
+    if (!G.net) acts.appendChild(quit);
     const m = document.createElement('button');
     m.className = 'btn alt'; m.textContent = 'Menu';
     m.onclick = () => { audio.play('ui'); toMenu(); };
@@ -428,15 +469,14 @@ function victory(winner) {
   // ceremony stage
   const g = new THREE.Group(); scene.add(g);
   const world = new World(); G.world = world;
-  const stage = new THREE.Mesh(new THREE.CylinderGeometry(4, 4.6, 1.6, 48), neonMat(stripeTex('#fbf000', '#111111', 12), 1, 1));
-  stage.add(new THREE.LineSegments(new THREE.EdgesGeometry(stage.geometry, 20), new THREE.LineBasicMaterial({ color: new THREE.Color('#fbf000').multiplyScalar(2.5), toneMapped: false })));
+  const stage = new THREE.Group(); stage.add(model('Podium', { receive: true, rim: 0.5, glow: '#fbf000', scale: [1.25, 1.33, 1.25] }));
   const vg = makeSlime(1400, '#fbf000'); vg.position.y = -14; g.add(vg); S.voidGrid = vg;
-  stage.position.y = -0.8; stage.receiveShadow = true; g.add(stage);
+  stage.position.y = -0.8; g.add(stage);
   world.addCyl(stage, 4, 1.6);
   const decor = new THREE.Group(); g.add(decor); makeDecor(decor, new RNG(3), new THREE.Vector3(), 70);
   S.lobby = { g, decor, extras: [] };
-  scene.remove(sky); sky = makeSky(scene, '#030301', '#1f1d03', '#fbf000');
-  scene.fog.color.set('#050502');
+  scene.remove(sky); sky = makeSky(scene, '#0a0616', '#3a2a14', '#ffc930');
+  scene.fog.color.set('#140e22'); fill.color.set('#ffc930');
   if (winner) {
     winner.reset(); winner.out = false; winner.finished = true; winner.celebrate = true;
     winner.place3(new THREE.Vector3(0, 0, 0), 0);
@@ -461,7 +501,7 @@ function victory(winner) {
     $('rSub').textContent = `${S.chars.length} PLAYERS · ${S.history.length} ROUNDS`;
     const grid = $('rGrid'); grid.innerHTML = '';
     S.history.forEach((h, i) => { const d = document.createElement('div'); d.className = 'pl q'; d.textContent = `${i + 1}. ${ROUND_INFO[h].title}`; grid.appendChild(d); });
-    const again = document.createElement('button'); again.className = 'btn primary'; again.textContent = 'Play again ▸'; again.onclick = () => { audio.play('ui'); newShow(); };
+    const again = document.createElement('button'); again.className = 'btn primary'; again.textContent = G.net && !G.net.host ? 'Waiting for the host…' : 'Play again ▸'; again.disabled = !!(G.net && !G.net.host); again.onclick = () => { audio.play('ui'); if (G.net) hostNewShow(); else newShow(); };
     const menu = document.createElement('button'); menu.className = 'btn alt'; menu.textContent = 'Menu'; menu.onclick = () => { audio.play('ui'); toMenu(); };
     acts.append(again, menu);
     show('banner', false); show('results');
@@ -470,19 +510,123 @@ function victory(winner) {
 }
 
 function toMenu() {
+  if (G.net) { G.net.leave(); G.net = null; S.net = null; }
+  show('netwait', false);
   S.phase = 'menu';
   G.roundActive = false;
   show('hud', false); show('results', false); show('banner', false); show('card', false); show('count', false); show('pause', false);
   for (const c of S.chars) if (c.root.parent) c.root.parent.remove(c.root);
   S.chars = []; S.alive = [];
   buildLobby();
-  scene.remove(sky); sky = makeSky(scene, '#000000', '#0c0b00', '#fbf000');
-  scene.fog.color.set('#000000');
+  scene.remove(sky); sky = makeSky(scene);
+  scene.fog.color.set('#0a1030'); fill.color.set('#38e8ff');
   show('menu');
   $('sCrowns').textContent = Profile.crowns; $('sShows').textContent = Profile.shows; $('sBest').textContent = Profile.best ? '#' + Profile.best : '–';
   audio.startMusic('menu');
   setHint('');
   releasePointer();
+}
+
+// ---------------- online play (Playroom) ----------------
+const myLook = () => ({ name: Profile.name, color: Profile.color, accent: Profile.accent, pattern: Profile.pattern, hat: Profile.hat, special: Profile.special });
+async function playOnline(opts = {}) {
+  if (G.net) return;
+  audio.unlock();
+  show('menu', false);
+  $('netMsg').textContent = 'Opening the lobby…'; show('netwait');
+  try { G.net = await connectNet(myLook(), opts); }
+  catch (e) { console.error(e); G.net = null; show('netwait', false); show('menu'); G.toast('Could not open the lobby'); return; }
+  wireNet(G.net);
+  S.phase = 'netwait';
+  $('netMsg').textContent = 'Waiting for the host to start the show…';
+  if (G.net.host) hostNewShow();
+}
+function hostNewShow() {
+  const ids = G.net.tr.ids();
+  const total = Math.max(ids.length, Math.min(Profile.players, 20));
+  netBuildShow(G.net.publish('show', { seed: (Math.random() * 1e9) | 0, ids, bots: total - ids.length, diff: Profile.difficulty }));
+  hostPlanRound();
+}
+function netBuildShow(sh) {
+  clearLevel();
+  S.rng = new RNG(sh.seed);
+  const looks = G.net.looks();
+  const humans = sh.ids.map((id) => {
+    const lk = looks[id] || {}, mine = id === G.net.me;
+    const c = new Char({ name: String(lk.prName || lk.name || 'Player').slice(0, 14), color: lk.color || '#38e8ff', accent: lk.accent || '#ffffff', pattern: lk.pattern, hat: lk.hat, special: lk.special, isPlayer: mine, remote: !mine });
+    c.netId = 'p:' + id; c.ownerId = id;
+    return c;
+  });
+  const keep = Profile.difficulty; Profile.difficulty = sh.diff || 'normal';
+  const bots = makeBots(sh.bots, S.rng);
+  Profile.difficulty = keep;
+  for (const b of bots) b.remote = !G.net.host;
+  S.chars = [...humans, ...bots]; S.alive = S.chars.slice();
+  S.player = humans.find((c) => c.isPlayer) || humans[0]; G.player = S.player;
+  S.roundIdx = 0; S.history = []; S.playerOut = false; S.spectate = null; S.reported = false; S.runId = Date.now();
+  G.hidePlayerTag = false;
+  G.net.register(S.chars);
+  Profile.shows++; Profile.save();
+}
+function hostPlanRound() {
+  const plan = planRound(), seed = S.rng.int(1, 1e9);
+  netBeginRound(G.net.publish('round', { idx: S.roundIdx, type: plan.type, param: plan.param, seed, alive: S.alive.map((c) => c.netId), t0: G.net.now() + 8200 }));
+}
+function netBeginRound(r) {
+  const before = S.alive.length;
+  S.net = { round: r, counted: -1 };
+  S.roundIdx = r.idx;
+  for (const c of S.chars) c.out = !r.alive.includes(c.netId);
+  S.alive = S.chars.filter((c) => !c.out);
+  if (S.player.out && !S.playerOut) { S.playerOut = true; if (!S.reported) reportResult(false, before, null); }
+  show('results', false); show('netwait', false); show('banner', false);
+  beginRound({ type: r.type, param: r.param }, r.seed);
+}
+function netFrame(dt) {
+  const net = G.net;
+  while (net.quit.length) {
+    const c = net.char('p:' + net.quit.shift());
+    if (c && !c.out) { if (S.level && !c.finished) S.level.eliminate(c); c.out = true; feed(`${c.name} left`, 'e'); }
+  }
+  if (!net.host) {
+    const sh = net.fresh('show'); if (sh) netBuildShow(sh);
+    const r = net.fresh('round'); if (r && S.chars.length) netBeginRound(r);
+    const res = net.fresh('result'); if (res && S.net && res.idx === S.net.round.idx && S.phase === 'play') endRound(res.q);
+  }
+  const R = S.net && S.net.round;
+  if (R && S.level) {
+    const left = (R.t0 - net.now()) / 1000;
+    G.time = 1000 - left;   // the shared round clock: every obstacle is a function of this
+    if (S.phase === 'intro' && left <= 2.45) { S.phase = 'countdown'; show('card', false); cam.mode = 'follow'; }
+    if (S.phase === 'countdown') {
+      const n = Math.ceil(left / 0.8);
+      if (left <= 0) { $('count').innerHTML = '<span class="go">GO!</span>'; show('count'); audio.play('go'); startPlay(); setTimeout(() => { if (S.phase === 'play') show('count', false); }, 800); }
+      else if (n !== S.net.counted) { S.net.counted = n; show('count'); $('count').innerHTML = `<span>${n}</span>`; audio.play('count'); }
+    }
+    if (S.phase === 'play') S.level.elapsed = Math.max(0, -left - dt);
+  }
+  net.sync(S.chars, dt, S.player);
+}
+function wireNet(net) {
+  const lv = () => S.level, ch = (id) => net.char(id);
+  net.on('kn', (d) => { const c = ch(d[0]); if (c && !c.remote && !(c.state === 'stun' && c.stateT < 0.3)) c.knock(new THREE.Vector3(d[1], d[2], d[3]), d[4], d[5], d[6]); });
+  net.on('sp', (d) => {
+    const c = ch(d[0]); if (!c || !c.remote) return;
+    if (d[1] === 'vortex') c.startVortex();
+    else if (d[1] === 'dash') { fx.dashStart(c, c.glow); audio.play('dash', c.audibility()); }
+    else { fx.ring(c.pos.clone(), '#fbf000', 2.6, 0.3); audio.play('charge', c.audibility()); }
+  });
+  net.on('fx', (d) => { if (d[0] === 'slam') { const q = new THREE.Vector3(d[1], d[2], d[3]); const near = clamp(1.4 - camera.position.distanceTo(q) / 22, 0, 0.8); fx.slamImpact(q, near * 0.6); audio.play('slam', near); } });
+  net.on('door', (i) => { const L = lv(), row = L && L.doorRows && L.doorRows[Math.floor(i / 8)], door = row && row.doors[i % 8]; if (door && !door.broken) { door.net = true; door.broken = true; door.col.enabled = false; door.dir = 1; audio.play('break', 0.4); } });
+  net.on('tile', (i) => { const L = lv(); if (L && L.hitTile) L.hitTile(i); });
+  net.on('pk', (i) => { const L = lv(), pk = L && L.pickups[i]; if (pk) { pk.cd = 9; pk.g.visible = false; } });
+  net.on('out', (id) => { const L = lv(), c = ch(id); if (L && c && !c.out) L.eliminate(c); });
+  net.on('q', (id) => { const L = lv(), c = ch(id); if (L && c && L.finish) L.finish(c, true); });
+  net.on('tail', (d) => { const a = ch(d[0]), b = ch(d[1]); if (a) a.setTail(false); if (b) { b.setTail(true); b.tailCD = 1.6; } });
+  net.on('grab', (d) => { const a = ch(d[0]), b = ch(d[1]); if (!a || !b) return; if (!b.remote) { b.slowT = 0.8; if (b.isPlayer) G.toast('GRABBED!'); } if (net.host && lv() && lv().onGrab) lv().onGrab(a, b); });
+  net.on('key', (d) => { const L = lv(); if (L && L.keys && L.keys[d[0]] && L.keys[d[0]].gen === d[1]) L.grantKey(d[0], ch(d[2])); });
+  net.on('host:fin', (id) => { const L = lv(), c = ch(id); if (L && c && L.finish) L.finish(c); });
+  net.on('host:key', (d) => { const L = lv(); if (L && L.keys && L.keys[d[0]] && L.keys[d[0]].gen === d[1]) { L.grantKey(d[0], ch(d[2])); net.event('key', d); } });
 }
 
 // ---------------- notifications ----------------
@@ -514,9 +658,9 @@ G.onEliminated = (c) => {
   else feed(`${c.name} eliminated`, 'e');
 };
 G.onPlayerPower = (type) => {
-  const names = { turbo: 'TURBO', spring: 'SUPER SPRING', shield: 'SHIELD UP', zap: 'ZAP', slam: 'SLAM CHARGED' };
+  const names = { turbo: 'TURBO', spring: 'SUPER SPRING', shield: 'SHIELD UP', zap: 'ZAP', slam: 'SPECIAL CHARGED' };
   G.toast(names[type]);
-  if (type === 'zap') flash(0.8);
+  if (type === 'zap') { flash(0.5); fx.flash = 0.5; }
 };
 function flash(a) { const f = $('flash'); f.style.transition = 'none'; f.style.opacity = a; void f.offsetWidth; f.style.transition = 'opacity .4s'; f.style.opacity = 0; }
 
@@ -527,7 +671,7 @@ function charCollisions(chars, dt) {
     if (a.out || a.finished || a.state === 'mantle') continue;
     for (let j = i + 1; j < chars.length; j++) {
       const b = chars[j];
-      if (b.out || b.finished || b.state === 'mantle') continue;
+      if (b.out || b.finished || b.state === 'mantle' || (a.remote && b.remote)) continue;
       const dx = a.pos.x - b.pos.x, dz = a.pos.z - b.pos.z, dy = a.pos.y - b.pos.y;
       if (Math.abs(dy) > 1.15) continue;
       const d2 = dx * dx + dz * dz;
@@ -556,7 +700,7 @@ function charCollisions(chars, dt) {
 function ballCollisions(L, chars) {
   for (const ball of L.balls) {
     for (const c of chars) {
-      if (c.out || c.finished) continue;
+      if (c.out || c.finished || c.remote) continue;
       _v.set(c.pos.x, c.pos.y + 0.6, c.pos.z);
       _v2.subVectors(_v, ball.pos);
       const d = _v2.length(), R = ball.r + 0.55;
@@ -598,7 +742,7 @@ function playerControl(p, dt) {
 // ---------------- simulation tick (bots + physics, no rendering) ----------------
 function simTick(L, dt, t, active) {
   const chars = L.chars;
-  for (const c of chars) if (!c.isPlayer) { if (active) updateBot(c, dt, L); else { c.ctl.mx = c.ctl.mz = 0; c.ctl.jumpP = c.ctl.diveP = c.ctl.grab = c.ctl.specialP = false; } }
+  for (const c of chars) if (!c.isPlayer && !c.remote) { if (active) updateBot(c, dt, L); else { c.ctl.mx = c.ctl.mz = 0; c.ctl.jumpP = c.ctl.diveP = c.ctl.grab = c.ctl.specialP = false; } }
   if (!active && S.player) { S.player.ctl.mx = S.player.ctl.mz = 0; }
   const steps = Math.max(1, Math.ceil(dt / (1 / 90)));
   const sdt = dt / steps;
@@ -611,13 +755,13 @@ function simTick(L, dt, t, active) {
     }
     charCollisions(chars, sdt);
     ballCollisions(L, chars);
-    for (const c of chars) if (!c.out && !c.finished && c.pos.y < L.killY) L.onFall(c);
+    for (const c of chars) if (!c.out && !c.finished && !c.remote && c.pos.y < L.killY) L.onFall(c);
   }
 }
 // headless benchmark used by the test harness: simulate a round without rendering
 function simulate(seconds, dt = 1 / 60) {
   const L = S.level; if (!L) return null;
-  G.roundActive = true; S.phase = 'play'; L.start();
+  if (S.phase !== 'play') { G.roundActive = true; S.phase = 'play'; L.start(); }
   const fin = [];
   let t = 0;
   const stuck = {};
@@ -650,10 +794,10 @@ function updateHUD(dt) {
   // fast-forward once the player's part in this round is over
   const doneMe = S.playerOut || S.player.finished || S.player.out;
   const ffb = $('bFF');
-  ffb.hidden = !doneMe;
+  ffb.hidden = !doneMe || !!G.net;
   if (doneMe) {
     S.doneT = (S.doneT || 0) + 0.1;
-    if (S.doneT > 2.5 && !S.ffTouched && !S.ff) { S.ff = true; S.ffRate = 6; }
+    if (S.doneT > 2.5 && !S.ffTouched && !S.ff && !G.net) { S.ff = true; S.ffRate = 6; }
     ffb.classList.toggle('on', !!S.ff);
     ffb.textContent = S.ff ? 'Fast-forward 6× · tap for normal speed' : 'Fast-forward ▸▸';
   }
@@ -664,10 +808,12 @@ function updateHUD(dt) {
   if (p.spring > 0) items.push(['⇈', 'SPRING', p.spring / 7]);
   if (p.shield > 0) items.push(['◎', 'SHIELD', p.shield / 7]);
   if (p.hasTail) items.push(['✦', 'TAIL', 1]);
+  if (p.vortexT > 0) items.push(['◉', 'GRAVITY WELL', p.vortexT / 1.3]);
   pw.innerHTML = items.map(([i, n, f]) => `<div class="pw"><i>${i}</i>${n}<div class="fill" style="width:${(f * 100) | 0}%"></div></div>`).join('');
   $('hMeterF').style.width = (p.meter * 100) + '%';
   $('hMeter').classList.toggle('ready', p.meter >= 1);
-  $('hMeterT').textContent = p.meter >= 1 ? (InputState.isTouch ? 'SLAM READY' : 'SLAM READY [Q]') : 'SLAM';
+  const spn = (SPECIALS[p.special] || 'Slam').toUpperCase();
+  $('hMeterT').textContent = p.meter >= 1 ? (InputState.isTouch ? `${spn} READY` : `${spn} [Q]`) : spn;
   $('speed').style.opacity = (p.turbo > 0 || (p.state === 'dive' && !p.grounded)) ? 1 : 0;
 }
 const fmt = (s) => { s = Math.max(0, Math.ceil(s)); return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`; };
@@ -684,11 +830,13 @@ $('bFF').onclick = () => { S.ffTouched = true; S.ff = !S.ff; S.ffRate = 6; audio
 window.addEventListener('keydown', (e) => { if ((e.code === 'Enter' || e.code === 'KeyF') && S.phase === 'play' && !$('bFF').hidden && e.code === 'Enter') $('bFF').click(); });
 $('bResume').onclick = () => togglePause(false);
 $('bQuit').onclick = () => { togglePause(false); toMenu(); };
+$('bNetLeave').onclick = () => { audio.play('ui'); toMenu(); };
 $('bPSettings').onclick = () => { show('settings'); };
 
 // ---------------- menus ----------------
 function openPanel(id) { audio.unlock(); audio.play('ui'); show(id); }
 $('bPlay').onclick = () => { audio.play('ui'); newShow(); };
+$('bOnline').onclick = () => { audio.play('ui'); playOnline(); };
 $('bCustom').onclick = () => { openPanel('custom'); buildCustomizer(); };
 $('bHow').onclick = () => openPanel('how');
 $('bSettings').onclick = () => { openPanel('settings'); buildSettings(); };
@@ -711,10 +859,12 @@ function buildCustomizer() {
   row('accRow', PALETTE, 'accent', (c) => { const b = document.createElement('button'); b.className = 'sw'; b.style.background = c; b.setAttribute('aria-label', c); return b; });
   row('patRow', PATTERNS, 'pattern', (p) => { const b = document.createElement('button'); b.className = 'chip'; b.textContent = p; return b; });
   row('hatRow', HATS, 'hat', (h) => { const b = document.createElement('button'); b.className = 'chip'; b.textContent = h; return b; });
+  row('spRow', Object.keys(SPECIALS), 'special', (k) => { const b = document.createElement('button'); b.className = 'chip'; b.textContent = SPECIALS[k]; return b; });
+  $('tb_special').textContent = (SPECIALS[Profile.special] || 'Slam').split(' ').pop().toUpperCase();
 }
 $('bRandom').onclick = () => {
   const r = new RNG();
-  Profile.color = r.pick(PALETTE); Profile.accent = r.pick(PALETTE); Profile.pattern = r.pick(PATTERNS); Profile.hat = r.pick(HATS);
+  Profile.color = r.pick(PALETTE); Profile.accent = r.pick(PALETTE); Profile.pattern = r.pick(PATTERNS); Profile.hat = r.pick(HATS); Profile.special = r.pick(Object.keys(SPECIALS));
   Profile.save(); audio.play('ui'); buildCustomizer(); rebuildLobbyPlayer();
 };
 function buildSettings() {
@@ -745,14 +895,16 @@ function frame(now) {
   requestAnimationFrame(frame);
   let dt = Math.min(MAXDT, (now - last) / 1000);
   last = now;
-  if (G.paused) { pollInput(dt); composer.render(); return; }
+  if (G.paused && !G.net) { pollInput(dt); composer.render(); return; }
+  if (fx.slow > 0 && !G.net) dt *= 0.3;   // a beat of slow motion on a big slam
   G.time += dt;
+  if (G.net) netFrame(dt);
   const t = G.time;
   S.phaseT += dt;
 
   const L = S.level;
   if (S.phase === 'intro') {
-    if (S.phaseT > 4.8 || (S.phaseT > 1 && (InputState.jumpP || InputState.diveP))) beginCountdown();
+    if (!G.net && (S.phaseT > 4.8 || (S.phaseT > 1 && (InputState.jumpP || InputState.diveP)))) beginCountdown();
   }
   // player input
   let I = null;
@@ -815,12 +967,14 @@ function frame(now) {
   updateCamera(dt, focus);
   fx.update(dt);
   if (sky.material.uniforms) sky.material.uniforms.time.value = t;
+  lens.uniforms.punch.value = fx.punch; lens.uniforms.blur.value = fx.blur; lens.uniforms.flash.value = fx.flash; lens.uniforms.time.value = t % 10;
   composer.render();
 }
 
 // ---------------- boot ----------------
-function boot() {
+async function boot() {
   applyQuality();
+  await loadAssets();
   buildLobby();
   $('sCrowns').textContent = Profile.crowns; $('sShows').textContent = Profile.shows; $('sBest').textContent = Profile.best ? '#' + Profile.best : '–';
   show('loading', false);
@@ -831,9 +985,12 @@ function boot() {
   const startMusic = () => { audio.unlock(); if (S.phase === 'menu') audio.startMusic('menu'); window.removeEventListener('pointerdown', startMusic); window.removeEventListener('keydown', startMusic); };
   window.addEventListener('pointerdown', startMusic); window.addEventListener('keydown', startMusic);
   // debug / automation hooks
-  window.DumpGuys = { G, S, cam, simulate, newShow, startRound, beginCountdown, toMenu, Profile, forceRound: (type) => { S._force = type; startRound(); } };
+  window.DumpGuys = { G, S, cam, simulate, newShow, startRound, beginCountdown, toMenu, Profile, renderer, fx, playOnline, forceRound: (type) => { S._force = type; startRound(); } };
+  if (/[#&]r=/.test(location.hash)) playOnline();   // opened from an invite link: go straight to the room
+  if (urlMp === 'local') playOnline({ local: true, room: QS.get('room') || 'test', want: +(QS.get('want') || 2) });
 }
 // ?round=survival etc. forces the first round type (handy for testing)
-let urlRound = null;
-try { urlRound = new URLSearchParams(location.search).get('round'); } catch (e) {}
-boot();
+let urlRound = null, urlSegs = null, urlMp = null;
+const QS = (() => { try { return new URLSearchParams(location.search); } catch (e) { return new URLSearchParams(); } })();
+urlRound = QS.get('round'); urlSegs = QS.get('segs'); urlMp = QS.get('mp');
+boot().catch((e) => { console.error(e); const m = $('loadMsg'); if (m) m.textContent = 'Could not start: ' + e.message; });

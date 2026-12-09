@@ -44,6 +44,8 @@ export function updateBot(bot, dt, L) {
     else if (L.type === 'logic') goal = logicGoal(bot, b, L, dt);
     else if (L.type === 'team') goal = teamGoal(bot, b, L);
     else if (L.type === 'final') goal = finalGoal(bot, b, L, dt);
+    else if (L.type === 'keys') goal = keysGoal(bot, b, L);
+    else if (L.type === 'storm') goal = stormGoal(bot, b, L, dt);
   }
   if (!goal) { ctl.mx = ctl.mz = 0; return; }
 
@@ -143,7 +145,7 @@ export function updateBot(bot, dt, L) {
             else spd = 0;
           } else spd = 0;
         } else spd = goal.mustGo ? spd : 0;
-        if (L.type === 'final' || L.type === 'survival' || L.type === 'hunt') b.target = null;
+        if (L.type === 'final' || L.type === 'survival' || L.type === 'hunt' || L.type === 'storm' || L.type === 'keys') { b.target = null; b.home = null; b.key = null; }
       }
     } else if (h && h.p.y > bot.pos.y + 0.35 && h.p.y < bot.pos.y + 1.6 && b.jumpCD <= 0) {
       ctl.jumpP = true; ctl.jump = true; b.jumpCD = 0.4;
@@ -304,6 +306,37 @@ function raceGoal(bot, b, L, dt) {
     if (bot.pos.z > row.z - 4 && bot.pos.z < row.z - 1.5 && Math.abs(bot.pos.x - x) < 1 && Math.random() < 0.03 * bot.skill) res.dive = true;
   }
   return res;
+}
+
+// Key Rush: head for a nearby key on my level; better bots pick the closest one more often.
+function keysGoal(bot, b, L) {
+  if (!b.key || b.keyGen !== b.key.gen || b.think <= 0) {
+    b.think = 0.5 + Math.random();
+    const opts = L.keys.filter((k) => k.hide <= 0 && Math.abs(k.spot.y - bot.pos.y) < 1.2)
+      .map((k) => ({ k, d: k.g.position.distanceTo(bot.pos) })).sort((a, c) => a.d - c.d);
+    const pick = opts[Math.min(opts.length - 1, Math.random() < bot.skill ? 0 : (Math.random() * 3) | 0)];
+    b.key = pick ? pick.k : null; b.keyGen = b.key ? b.key.gen : 0;
+  }
+  if (!b.key) return { x: 0, z: 8, arrive: 3 };
+  return { x: b.key.g.position.x, z: b.key.g.position.z, arrive: 0.2 };
+}
+
+// Meteor Storm: stand on a healthy tile, and move when a warning ring lands nearby.
+function stormGoal(bot, b, L, dt) {
+  b.homeT -= dt;
+  const bad = (x, z) => L.warns.some((w) => w.until > L.elapsed && Math.hypot(w.x - x, w.z - z) < 4.4);
+  const here = bad(bot.pos.x, bot.pos.z);
+  if (here && b.dodge === undefined) b.dodge = (1 - bot.skill) * 0.7;
+  if (b.dodge !== undefined) { b.dodge -= dt; if (b.dodge <= 0) { b.home = null; b.dodge = undefined; } }
+  if (!b.home || b.homeT <= 0 || (b.homeTile && b.homeTile.state !== 'idle')) {
+    const live = L.tiles.filter((t) => t.state === 'idle' && !bad(t.x, t.z));
+    const near = live.sort((a, c) => Math.hypot(a.x - bot.pos.x, a.z - bot.pos.z) - Math.hypot(c.x - bot.pos.x, c.z - bot.pos.z)).slice(0, 4);
+    const tl = near[(Math.random() * near.length) | 0];
+    if (tl) { b.homeTile = tl; b.home = new THREE.Vector3(tl.x + (Math.random() - 0.5) * 3.6, 0, tl.z + (Math.random() - 0.5) * 3.6); }
+    else b.home = new THREE.Vector3(bot.pos.x, 0, bot.pos.z);
+    b.homeT = 2 + Math.random() * 3;
+  }
+  return { x: b.home.x, z: b.home.z, arrive: 0.8, speed: here ? 1 : 0.8 };
 }
 
 function survivalGoal(bot, b, L, dt) {

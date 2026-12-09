@@ -57,6 +57,12 @@ function Game() {
     return () => window.removeEventListener("message", receive);
   }, []);
 
+  // An invite link (/play/dump-guys#r=ROOMCODE) hands its room code to the game, so friends join the same lobby.
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (/^#r=[A-Za-z0-9]{2,12}$/.test(hash) && frame.current) frame.current.src = "/games/dump-guys/index.html?embed=1" + hash;
+  }, []);
+
   return (
     <iframe
       ref={frame}

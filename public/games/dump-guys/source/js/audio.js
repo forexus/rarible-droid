@@ -112,7 +112,7 @@ export class Audio {
     for (let i = 0; i < 8; i++) this.tone({ f: 80 + Math.random() * 1200, dur: 0.05, type: 'sawtooth', vol: 0.12 * v, at: i * 0.03 });
     this.tone({ f: 60, f2: 30, dur: 0.8, type: 'sine', vol: 0.5 * v, at: 0.05 });
   }
-  s_slam(v) { this.tone({ f: 90, f2: 30, dur: 0.5, type: 'sine', vol: 0.6 * v }); this.noise({ dur: 0.4, vol: 0.35 * v, f: 300, type: 'lowpass', verb: true }); }
+  s_slam(v) { this.tone({ f: 95, f2: 26, dur: 0.7, type: 'sine', vol: 0.7 * v }); this.tone({ f: 190, f2: 50, dur: 0.35, type: 'triangle', vol: 0.25 * v }); this.noise({ dur: 0.5, vol: 0.4 * v, f: 500, f2: 90, type: 'lowpass', verb: true }); this.noise({ dur: 0.1, vol: 0.3 * v, f: 4000, q: 0.8 }); [523, 392, 262].forEach((f, i) => this.tone({ f, dur: 0.5, type: 'sine', vol: 0.05 * v, at: 0.03 + i * 0.03, verb: true })); if (v > 0.6) this.duck(0.35, 0.5); }
   s_splash(v) { this.noise({ dur: 0.45, vol: 0.3 * v, f: 700, f2: 200, q: 1, type: 'lowpass' }); this.tone({ f: 300, f2: 80, dur: 0.3, type: 'sine', vol: 0.15 * v }); }
   s_crack(v) { this.noise({ dur: 0.12, vol: 0.18 * v, f: 2500, q: 5 }); this.tone({ f: 600, f2: 300, dur: 0.08, type: 'square', vol: 0.04 * v }); }
   s_break(v) { this.noise({ dur: 0.4, vol: 0.4 * v, f: 1500, f2: 300, q: 0.8 }); this.tone({ f: 160, f2: 50, dur: 0.3, type: 'square', vol: 0.12 * v }); }
@@ -133,6 +133,26 @@ export class Audio {
   s_reveal(v) { [440, 554, 659].forEach((f, i) => this.tone({ f, dur: 0.25, type: 'triangle', vol: 0.12 * v, at: i * 0.06 })); }
   s_rumble(v) { this.noise({ dur: 0.8, vol: 0.3 * v, f: 120, type: 'lowpass' }); }
   s_firework(v) { this.noise({ dur: 0.5, vol: 0.25 * v, f: 2000, f2: 400, q: 0.6, verb: true }); this.tone({ f: 120, f2: 40, dur: 0.3, type: 'sine', vol: 0.2 * v }); }
+  // --- special moves, new rounds ---
+  s_charge(v) { this.tone({ f: 180, f2: 1400, dur: 0.32, type: 'sawtooth', vol: 0.07 * v }); this.tone({ f: 360, f2: 2200, dur: 0.3, type: 'sine', vol: 0.1 * v, verb: true }); this.noise({ dur: 0.3, vol: 0.12 * v, f: 800, f2: 5000, q: 2 }); }
+  s_dash(v) { this.noise({ dur: 0.38, vol: 0.4 * v, f: 5000, f2: 500, q: 1.2, verb: true }); this.tone({ f: 1400, f2: 220, dur: 0.34, type: 'sawtooth', vol: 0.09 * v }); this.tone({ f: 90, f2: 45, dur: 0.25, type: 'sine', vol: 0.35 * v }); this.duck(0.5, 0.35); }
+  s_vortex(v) {
+    this.tone({ f: 70, f2: 240, dur: 1.3, type: 'sawtooth', vol: 0.09 * v, verb: true });
+    this.tone({ f: 140, f2: 480, dur: 1.3, type: 'sine', vol: 0.14 * v, verb: true });
+    this.noise({ dur: 1.3, vol: 0.2 * v, f: 300, f2: 3600, q: 3, attack: 0.3, verb: true });
+    for (let i = 0; i < 7; i++) this.tone({ f: 500 + i * 160, dur: 0.07, type: 'triangle', vol: 0.05 * v, at: 0.15 + i * 0.16 });
+    this.duck(0.45, 1.3);
+  }
+  s_key(v) { [1318, 1760, 2093].forEach((f, i) => this.tone({ f, dur: 0.16, type: 'triangle', vol: 0.14 * v, at: i * 0.05, verb: true })); this.tone({ f: 2637, dur: 0.3, type: 'sine', vol: 0.06 * v, at: 0.15, verb: true }); }
+  s_meteor(v) { this.tone({ f: 110, f2: 28, dur: 0.6, type: 'sine', vol: 0.6 * v }); this.noise({ dur: 0.5, vol: 0.4 * v, f: 900, f2: 120, q: 0.7, type: 'lowpass', verb: true }); this.noise({ dur: 0.12, vol: 0.25 * v, f: 3200, q: 1 }); }
+  s_checkpoint(v) { [659, 988, 1318].forEach((f, i) => this.tone({ f, dur: 0.22, type: 'triangle', vol: 0.12 * v, at: i * 0.07, verb: true })); }
+  s_wind(v) { this.noise({ dur: 0.9, vol: 0.12 * v, f: 500, f2: 1600, q: 0.8, attack: 0.25 }); }
+  /** briefly pull the music down so a big hit lands harder */
+  duck(depth = 0.4, time = 0.4) {
+    if (!this.ctx || !this.mus || !this.musicOn) return;
+    const t = this.ctx.currentTime, g = this.mus.gain;
+    g.cancelScheduledValues(t); g.setTargetAtTime(this.musicVol * depth, t, 0.02); g.setTargetAtTime(this.musicVol, t + time, 0.25);
+  }
   cheer(amt = 1) {
     if (!this.ctx) return;
     for (let i = 0; i < 6; i++) this.noise({ dur: 1.2 + Math.random(), vol: 0.06 * amt, f: 800 + Math.random() * 1600, q: 3, at: Math.random() * 0.3, attack: 0.15, verb: true });
@@ -152,6 +172,7 @@ export class Audio {
       team: { bpm: 132, root: 60, prog: [0, 5, 7, 5], swing: 0.08, lead: 'square', drums: 2 },
       final: { bpm: 160, root: 55, prog: [0, 8, 10, 7], swing: 0, lead: 'sawtooth', drums: 3, minor: true },
       win: { bpm: 120, root: 60, prog: [0, 5, 7, 0], swing: 0.1, lead: 'triangle', drums: 1 },
+      lobby: { bpm: 96, root: 62, prog: [0, 9, 5, 7], swing: 0.1, lead: 'sine', drums: 1 },
     };
     const P = presets[style] || presets.race;
     const seed = Math.floor(Math.random() * 1e6);
@@ -175,6 +196,16 @@ export class Audio {
         const chordRoot = P.root + P.prog[bar];
         const at = m.next - c.currentTime + (inBar % 2 ? P.swing * spb : 0);
         const o = this.mus;
+        // pad: a soft, wide chord under each bar, plus a glassy arpeggio (the "space" in the mix)
+        if (inBar === 0) {
+          const third = P.minor ? 3 : 4;
+          [0, third, 7, 12, 14].forEach((iv, i) => this.tone({ f: mtof(chordRoot + iv), dur: spb * 16.5, type: i % 2 ? 'sine' : 'triangle', vol: 0.028, at, out: o, attack: spb * 3, verb: true, detune: (i - 2) * 6 }));
+        }
+        if (inBar % 4 === 2) {
+          const arp = [0, 7, 12, P.minor ? 15 : 16][(s >> 2) % 4];
+          this.tone({ f: mtof(chordRoot + 12 + arp), dur: spb * 3, type: 'sine', vol: 0.03, at, out: o, verb: true });
+          this.tone({ f: mtof(chordRoot + 12 + arp), dur: spb * 2, type: 'sine', vol: 0.012, at: at + spb * 1.5, out: o, verb: true });
+        }
         // kick
         if (P.drums >= 1 && inBar % 4 === 0) this.kick(at, o);
         if (P.drums >= 3 && inBar % 4 === 2 && rnd() < 0.3) this.kick(at, o, 0.5);
@@ -200,7 +231,7 @@ export class Audio {
           if (mi >= 0) {
             const deg = mi % 7, oct = mi >= 7 ? 12 : 0;
             const n = P.root + 12 + scale[deg] + oct + (bar === 3 && inBar > 8 ? 2 : 0);
-            this.tone({ f: mtof(n), dur: spb * 1.7, type: P.lead, vol: P.lead === 'triangle' ? 0.07 : 0.028, at, out: o, verb: true });
+            this.tone({ f: mtof(n), dur: spb * 1.7, type: P.lead, vol: P.lead === 'square' || P.lead === 'sawtooth' ? 0.024 : 0.07, at, out: o, verb: true });
           }
         }
         m.step++;
