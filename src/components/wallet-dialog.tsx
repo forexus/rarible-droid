@@ -63,9 +63,10 @@ export function WalletDialog({ chain, highlight, onClose }: { chain: Chain; high
     connecting.current = true;
     setPending(wallet.id);
     try {
+      const discordId = useFloor.getState().members.find((item) => item.id === "me")?.discordId ?? "";
       const address = wallet.id === "walletconnect"
-        ? await (await import("@/lib/walletconnect")).connectWithWalletConnect()
-        : await connectWallet(wallet);
+        ? await (await import("@/lib/walletconnect")).connectWithWalletConnect(discordId)
+        : await connectWallet(wallet, discordId);
       const saved = useFloor.getState().setWalletSide(chain, address);
       if (!saved.ok) {
         toast(saved.note || "That address was not saved.");

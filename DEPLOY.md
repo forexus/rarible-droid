@@ -10,7 +10,7 @@ Three pieces. Do them in this order.
 
 No Discord OAuth. `/verify` sends a personal link that already contains the Discord ID. People only connect an EVM wallet, a Solana wallet, and a country.
 
-The zip is the bot, the SQL, and a copy of the site. Do not upload that zip to a web host. Heroku only gets the `deploy/bot` folder. The website goes live with Publish.
+Heroku only gets the `deploy/bot` folder. The website goes live with Publish. Never put bot code, zips, or keys in `public/`: everything there is downloadable by anyone.
 
 ## 1. Discord application
 
@@ -46,6 +46,7 @@ The zip is the bot, the SQL, and a copy of the site. Do not upload that zip to a
 
 1. Open the project for johan@impossible.finance.
 2. SQL Editor → New query → paste all of `deploy/supabase/schema.sql` → Run. Safe to run again if the tables already exist. The stage columns are at the bottom of that file.
+   Then run `deploy/supabase/security-hardening.sql` the same way, **before** deploying the bot. It adds wallet proofs and sign-out, and stops the anon key from reading wallets.
 3. Project Settings → API.
    - Project URL → `SUPABASE_URL`
    - `service_role` key → `SUPABASE_SERVICE_ROLE` on Heroku only. Never put this in the website or in Admin → Security.
@@ -74,10 +75,11 @@ heroku config:set \
   SUPABASE_SERVICE_ROLE="service-role" \
   VERIFY_SECRET="make-a-long-random-string" \
   SITE_URL="https://rarible-droid.grok.me" \
-  BOT_API_TOKEN="another-long-random-string"
+  BOT_API_TOKEN="another-long-random-string" \
+  RARIBLE_API_KEY="your-rarible-api-key"
 
 git init
-git add Procfile runtime.txt requirements.txt rarible_droid.py
+git add Procfile runtime.txt requirements.txt rarible_droid.py wallet_proof.py hex_http.py hex_match.py daily_fortune_http.py rooms.py room_serve.py
 git commit -m "Rarible Droid bot"
 git push heroku HEAD:main
 heroku ps:scale web=1
@@ -121,3 +123,11 @@ The bot posts gacha pulls only, into `GACHA_CHANNEL_ID`. Marketplace sales stay 
 2. Admin → Stage. Paste the Discord event link and the points. Nothing is listed until you do this.
 3. Next event: https://discord.com/events/722374645528920105/1557391723154636850
 4. When Discord shows that event as live, people who are in that stage channel claim on the site. The bot checks the voice state. One claim each. Sitting in a channel does not pay by itself.
+
+## 7. Security settings
+
+- **Website environment:** set `BOT_API_TOKEN` (the same value as on Heroku) and `RARIBLE_API_KEY` in the site's settings. The site sends the token to the bot on every call.
+- **Lock the bot to the website:** once the site has the token, run `heroku config:set BOT_REQUIRE_TOKEN=1`. The bot then refuses any `/v1` call that did not come through the website, so the duplicate-IP check cannot be dodged by calling Heroku directly.
+- **Wallets:** connecting a wallet now asks it to sign a free message (no transaction). Holder roles, gacha roles, OG roles, allowlists, and purchase rewards only use signed wallets. Members who saved a wallet before this change keep it unchanged: the first run of `security-hardening.sql` counts every wallet already saved as signed. Only new or changed wallets need a signature.
+- **Links:** `/verify` links still last 7 days. Staff pages need a link from the last 24 hours. `/signout` turns off every link a member was sent.
+

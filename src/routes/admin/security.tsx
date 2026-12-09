@@ -22,11 +22,11 @@ function SecurityPage() {
       return;
     }
     try {
-      const res = await fetch(`${supaUrl.replace(/\/$/, "")}/rest/v1/profiles?select=discord_id&limit=1`, {
+      const res = await fetch(`${supaUrl.replace(/\/$/, "")}/rest/v1/leaderboard?select=discord_id&limit=1`, {
         headers: { apikey: supaKey, Authorization: `Bearer ${supaKey}` },
       });
       const text = await res.text();
-      setStatus(res.ok ? "Connected. Profiles are readable." : `HTTP ${res.status}. ${text.slice(0, 180)}`);
+      setStatus(res.ok ? "Connected. The public leaderboard is readable." : `HTTP ${res.status}. ${text.slice(0, 180)}`);
     } catch {
       setStatus("Could not reach Supabase from this browser.");
     }

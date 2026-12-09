@@ -1,5 +1,6 @@
 import { waitForWalletConnect } from "./walletconnect-session";
 import { createClientOnlyFn } from "@tanstack/react-start";
+import { proveEvm, type EthProvider } from "./wallet-connect";
 
 let appKit: Promise<import("@reown/appkit").AppKit> | undefined;
 let pending: Promise<string> | undefined;
@@ -34,9 +35,16 @@ function getAppKit() {
   return appKit;
 }
 
-export const connectWithWalletConnect = createClientOnlyFn((): Promise<string> => {
+export const connectWithWalletConnect = createClientOnlyFn((discordId = ""): Promise<string> => {
   if (!pending) {
-    pending = getAppKit().then((modal) => waitForWalletConnect(modal)).finally(() => { pending = undefined; });
+    pending = getAppKit()
+      .then(async (modal) => {
+        const address = await waitForWalletConnect(modal);
+        const provider = modal.getProvider<EthProvider>("eip155");
+        if (provider) await proveEvm(provider, address, discordId);
+        return address;
+      })
+      .finally(() => { pending = undefined; });
   }
   return pending;
 });

@@ -4,6 +4,7 @@ import { reportFromBot, type AnalyticsRange, type AnalyticsReport } from "./anal
 import { askBot } from "./bot-proxy";
 import { playTable } from "./pit";
 import { useFloor } from "./store";
+import { proofBody } from "./wallet-proof";
 import type { MoveKind, NftChain, Raffle, RoleDef, RoleGroup, RoleRule } from "./types";
 
 export type RoleHit = { id: string; name: string; granted: boolean; why: string; points: number };
@@ -138,7 +139,7 @@ export async function checkRoles(input: { evm: string; sol: string; country: str
   const empty = { ok: false as const, hits: [] as RoleHit[], isAdmin: false, awarded: [] as { reason: string; points: number }[], added: [] as string[], dm: "", warning: "" };
   const who = signer();
   if (!who) return { ...empty, note: "Open your /verify link again." };
-  const res = await askBot("POST", "/v1/roles/check", { ...whoBody(who), wallet_evm: input.evm, wallet_sol: input.sol, country: input.country });
+  const res = await askBot("POST", "/v1/roles/check", { ...whoBody(who), wallet_evm: input.evm, wallet_sol: input.sol, country: input.country, ...proofBody(input.evm, input.sol) });
   if (!res) return { ...empty, note: "The bot did not answer." };
   if (!res.ok || res.body.ok === false) return { ...empty, note: text(res.body.error) || "Roles could not be checked." };
   const hits = Array.isArray(res.body.hits)
