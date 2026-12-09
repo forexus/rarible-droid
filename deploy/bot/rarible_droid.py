@@ -498,47 +498,19 @@ async def raffle_list(interaction: discord.Interaction) -> None:
     await interaction.response.send_message("\n".join(f"{r['title']} — {r['prize']}" for r in rows))
 
 
-@raffle_group.command(name="buy", description="Spend 1 point per ticket, 20 max")
+@raffle_group.command(name="buy", description="100 points per ticket")
 @app_commands.describe(raffle_id="Raffle id", count="Tickets, 1 to 20")
 async def raffle_buy(interaction: discord.Interaction, raffle_id: str, count: app_commands.Range[int, 1, 20]) -> None:
     if not limited(f"raffle:{interaction.user.id}"):
         await interaction.response.send_message("Slow down a moment.", ephemeral=True)
         return
-    sb_client = supabase()
-    if sb_client is None:
-        await interaction.response.send_message("Buying tickets needs Supabase. The site demo can still sell them locally.", ephemeral=True)
-        return
+    await interaction.response.defer(ephemeral=True)
     ensure_profile(interaction.user)
-    profile = profile_row(str(interaction.user.id))
-    if stamp_of(profile.get("banned_until")) > time.time():
-        await interaction.response.send_message("Paused accounts cannot buy tickets.", ephemeral=True)
+    status, payload = await buy_raffle_tickets(str(interaction.user.id), raffle_id, int(count), interaction.user.display_name)
+    if status != 200:
+        await interaction.followup.send(str(payload.get("error") or "The tickets were not bought."), ephemeral=True)
         return
-    held_rows = (
-        sb_client.table("raffle_tickets")
-        .select("ticket", count="exact")
-        .eq("raffle_id", raffle_id)
-        .eq("discord_id", str(interaction.user.id))
-        .limit(1)
-        .execute()
-    )
-    held = int(held_rows.count or 0)
-    if held + int(count) > 20:
-        left = max(0, 20 - held)
-        await interaction.response.send_message(
-            "You already have 20 tickets on this raffle." if left == 0 else f"20 tickets is the limit. You can buy {left} more.",
-            ephemeral=True,
-        )
-        return
-    try:
-        award(str(interaction.user.id), -int(count), f"Raffle {raffle_id}", "spend")
-    except Exception:
-        await interaction.response.send_message("Not enough points, or the account is not writable.", ephemeral=True)
-        return
-    existing = sb_client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).execute().data or []
-    start = max([int(row["ticket"]) for row in existing], default=0) + 1
-    rows = [{"raffle_id": raffle_id, "ticket": start + i, "discord_id": str(interaction.user.id)} for i in range(int(count))]
-    sb_client.table("raffle_tickets").insert(rows).execute()
-    await interaction.response.send_message(f"Tickets {start}–{start + int(count) - 1}.", ephemeral=True)
+    await interaction.followup.send(f"Tickets {payload['first']}–{payload['last']}. {payload['points']:,} points left.", ephemeral=True)
 
 
 @raffle_group.command(name="draw", description="Staff: shuffle, then pick an index")
@@ -2892,48 +2864,66 @@ def prepare_ip_log() -> None:
     sweep_banned_tickets()
 
 
+TICKET_COST = 100
+
+
+async def buy_raffle_tickets(discord_id: str, raffle_id: str, count: int, username: str = "") -> tuple[int, dict[str, Any]]:
+    """The one set of ticket rules, for the website and for Discord's /raffle buy."""
+    client = supabase()
+    if client is None:
+        return 400, {"ok": False, "error": "Raffles are not shared yet."}
+    found = client.table("raffles").select("id,title,role_id,ends_at,status").eq("id", raffle_id).limit(1).execute().data or []
+    if not found or found[0].get("status") != "open" or _epoch_ms(found[0].get("ends_at")) <= int(time.time() * 1000):
+        return 400, {"ok": False, "error": "That raffle is closed."}
+    paused = client.table("profiles").select("banned_until").eq("discord_id", discord_id).limit(1).execute().data or []
+    if paused and stamp_of(paused[0].get("banned_until")) > time.time():
+        return 403, {"ok": False, "error": "Paused accounts cannot buy tickets."}
+    cap, roles = _unpack_gate(found[0].get("role_id"))
+    if roles:
+        held = set(await held_site_roles(discord_id))
+        if any(role not in held for role in roles):
+            return 403, {"ok": False, "error": "That raffle needs a role this account does not have."}
+    mine = client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).eq("discord_id", discord_id).execute().data or []
+    room = cap - len(mine)
+    if count < 1 or count > room:
+        return 400, {"ok": False, "error": f"{cap} tickets is the limit on this raffle." if room < 1 else f"You can lock {room} more."}
+    name = " ".join(str(username or "").split())[:80] or "collector"
+    client.table("profiles").upsert({"discord_id": discord_id, "username": name}, on_conflict="discord_id").execute()
+    cost = count * TICKET_COST
+    reason = f"Raffle ticket · {found[0].get('title')}"
+    try:
+        points = award(discord_id, -cost, reason, "spend")
+    except Exception:
+        return 400, {"ok": False, "error": f"{TICKET_COST} points buys one ticket."}
+    # Ticket numbers are taken in order. If someone else took them a moment ago, take the next ones.
+    for _attempt in range(4):
+        existing = client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).execute().data or []
+        first = max([int(row.get("ticket") or 0) for row in existing], default=0) + 1
+        try:
+            client.table("raffle_tickets").insert([{"raffle_id": raffle_id, "ticket": first + i, "discord_id": discord_id} for i in range(count)]).execute()
+            return 200, {"ok": True, "points": points, "first": first, "last": first + count - 1}
+        except Exception as exc:
+            print(f"raffle tickets retry: {exc}")
+    points = award(discord_id, cost, reason, "refund")
+    return 409, {"ok": False, "error": "Tickets were busy. Your points were returned. Try again.", "points": points}
+
+
 async def http_raffles_buy(request: web.Request) -> web.Response:
     try:
         body = await request.json()
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    raffle_id = str(body.get("raffle_id") or "")
     if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     try:
         count = int(body.get("count") or 0)
     except (TypeError, ValueError):
         count = 0
-    client = supabase()
-    if client is None:
-        return web.json_response({"ok": False, "error": "Raffles are not shared yet."}, status=400)
-    found = client.table("raffles").select("id,title,role_id,ends_at,status").eq("id", raffle_id).limit(1).execute().data or []
-    if not found or found[0].get("status") != "open" or _epoch_ms(found[0].get("ends_at")) <= int(time.time() * 1000):
-        return web.json_response({"ok": False, "error": "That raffle is closed."}, status=400)
-    paused = client.table("profiles").select("banned_until").eq("discord_id", discord_id).limit(1).execute().data or []
-    if paused and stamp_of(paused[0].get("banned_until")) > time.time():
-        return web.json_response({"ok": False, "error": "Paused accounts cannot buy tickets."}, status=403)
-    cap, roles = _unpack_gate(found[0].get("role_id"))
-    if roles:
-        held = set(await held_site_roles(discord_id))
-        missing = [role for role in roles if role not in held]
-        if missing:
-            return web.json_response({"ok": False, "error": "That raffle needs a role this account does not have."}, status=403)
-    mine = client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).eq("discord_id", discord_id).execute().data or []
-    room = cap - len(mine)
-    if count < 1 or count > room:
-        return web.json_response({"ok": False, "error": f"{cap} tickets is the limit on this raffle." if room < 1 else f"You can lock {room} more."}, status=400)
-    username = " ".join(str(body.get("username") or "").split())[:80] or "collector"
-    client.table("profiles").upsert({"discord_id": discord_id, "username": username}, on_conflict="discord_id").execute()
-    try:
-        points = award(discord_id, -(count * 100), f"Raffle ticket · {found[0].get('title')}", "spend")
-    except Exception:
-        return web.json_response({"ok": False, "error": "100 points buys one ticket."}, status=400)
-    existing = client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).execute().data or []
-    start = max([int(row.get("ticket") or 0) for row in existing], default=0) + 1
-    client.table("raffle_tickets").insert([{"raffle_id": raffle_id, "ticket": start + i, "discord_id": discord_id} for i in range(count)]).execute()
-    return web.json_response({"ok": True, "points": points, "raffles": shared_raffles()})
+    status, payload = await buy_raffle_tickets(discord_id, str(body.get("raffle_id") or ""), count, str(body.get("username") or ""))
+    if status == 200:
+        payload = {"ok": True, "points": payload["points"], "raffles": shared_raffles()}
+    return web.json_response(payload, status=status)
 
 
 async def http_raffles_draw(request: web.Request) -> web.Response:

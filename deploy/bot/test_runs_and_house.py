@@ -160,5 +160,87 @@ class HouseEndpointTest(unittest.TestCase):
         self.run_with_client(scenario)
 
 
+class FakeQuery:
+    def __init__(self, db, table):
+        self.db, self.table, self.filters, self.rows = db, table, [], None
+
+    def select(self, *_a, **_k):
+        return self
+
+    def eq(self, key, value):
+        self.filters.append((key, value))
+        return self
+
+    def limit(self, _n):
+        return self
+
+    def upsert(self, row, **_k):
+        self.rows = ("upsert", row)
+        return self
+
+    def insert(self, rows):
+        self.rows = ("insert", rows)
+        return self
+
+    def execute(self):
+        store = self.db.setdefault(self.table, [])
+        if self.rows and self.rows[0] == "insert":
+            for row in self.rows[1]:
+                if any(r["raffle_id"] == row["raffle_id"] and r["ticket"] == row["ticket"] for r in store):
+                    raise ValueError("duplicate ticket")
+            store.extend(self.rows[1])
+            return mock.Mock(data=self.rows[1])
+        if self.rows:
+            return mock.Mock(data=[self.rows[1]])
+        found = [r for r in store if all(str(r.get(k)) == str(v) for k, v in self.filters)]
+        return mock.Mock(data=found, count=len(found))
+
+
+class RaffleRulesTest(unittest.TestCase):
+    def setUp(self) -> None:
+        self.db = {"raffles": [{"id": "r1", "title": "Prize", "role_id": None, "ends_at": "2999-01-01T00:00:00+00:00", "status": "open"}],
+                   "profiles": [], "raffle_tickets": []}
+        fake = mock.Mock()
+        fake.table = lambda name: FakeQuery(self.db, name)
+        self.balance = 1000
+        self.patches = [
+            mock.patch.object(bot, "supabase", lambda: fake),
+            mock.patch.object(bot, "award", self.award),
+        ]
+        for patch in self.patches:
+            patch.start()
+
+    def tearDown(self) -> None:
+        for patch in self.patches:
+            patch.stop()
+
+    def award(self, _uid, delta, _reason, kind):
+        if kind == "spend" and self.balance + delta < 0:
+            raise ValueError("insufficient")
+        self.balance += delta
+        return self.balance
+
+    def test_tickets_cost_100_everywhere(self) -> None:
+        status, body = asyncio.run(bot.buy_raffle_tickets("7", "r1", 3, "Ana"))
+        self.assertEqual(status, 200)
+        self.assertEqual(self.balance, 700)
+        self.assertEqual((body["first"], body["last"]), (1, 3))
+
+    def test_closed_raffle_and_ticket_limit(self) -> None:
+        self.db["raffles"][0]["ends_at"] = "2000-01-01T00:00:00+00:00"
+        status, _ = asyncio.run(bot.buy_raffle_tickets("7", "r1", 1))
+        self.assertEqual(status, 400)
+        self.db["raffles"][0]["ends_at"] = "2999-01-01T00:00:00+00:00"
+        status, _ = asyncio.run(bot.buy_raffle_tickets("7", "r1", 21))
+        self.assertEqual(status, 400)
+        self.assertEqual(self.balance, 1000)
+
+    def test_not_enough_points(self) -> None:
+        self.balance = 50
+        status, _ = asyncio.run(bot.buy_raffle_tickets("7", "r1", 1))
+        self.assertEqual(status, 400)
+        self.assertEqual(self.db["raffle_tickets"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
