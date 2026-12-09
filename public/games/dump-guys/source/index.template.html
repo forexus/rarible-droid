@@ -180,6 +180,11 @@ kbd { font-family: var(--display); border: 1px solid var(--cyan); color: var(--c
 #lobbyList { justify-content: center; margin: 14px 0 6px; max-height: 190px; overflow: auto; }
 #lobbyList .pl { animation: none; font-size: 13px; padding: 6px 12px 6px 7px; }
 #lobbyList .pfp { width: 30px; height: 30px; border-radius: 50%; object-fit: cover; border: 2px solid var(--cyan); flex: none; background: #0c1230; }
+#openList { display: flex; flex-direction: column; gap: 8px; max-height: 210px; overflow: auto; margin: 0 auto 6px; width: min(440px, 100%); }
+#openList .room { display: flex; align-items: center; gap: 12px; border: 1px solid rgba(56, 232, 255, .35); border-radius: 12px; padding: 8px 8px 8px 14px; background: rgba(56, 232, 255, .05); text-align: left; }
+#openList .room b { font-family: var(--display); font-size: 14px; letter-spacing: .04em; flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#openList .room span { font-family: var(--display); font-size: 11px; letter-spacing: .14em; color: var(--dim); }
+#openList .none { color: var(--dim); font-size: 14px; padding: 6px 0 2px; }
 #lobbyList .pl.bot { opacity: .45; border-style: dashed; }
 #netwait .actions { justify-content: center; margin-top: 16px; }
 
@@ -359,7 +364,11 @@ kbd { font-family: var(--display); border: 1px solid var(--cyan); color: var(--c
     <div class="panel" role="dialog" aria-label="Online lobby">
       <div id="netChoose">
         <h2>Play online</h2>
-        <p>Start a room and invite friends, or join a room with its code.</p>
+        <p>Join an open room, start your own, or enter a friend's code.</p>
+        <div id="openRooms" hidden>
+          <div class="or" style="margin-top:4px">OPEN ROOMS</div>
+          <div id="openList"></div>
+        </div>
         <div class="actions"><button class="btn primary" id="bNetCreate">Create a room ▸</button></div>
         <div class="or">OR JOIN WITH A CODE</div>
         <div class="joinRow"><input type="text" id="netCode" maxlength="8" autocomplete="off" spellcheck="false" placeholder="CODE" aria-label="Room code"><button class="btn" id="bNetJoin">Join</button></div>
@@ -373,7 +382,7 @@ kbd { font-family: var(--display); border: 1px solid var(--cyan); color: var(--c
       <div id="netLobby" hidden>
         <div class="codeL">ROOM CODE</div>
         <div class="code" id="lobbyCode">----</div>
-        <div class="actions" style="margin-top:6px"><button class="btn small" id="bNetCopy">Copy invite link</button></div>
+        <div class="actions" style="margin-top:6px"><button class="btn small" id="bNetCopy">Copy invite link</button><button class="chip on" id="bNetOpen" hidden>Open to everyone</button></div>
         <h3 id="lobbyCount">PLAYERS</h3>
         <div class="row" id="lobbyList"></div>
         <p id="lobbyMsg"></p>

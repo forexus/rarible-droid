@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { NeedLink, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
-import { useGameRun } from "@/lib/floor-api";
+import { dumpGuysRoomSet, dumpGuysRooms, useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/dump-guys")({ component: Page });
 
@@ -57,6 +57,15 @@ function Game() {
       const data = event.data;
       if (!data || typeof data !== "object") return;
       if (data.channel === "dump-guys-run-end") credit(data);
+      // Open rooms: the game asks for the list, and a host announces or withdraws their own room.
+      if (data.channel === "dump-guys-rooms-list") {
+        void dumpGuysRooms().then((rooms) => frameWindow.postMessage({ channel: "dump-guys-rooms", rooms }, window.location.origin));
+      }
+      if (data.channel === "dump-guys-room-set") {
+        const code = typeof data.code === "string" ? data.code.toUpperCase() : "";
+        const players = Math.max(1, Math.min(30, Math.floor(Number(data.players)) || 1));
+        if (/^[A-Z0-9]{3,8}$/.test(code)) void dumpGuysRoomSet(code, players, data.open === true);
+      }
       // The game asks who is playing, so its online lobby can show the member's name and picture.
       if (data.channel === "dump-guys-hello") {
         const me = useFloor.getState().members.find((m) => m.id === "me");
