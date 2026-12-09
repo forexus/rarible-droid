@@ -7,6 +7,7 @@ const res = await esbuild.build({
   bundle: true, format: 'esm', minify: true, write: false, target: 'es2020',
   alias: { 'three/addons': './node_modules/three/examples/jsm' },
   legalComments: 'none',
+  loader: { '.glb': 'binary' },   // Blender models travel inside the page
 });
 let js = res.outputFiles[0].text.replace(/<\/script/gi, '<\\/script');
 const tpl = fs.readFileSync('index.template.html', 'utf8');
@@ -20,4 +21,7 @@ const split = body.indexOf('<div id="app">');
 const head = body.slice(0, split), rest = body.slice(split);
 const full = `<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">\n<link rel="manifest" href="./manifest.webmanifest">\n<link rel="apple-touch-icon" href="./apple-touch-icon.png">\n${head}\n</head>\n<body>\n${rest}\n</body>\n</html>\n`;
 fs.writeFileSync('dist/index.html', full);
+// the online-play library is only fetched when someone presses Play online
+fs.copyFileSync('node_modules/playroomkit/multiplayer.full.umd.js', '../playroom.js');
+fs.copyFileSync('dist/index.html', '../index.html');
 console.log('built', (full.length / 1024).toFixed(0) + 'KB');

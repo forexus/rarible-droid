@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { G, clamp, damp, angDiff } from './util.js';
 import { skinTex } from './fx.js';
+import { model, kitMat, hasModel } from './assets.js';
 
 // ---------- Shared geometry ----------
 const PROFILE = [[0, 0], [0.34, 0.0], [0.47, 0.05], [0.54, 0.18], [0.56, 0.36], [0.54, 0.56], [0.48, 0.76], [0.38, 0.93], [0.24, 1.05], [0.1, 1.12], [0, 1.14]];
@@ -25,64 +26,22 @@ export function radiusAt(y) {
   return 0;
 }
 
-export const HATS = ['none', 'disc', 'fin', 'halo', 'antenna', 'horns', 'crest', 'ears'];
+export const HATS = ['none', 'disc', 'fin', 'halo', 'antenna', 'horns', 'crest', 'ears', 'cap', 'tophat', 'prop'];
+export const SPECIALS = { slam: 'Dump Slam', dash: 'Comet Dash', vortex: 'Gravity Well' };
 export const PATTERNS = ['plain', 'stripes', 'dots', 'zigzag', 'half', 'checker', 'stars'];
 
 const darkMetal = new THREE.MeshStandardMaterial({ color: '#0d121c', roughness: 0.25, metalness: 0.8 });
 const glowMat = (c, k = 2.4) => new THREE.MeshBasicMaterial({ color: new THREE.Color(c).multiplyScalar(k), toneMapped: false });
-function makeHat(type, color) {
+function makeHat(type, material) {
   const g = new THREE.Group();
-  if (type === 'disc') {
-    // identity disc mounted on the back
-    const d = new THREE.Group();
-    const body = new THREE.Mesh(new THREE.CylinderGeometry(0.26, 0.26, 0.05, 32), darkMetal); body.rotation.x = Math.PI / 2; d.add(body);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.025, 8, 40), glowMat(color)); d.add(ring);
-    const core = new THREE.Mesh(new THREE.CircleGeometry(0.07, 20), glowMat(color, 1.6)); core.position.z = -0.03; core.rotation.y = Math.PI; d.add(core);
-    d.position.set(0, -0.42, -0.5); g.add(d); g.userData.disc = ring;
-  } else if (type === 'fin') {
-    const f = new THREE.Mesh(new THREE.BoxGeometry(0.04, 0.22, 0.5), darkMetal); f.position.set(0, 0.06, -0.05); g.add(f);
-    const e = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.03, 0.52), glowMat(color)); e.position.set(0, 0.18, -0.05); g.add(e);
-  } else if (type === 'halo') {
-    const t = new THREE.Mesh(new THREE.TorusGeometry(0.22, 0.025, 8, 40), glowMat(color, 2.8));
-    t.rotation.x = Math.PI / 2; t.position.y = 0.26; g.add(t); g.userData.halo = t;
-  } else if (type === 'antenna') {
-    for (const s of [-1, 1]) {
-      const st = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 0.36), darkMetal);
-      st.position.set(s * 0.1, 0.16, 0); st.rotation.z = -s * 0.25; g.add(st);
-      const ball = new THREE.Mesh(lowSphere, glowMat(color, 3)); ball.scale.setScalar(0.045); ball.position.set(s * 0.145, 0.34, 0); g.add(ball);
-    }
-  } else if (type === 'horns') {
-    for (const s of [-1, 1]) {
-      const h = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.3, 4), darkMetal);
-      h.position.set(s * 0.17, 0.05, 0.02); h.rotation.z = -s * 0.55; g.add(h);
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.025, 0.1, 4), glowMat(color, 3)); tip.position.set(s * 0.25, 0.17, 0.02); tip.rotation.z = -s * 0.55; g.add(tip);
-    }
-  } else if (type === 'crest') {
-    for (let i = 0; i < 4; i++) {
-      const b = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.16 - i * 0.025, 0.1), glowMat(color, 2));
-      b.position.set(0, 0.05, 0.12 - i * 0.12); b.rotation.x = -0.35; g.add(b);
-    }
-  } else if (type === 'ears') {
-    for (const s of [-1, 1]) {
-      const e = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.22, 0.14), darkMetal); e.position.set(s * 0.3, -0.25, 0); g.add(e);
-      const l = new THREE.Mesh(new THREE.BoxGeometry(0.065, 0.16, 0.03), glowMat(color)); l.position.set(s * 0.31, -0.25, 0.05); g.add(l);
-    }
-  }
+  if (type !== 'none' && hasModel('Hat_' + type)) g.add(model('Hat_' + type, { material }));
+  if (type === 'prop') { const bl = model('Hat_prop_blades', { material }); bl.position.y = 0.28; g.add(bl); g.userData.spin = bl; }
   return g;
 }
 
 export function makeCrown() {
   const g = new THREE.Group();
-  const gold = new THREE.MeshStandardMaterial({ color: '#ffcc00', metalness: 0.9, roughness: 0.2, emissive: '#5a3b00', emissiveIntensity: 0.6 });
-  const band = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.22, 0.14, 24, 1, true), gold);
-  band.material.side = THREE.DoubleSide; g.add(band);
-  for (let i = 0; i < 6; i++) {
-    const a = (i / 6) * Math.PI * 2;
-    const sp = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.18, 8), gold);
-    sp.position.set(Math.cos(a) * 0.22, 0.15, Math.sin(a) * 0.22); g.add(sp);
-    const gem = new THREE.Mesh(lowSphere, new THREE.MeshBasicMaterial({ color: new THREE.Color(['#ff3b3b', '#41c7ff', '#7cf05a'][i % 3]).multiplyScalar(1.6), toneMapped: false }));
-    gem.scale.setScalar(0.035); gem.position.set(Math.cos(a) * 0.235, 0, Math.sin(a) * 0.235); g.add(gem);
-  }
+  g.add(model('Crown', { rim: 0.7 }));
   return g;
 }
 
@@ -90,12 +49,12 @@ function nameSprite(name, isPlayer) {
   const c = document.createElement('canvas');
   c.width = 256; c.height = 64;
   const g = c.getContext('2d');
-  g.font = '700 26px "Orbitron", "Arial Black", sans-serif';
+  g.font = '700 26px "Sora", "Arial Black", sans-serif';
   const w = Math.min(248, g.measureText(name).width + 28);
   const x = (256 - w) / 2;
-  g.fillStyle = 'rgba(4,8,16,0.7)'; g.fillRect(x, 12, w, 40);
-  g.strokeStyle = isPlayer ? '#fbf000' : 'rgba(255,253,230,0.45)'; g.lineWidth = 3; g.strokeRect(x + 1.5, 13.5, w - 3, 37);
-  g.fillStyle = isPlayer ? '#fbf000' : '#fffde6';
+  g.fillStyle = 'rgba(8,12,30,0.72)'; g.beginPath(); g.roundRect ? g.roundRect(x, 12, w, 40, 12) : g.rect(x, 12, w, 40); g.fill();
+  g.strokeStyle = isPlayer ? '#fbf000' : 'rgba(122,216,255,0.6)'; g.lineWidth = 3; g.beginPath(); g.roundRect ? g.roundRect(x + 1.5, 13.5, w - 3, 37, 11) : g.rect(x + 1.5, 13.5, w - 3, 37); g.stroke();
+  g.fillStyle = isPlayer ? '#fbf000' : '#eaf6ff';
   g.textAlign = 'center'; g.textBaseline = 'middle';
   g.fillText(name, 128, 33);
   const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace;
@@ -107,11 +66,12 @@ function nameSprite(name, isPlayer) {
 
 const shieldMat = new THREE.ShaderMaterial({
   transparent: true, depthWrite: false, side: THREE.FrontSide, toneMapped: false,
-  uniforms: { time: { value: 0 }, col: { value: new THREE.Color('#41c7ff') } },
+  uniforms: { time: { value: 0 }, col: { value: new THREE.Color('#38e8ff') } },
   vertexShader: `varying vec3 vN; varying vec3 vV; void main(){ vec4 mv = modelViewMatrix*vec4(position,1.0); vN = normalize(normalMatrix*normal); vV = normalize(-mv.xyz); gl_Position = projectionMatrix*mv; }`,
   fragmentShader: `uniform float time; uniform vec3 col; varying vec3 vN; varying vec3 vV; void main(){ float f = pow(1.0 - abs(dot(vN, vV)), 2.2); float s = 0.5+0.5*sin(time*6.0 + vN.y*12.0); gl_FragColor = vec4(col*(0.5+f*1.4), f*0.6 + 0.04 + s*0.03); }`,
 });
 
+const RING_GEO = new THREE.TorusGeometry(0.62, 0.05, 6, 32);
 const _v = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _c = new THREE.Vector3();
@@ -126,6 +86,8 @@ export class Char {
     this.isPlayer = !!o.isPlayer;
     this.color = o.color; this.pattern = o.pattern || 'plain'; this.accent = o.accent || '#ffffff'; this.hatType = o.hat || 'none';
     this.skill = o.skill ?? 0.7;
+    this.special = SPECIALS[o.special] ? o.special : 'slam';
+    this.remote = !!o.remote; this.netId = o.netId || null;
     this.team = -1;
     this.root = new THREE.Group();
     this.pos = this.root.position;
@@ -152,6 +114,7 @@ export class Char {
     this.checkpoint = null;
     this.progress = 0; this.place = 0;
     this.respawnT = 0;
+    this.keys = 0; this.vortexT = 0; this.flashT = 0; this.fxT = 0; this.lastFallT = undefined;
   }
   build() {
     const root = this.root;
@@ -159,63 +122,37 @@ export class Char {
     this.inner = new THREE.Group(); this.inner.position.y = -0.55; this.tilt.add(this.inner);
     this.squasher = new THREE.Group(); this.inner.add(this.squasher);
     const tex = skinTex(this.color, this.pattern, this.accent);
-    this.skinMat = new THREE.MeshStandardMaterial({ map: tex, emissiveMap: tex, emissive: '#ffffff', emissiveIntensity: 1.2, roughness: 0.45, metalness: 0.3 });
-    const rimCol = new THREE.Color(this.color);
-    this.skinMat.onBeforeCompile = (sh) => {
-      sh.uniforms.rimCol = { value: rimCol };
-      sh.fragmentShader = 'uniform vec3 rimCol;\n' + sh.fragmentShader.replace('#include <dithering_fragment>', `#include <dithering_fragment>
-        float rim = pow(1.0 - max(dot(normalize(vNormal), normalize(vViewPosition)), 0.0), 3.0);
-        gl_FragColor.rgb += rim * rimCol * 0.6;`);
-    };
-    const body = new THREE.Mesh(bodyGeo, this.skinMat);
-    body.castShadow = true; body.receiveShadow = true;
+    const glow = this.accent === this.color ? '#ffffff' : this.accent;
+    this.glow = glow;
+    // own material instances, so one character can flash white when hit without touching the others
+    this.bodyMat = kitMat({ map: tex, suit: '#ffffff', rim: 0.45, key: false });
+    this.kit = kitMat({ suit: this.color, glow, rim: 0.3, key: false });
+    const body = model('Body', { material: this.bodyMat }); body.receiveShadow = true;
     this.squasher.add(body);
-    const neon = glowMat(this.color, 2.4);
-    this.neonMat = neon;
-    // waist light ring + crown cap
-    const belt = new THREE.Mesh(new THREE.TorusGeometry(radiusAt(0.3) + 0.005, 0.022, 6, 48), neon);
-    belt.rotation.x = Math.PI / 2; belt.position.y = 0.3; this.squasher.add(belt);
-    const cap = new THREE.Mesh(new THREE.TorusGeometry(radiusAt(1.03) + 0.004, 0.018, 6, 32), neon);
-    cap.rotation.x = Math.PI / 2; cap.position.y = 1.03; this.squasher.add(cap);
-    // visor: a glowing wraparound band
-    const vy = 0.72, vr = radiusAt(vy) + 0.012;
-    const visor = new THREE.Mesh(new THREE.CylinderGeometry(vr, radiusAt(vy - 0.13) + 0.012, 0.13, 32, 1, true, -1.0, 2.0), new THREE.MeshBasicMaterial({ color: new THREE.Color('#e8fbff').lerp(new THREE.Color(this.color), 0.35).multiplyScalar(2.6), toneMapped: false, side: THREE.DoubleSide }));
-    visor.position.y = vy - 0.065;
-    visor.rotation.y = Math.PI / 2 - Math.PI / 2;
-    const visorWrap = new THREE.Group(); visorWrap.add(visor); visorWrap.position.y = vy - 0.065; visor.position.y = 0;
-    this.squasher.add(visorWrap);
-    this.eyes = [visorWrap];
+    this.squasher.add(model('BodyTrim', { material: this.kit, cast: false }));
+    const eyes = model('Eyes', { material: this.kit, cast: false });
+    const ep = new THREE.Group(); ep.position.y = 0.745; eyes.position.y = -0.745; ep.add(eyes); this.squasher.add(ep);
+    this.eyes = [ep];
     this.mouth = new THREE.Object3D();
-    // arms
     this.arms = [];
     for (const s of [-1, 1]) {
-      const sh = new THREE.Group(); sh.position.set(s * 0.56, 0.48, 0);
-      const a = new THREE.Mesh(sphereGeo, darkMetal); a.scale.set(0.1, 0.21, 0.1); a.position.y = -0.14; a.castShadow = true;
-      const hand = new THREE.Mesh(lowSphere, neon); hand.scale.setScalar(0.075); hand.position.y = -0.33;
-      sh.add(a); sh.add(hand); sh.rotation.z = s * 0.35;
+      const sh = new THREE.Group(); sh.position.set(s * 0.56, 0.5, 0);
+      sh.add(model('Arm', { material: this.kit, cast: false })); sh.rotation.z = s * 0.35;
       this.squasher.add(sh); this.arms.push(sh);
     }
-    // feet
     this.feet = [];
-    const footMat = new THREE.MeshStandardMaterial({ color: '#0d121c', emissive: this.color, emissiveIntensity: 0.6, roughness: 0.3, metalness: 0.7 });
     for (const s of [-1, 1]) {
-      const f = new THREE.Mesh(sphereGeo, footMat); f.scale.set(0.15, 0.09, 0.21); f.position.set(s * 0.22, 0.06, 0.04); f.castShadow = true;
+      const f = new THREE.Group(); const fm = model('Foot', { material: this.kit, cast: false }); fm.position.y = -0.05; f.add(fm);
+      f.position.set(s * 0.22, 0.06, 0.04);
       this.inner.add(f); this.feet.push(f);
     }
-    // hat
-    this.hat = makeHat(this.hatType, this.accent === this.color ? '#ffffff' : this.accent);
+    this.hat = makeHat(this.hatType, this.kit);
     this.hat.position.y = 1.1;
     this.squasher.add(this.hat);
-    // tail (hunt)
-    this.tail = new THREE.Group();
-    const tailMat = glowMat('#fbf000', 2.6);
-    for (let i = 0; i < 4; i++) {
-      const p = new THREE.Mesh(lowSphere, tailMat); p.scale.setScalar(0.16 - i * 0.025); p.position.set(0, i * 0.12, -i * 0.12); this.tail.add(p);
-    }
-    this.tail.position.set(0, 0.35, -0.6); this.tail.visible = false;
+    this.tail = new THREE.Group(); this.tail.add(model('Tail', { rim: 0.6 }));
+    this.tail.position.set(0, 0.3, -0.5); this.tail.visible = false;
     this.squasher.add(this.tail);
-    // crown (winner)
-    this.crown = makeCrown(); this.crown.position.y = 1.22; this.crown.visible = false; this.squasher.add(this.crown);
+    this.crown = makeCrown(); this.crown.position.y = 1.24; this.crown.visible = false; this.squasher.add(this.crown);
     // shield bubble
     this.bubble = new THREE.Mesh(sphereGeo, shieldMat); this.bubble.scale.setScalar(1.0); this.bubble.position.y = 0.6; this.bubble.visible = false;
     this.root.add(this.bubble);
@@ -224,7 +161,7 @@ export class Char {
     this.tag.position.y = 1.95;
     this.root.add(this.tag);
     // team ring
-    this.ring = new THREE.Mesh(new THREE.TorusGeometry(0.62, 0.05, 6, 32), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }));
+    this.ring = new THREE.Mesh(RING_GEO, new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }));
     this.ring.rotation.x = Math.PI / 2; this.ring.position.y = 0.05; this.ring.visible = false;
     this.root.add(this.ring);
   }
@@ -286,15 +223,16 @@ export class Char {
   // ---------- Simulation ----------
   knock(dir, force, up = 6, time = 1.2) {
     if (this.state === 'out' || this.finished) return false;
+    if (this.remote) { if (G.net) G.net.knock(this, dir, force, up, time); return true; }
     if (this.shield > 0) {
       this.vel.addScaledVector(dir, force * 0.25); this.vel.y = Math.max(this.vel.y, 2);
-      G.fx.ring(this.pos.clone().add(_v.set(0, 0.6, 0)), '#41c7ff', 2.5, 0.3);
+      G.fx.shieldHit(this.pos.clone().add(_v.set(0, 0.6, 0)));
       return false;
     }
     if (this.invuln > 0) return false;
     this.release();
     if (this.heldBy) this.heldBy.release();
-    this.state = 'stun'; this.stateT = 0; this.stunDur = time;
+    this.state = 'stun'; this.stateT = 0; this.stunDur = time; this.flashT = 0.16; this.vortexT = 0;
     this.vel.copy(dir).multiplyScalar(force); this.vel.y = Math.max(this.vel.y, up);
     this.grounded = false;
     this.spin.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 14);
@@ -328,19 +266,26 @@ export class Char {
     this.meter = Math.min(1, this.meter + 0.05);
     G.audio.play('dive', this.audibility());
   }
+  startSpecial() {
+    if (this.special === 'dash') this.startDash();
+    else if (this.special === 'vortex') this.startVortex();
+    else this.startSlam();
+    if (G.net && !this.remote) G.net.event('sp', [this.netId, this.special]);
+  }
+  // Dump Slam: leap, then crash down in a shockwave.
   startSlam() {
     this.meter = 0;
     this.state = 'slam'; this.stateT = 0;
     this.vel.set(0, this.grounded ? 11 : 4, 0);
     this.grounded = false;
-    G.audio.play('jump', this.audibility());
+    G.fx.ring(this.pos.clone(), '#fbf000', 2.6, 0.3);
+    G.audio.play('charge', this.audibility());
   }
   doSlamImpact() {
+    const big = this.isPlayer ? 1 : 0.5 * this.audibility();
     G.audio.play('slam', Math.max(0.4, this.audibility()));
-    G.fx.ring(this.pos.clone(), '#ffd400', 9, 0.6);
-    G.fx.ring(this.pos.clone(), '#ffffff', 6, 0.45);
-    G.fx.parts.emit(this.pos.clone().add(_v.set(0, 0.3, 0)), 40, { color: ['#ffd400', '#ffffff', '#ff8a1f'], speed: 12, up: 0.5, life: 0.6, size: 0.35, glow: 2, grav: -10 });
-    G.fx.shake = Math.max(G.fx.shake, this.isPlayer ? 0.8 : 0.3 * this.audibility());
+    G.fx.slamImpact(this.pos.clone(), big);
+    if (G.net && !this.remote) G.net.event('fx', ['slam', this.pos.x, this.pos.y, this.pos.z]);
     for (const o of G.chars) {
       if (o === this || o.out || o.finished) continue;
       _v.subVectors(o.pos, this.pos); const d = _v.length();
@@ -351,9 +296,41 @@ export class Char {
     }
     if (G.level && G.level.onSlam) G.level.onSlam(this);
   }
+  // Comet Dash: a burst straight ahead that bowls rivals over. Also a handy gap-crosser.
+  startDash() {
+    this.meter = 0; this.release();
+    this.state = 'dash'; this.stateT = 0; this.dashHit = new Set();
+    const fx = Math.sin(this.yaw), fz = Math.cos(this.yaw);
+    this.vel.set(fx * 24, Math.max(this.vel.y * 0.2, 1.2), fz * 24);
+    this.grounded = false; this.invuln = 0.6;
+    G.fx.dashStart(this, this.glow);
+    G.audio.play('dash', this.audibility());
+  }
+  // Gravity Well: drags nearby rivals in for a moment, then blasts them away.
+  startVortex() {
+    this.meter = 0; this.vortexT = 1.3; this.invuln = 1.5;
+    G.fx.vortex(this, 1.3, 8, '#b48cff');
+    G.audio.play('vortex', this.audibility());
+  }
+  /** Runs for the caster on every client, but only ever moves characters that client owns. */
+  tickVortex(dt) {
+    if (this.vortexT <= 0) return;
+    this.vortexT -= dt;
+    const end = this.vortexT <= 0;
+    for (const o of G.chars) {
+      if (o === this || o.out || o.finished || o.remote || (this.team >= 0 && o.team === this.team)) continue;
+      _v.subVectors(this.pos, o.pos); const d = _v.length();
+      if (d > 8 || Math.abs(_v.y) > 3) continue;
+      _v.y = 0; _v.normalize();
+      if (!end) { if (d > 0.9) o.vel.addScaledVector(_v, dt * 36 * (1 - d / 11)); }
+      else if (d < 6.5) o.knock(_v.multiplyScalar(-1), 9, 11, 1.5);
+    }
+    if (end) { G.fx.vortexBurst(this.pos.clone(), 8, '#b48cff'); G.audio.play('slam', Math.max(0.3, this.audibility())); }
+  }
   pickup(type) {
     G.audio.play('power', this.isPlayer ? 1 : this.audibility());
-    G.fx.sparkle(this.pos.clone().add(_v.set(0, 1, 0)), { turbo: '#ff8a1f', spring: '#7cf05a', shield: '#41c7ff', zap: '#ffd400', slam: '#ff4f9a' }[type]);
+    const pc = { turbo: '#ff8a1e', spring: '#3aff8a', shield: '#38e8ff', zap: '#fbf000', slam: '#ff5a8a' }[type];
+    G.fx.ring(this.pos.clone(), pc, 3, 0.4, 0.3); G.fx.sparkle(this.pos.clone().add(_v.set(0, 1, 0)), pc);
     if (type === 'turbo') { this.turbo = 4.5; G.audio.play('turbo', this.audibility()); }
     else if (type === 'spring') this.spring = 7;
     else if (type === 'shield') { this.shield = 7; G.audio.play('shield', this.audibility()); }
@@ -379,7 +356,7 @@ export class Char {
   }
 
   step(dt) {
-    if (this.out || this.finished) return;
+    if (this.out || this.finished || this.remote) return;
     const W = G.world;
     const I = this.ctl;
     this.stateT += dt;
@@ -387,9 +364,11 @@ export class Char {
     this.shield = Math.max(0, this.shield - dt); this.invuln = Math.max(0, this.invuln - dt);
     this.grabCD = Math.max(0, this.grabCD - dt); this.tailCD = Math.max(0, this.tailCD - dt);
     this.meter = Math.min(1, this.meter + dt * 0.022);
-    let mul = (this.turbo > 0 ? 1.42 : 1) * (this.heldBy ? 0.32 : 1) * (this.holding ? 0.55 : 1) * (G.level && G.level.speedMul ? G.level.speedMul : 1);
+    let mul = (this.turbo > 0 ? 1.42 : 1) * (this.heldBy ? 0.32 : 1) * (this.holding ? 0.55 : 1) * (G.level && G.level.speedMul ? G.level.speedMul : 1) * (this.vortexT > 0 ? 0.6 : 1) * (this.slowT > 0 ? 0.45 : 1);
+    this.slowT = Math.max(0, (this.slowT || 0) - dt);
+    this.tickVortex(dt);
     const st = this.state;
-    const grav = st === 'slam' ? 70 : PHYS.grav;
+    const grav = st === 'slam' ? 70 : st === 'dash' ? 4 : PHYS.grav;
 
     if (st === 'normal') {
       const tx = I.mx * PHYS.run * mul, tz = I.mz * PHYS.run * mul;
@@ -411,12 +390,12 @@ export class Char {
         this.grounded = false; this.coyote = 0;
         this.squashV = 4;
         G.audio.play('jump', this.audibility());
-        if (this.spring > 0) G.fx.parts.emit(this.pos.clone(), 10, { color: '#7cf05a', speed: 3, life: 0.4, glow: 2, size: 0.25 });
+        if (this.spring > 0) G.fx.springJump(this.pos.clone());
       } else if (I.jumpP && this.heldBy && Math.random() < 0.35) {
         this.heldBy.release();
       }
       if (I.diveP && !this.heldBy) this.startDive();
-      else if (I.specialP && this.meter >= 1) this.startSlam();
+      else if (I.specialP && this.meter >= 1 && this.vortexT <= 0) this.startSpecial();
     } else if (st === 'dive') {
       // tiny air steering
       if (!this.grounded) {
@@ -452,6 +431,19 @@ export class Char {
       if (t >= 1) { this.state = 'normal'; this.stateT = 0; this.vel.set(Math.sin(this.yaw) * 3, 1, Math.cos(this.yaw) * 3); }
       this.root.rotation.y = this.yaw;
       return;
+    } else if (st === 'dash') {
+      for (const o of G.chars) {
+        if (o === this || o.out || o.finished || this.dashHit.has(o) || (this.team >= 0 && o.team === this.team)) continue;
+        _v.subVectors(o.pos, this.pos);
+        if (Math.abs(_v.y) > 1.3) continue;
+        _v.y = 0; const d = _v.length();
+        if (d > 1.5) continue;
+        this.dashHit.add(o);
+        _v.set(Math.sin(this.yaw), 0.25, Math.cos(this.yaw)).normalize();
+        o.knock(_v, 13, 7, 1.3);
+        G.fx.dashHit(o.pos.clone().add(_v2.set(0, 0.6, 0)), this.glow);
+      }
+      if (this.stateT > 0.42) { this.state = 'normal'; this.stateT = 0; this.vel.x *= 0.45; this.vel.z *= 0.45; }
     } else if (st === 'slam') {
       this.vel.x *= Math.exp(-6 * dt); this.vel.z *= Math.exp(-6 * dt);
       if (this.stateT > 0.25 && this.vel.y > -30) this.vel.y = -30;
@@ -508,7 +500,7 @@ export class Char {
           if (c.kind === 'bounce' && this.state !== 'mantle') {
             this.vel.y = c.force; this.grounded = false; this.squashV = 6;
             G.audio.play('boing', this.audibility());
-            G.fx.ring(this.pos.clone(), '#7cf05a', 3, 0.35);
+            G.fx.ring(this.pos.clone(), '#fbf000', 3, 0.35);
             if (this.state === 'dive' || this.state === 'stun') { /* keep */ } else this.state = 'normal';
           }
           if (c.onStand) c.onStand(this, c);
@@ -587,6 +579,7 @@ export class Char {
     let best = null, bd = 1.6;
     for (const o of G.chars) {
       if (o === this || o.out || o.finished || o.heldBy || o.state === 'mantle') continue;
+      if (o.remote && !(G.net && G.net.canGrab)) continue;
       if (this.team >= 0 && o.team === this.team) continue;
       _v.subVectors(o.pos, this.pos);
       if (Math.abs(_v.y) > 1.2) continue;
@@ -597,6 +590,7 @@ export class Char {
       best = o; bd = d;
     }
     if (best) {
+      if (best.remote) { G.net.grab(this, best); this.grabCD = 0.6; G.audio.play('grab', 1); if (G.level && G.level.onGrab && G.net.host) G.level.onGrab(this, best); return; }
       this.holding = best; best.heldBy = this; this.holdT = 0;
       G.audio.play('grab', Math.max(this.audibility(), best.audibility()));
       this.meter = Math.min(1, this.meter + 0.06);
@@ -632,6 +626,7 @@ export class Char {
     let tx = 0, tz = 0, ty = 0, bob = 0;
     const st = this.state;
     if (st === 'dive') { tx = 1.35; }
+    else if (st === 'dash') { tx = 1.35; ty = this.stateT * 34; }
     else if (st === 'slam') { tx = 0; ty = this.stateT * 25; }
     else if (st === 'stun') {
       if (this.grounded) { tx = -1.45; }
@@ -649,7 +644,7 @@ export class Char {
       this.tilt.rotation.x = damp(this.tilt.rotation.x % (Math.PI * 2), tx, k, dt);
       this.tilt.rotation.z = damp(this.tilt.rotation.z % (Math.PI * 2), clamp(tz, -0.3, 0.3), k, dt);
     }
-    this.tilt.rotation.y = st === 'slam' ? ty : 0;
+    this.tilt.rotation.y = st === 'slam' || st === 'dash' ? ty : 0;
     this.inner.position.y = -0.55 + bob;
     // feet
     const airTuck = this.grounded ? 0 : 1;
@@ -662,7 +657,7 @@ export class Char {
       const a = this.arms[i], s = i ? 1 : -1;
       let rx = (i ? -1 : 1) * s1 * 0.9 * run, rz = s * 0.35;
       if (!this.grounded && st === 'normal') { rz = s * (1.6 + Math.sin(t * 20) * 0.3); rx = 0; }
-      if (st === 'dive') { rx = -2.8; rz = s * 0.3; }
+      if (st === 'dive' || st === 'dash') { rx = -2.8; rz = s * 0.3; }
       if (st === 'stun') { rz = s * (1.2 + Math.sin(t * 25 + i) * 0.6); }
       if (grabbing || this.holding) { rx = -1.5; rz = s * 0.15; }
       if (st === 'mantle') { rx = -2.6; }
@@ -676,17 +671,27 @@ export class Char {
     if (this.blinkT < 0) this.blinkT = 2 + Math.random() * 4;
     const eyeY = st === 'stun' ? (Math.sin(t * 40) > 0 ? 0.25 : 1) : blink ? 0.15 : 1;
     for (const e of this.eyes) e.scale.y = damp(e.scale.y, eyeY, 40, dt);
-    if (this.hat.userData.disc) this.hat.userData.disc.rotation.z += dt * 3;
-    this.updateTrail(dt, sp);
+    if (this.hat.userData.spin) this.hat.userData.spin.rotation.y += dt * (6 + sp * 3);
+    // hit flash + move effects (also drawn for other players' characters from their synced state)
+    this.flashT = Math.max(0, this.flashT - dt);
+    const fl = this.flashT > 0 ? 0.55 : 0;
+    this.kit.userData.u.uFlash.value = fl; this.bodyMat.userData.u.uFlash.value = fl;
+    this.fxT -= dt;
+    if (this.fxT <= 0) {
+      this.fxT = 0.045;
+      if (st === 'dash') G.fx.dashTrail(this, this.glow);
+      else if (st === 'slam' && this.stateT > 0.2) G.fx.slamCharge(this);
+      else if (this.turbo > 0 && sp > 4) { this.fxT = 0.09; G.fx.ghost(this, '#ff8a1e'); }
+    }
+    if (this.remote) this.tickVortex(dt);
     this.mouth.scale.set(1, st === 'stun' || !this.grounded ? 1.8 : 1, 1);
     this.mouth.rotation.z = st === 'stun' ? 0 : Math.PI;
     // extras
-    if (this.hat.userData.halo) this.hat.userData.halo.position.y = 0.32 + Math.sin(t * 3) * 0.03;
     this.bubble.visible = this.shield > 0;
     if (this.bubble.visible) { this.bubble.scale.setScalar(1.05 + Math.sin(t * 8) * 0.03); shieldMat.uniforms.time.value = t; if (this.shield < 1.5) this.bubble.visible = Math.sin(t * 30) > 0; }
     if (this.hasTail) this.tail.rotation.y = Math.sin(t * 9) * 0.5;
     if (this.crown.visible) this.crown.rotation.y += dt;
-    if (this.turbo > 0 && Math.random() < 0.6) G.fx.parts.emit(this.pos.clone().add(_v.set(0, 0.4, 0)), 1, { color: ['#ff8a1f', '#ffd400'], speed: 1, life: 0.35, size: 0.3, glow: 2.2, grav: 0 });
+    if (this.turbo > 0 && Math.random() < 0.6) G.fx.parts.emit(this.pos.clone().add(_v.set(0, 0.4, 0)), 1, { color: ['#ff8a1e', '#fbf000'], speed: 1, life: 0.35, size: 0.3, glow: 2.2, grav: 0, streak: 3, vel: new THREE.Vector3(-this.vel.x * 0.3, 0.5, -this.vel.z * 0.3) });
     if (st === 'dive' && !this.grounded && Math.random() < 0.5) G.fx.parts.emit(this.pos.clone().add(_v.set(0, 0.5, 0)), 1, { color: '#ffffff', speed: 0.5, life: 0.3, size: 0.25, grav: 0 });
     // name tag visibility
     if (G.camera) {
