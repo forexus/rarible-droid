@@ -1,12 +1,15 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
+import gameVersion from "../../../public/games/dump-guys/version.json";
 import { NeedLink, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
 import { dumpGuysRoomSet, dumpGuysRooms, useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/dump-guys")({ component: Page });
 
+// The version changes with every build of the game, so browsers never keep showing an old copy.
+const GAME_SRC = `/games/dump-guys/index.html?embed=1&v=${gameVersion.v}`;
 const RUN_CAP = 100; // a solo show
 const RUN_CAP_ONLINE = 1000; // winning a show against other members
 const STEP = 20;
@@ -59,12 +62,16 @@ function Game() {
       if (data.channel === "dump-guys-run-end") credit(data);
       // Open rooms: the game asks for the list, and a host announces or withdraws their own room.
       if (data.channel === "dump-guys-rooms-list") {
-        void dumpGuysRooms().then((rooms) => frameWindow.postMessage({ channel: "dump-guys-rooms", rooms }, window.location.origin));
+        void dumpGuysRooms().then((rooms) => frameWindow.postMessage({ channel: "dump-guys-rooms", rooms: rooms ?? [], failed: rooms === null }, window.location.origin));
       }
       if (data.channel === "dump-guys-room-set") {
         const code = typeof data.code === "string" ? data.code.toUpperCase() : "";
         const players = Math.max(1, Math.min(30, Math.floor(Number(data.players)) || 1));
-        if (/^[A-Z0-9]{3,8}$/.test(code)) void dumpGuysRoomSet(code, players, data.open === true);
+        if (/^[A-Z0-9]{3,8}$/.test(code)) {
+          const open = data.open === true;
+          // tell the host when the room could not be listed (for example an expired verify link)
+          void dumpGuysRoomSet(code, players, open).then((ok) => { if (open) frameWindow.postMessage({ channel: "dump-guys-room-listed", ok }, window.location.origin); });
+        }
       }
       // The game asks who is playing, so its online lobby can show the member's name and picture.
       if (data.channel === "dump-guys-hello") {
@@ -80,14 +87,14 @@ function Game() {
   // An invite link (/play/dump-guys#r=ROOMCODE) hands its room code to the game, so friends join the same lobby.
   useEffect(() => {
     const hash = window.location.hash;
-    if (/^#r=[A-Za-z0-9]{2,12}$/.test(hash) && frame.current) frame.current.src = "/games/dump-guys/index.html?embed=1" + hash;
+    if (/^#r=[A-Za-z0-9]{2,12}$/.test(hash) && frame.current) frame.current.src = GAME_SRC + hash;
   }, []);
 
   return (
     <iframe
       ref={frame}
       title="Dump Guys 3D knockout party game"
-      src="/games/dump-guys/index.html?embed=1"
+      src={GAME_SRC}
       allow="autoplay; fullscreen; gamepad"
       className="mt-4 w-full rounded-card border border-line bg-ink"
       style={{ height: "max(550px, calc(100svh - 160px))" }}

@@ -24,4 +24,8 @@ fs.writeFileSync('dist/index.html', full);
 // the online-play library is only fetched when someone presses Play online
 fs.copyFileSync('node_modules/playroomkit/multiplayer.full.umd.js', '../playroom.js');
 fs.copyFileSync('dist/index.html', '../index.html');
+// a short fingerprint of this build; the site adds it to the game's address so updates are never hidden by a cached copy
+const { createHash } = await import('node:crypto');
+const v = createHash('sha256').update(full).digest('hex').slice(0, 10);
+fs.writeFileSync('../version.json', JSON.stringify({ v }) + '\n');
 console.log('built', (full.length / 1024).toFixed(0) + 'KB');

@@ -537,7 +537,8 @@ const safePic = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>]{4,300}$/.
 window.addEventListener('message', (ev) => {
   if (ev.origin !== location.origin || ev.source !== window.parent) return;
   const d = ev.data;
-  if (d && d.channel === 'dump-guys-rooms') { if (S.phase === 'netwait' && !G.net) renderRooms(d.rooms); return; }
+  if (d && d.channel === 'dump-guys-rooms') { if (S.phase === 'netwait' && !G.net) renderRooms(d.rooms, d.failed === true); return; }
+  if (d && d.channel === 'dump-guys-room-listed') { S.roomListed = d.ok === true; return; }
   if (!d || d.channel !== 'dump-guys-member') return;
   Member.name = String(d.name || '').trim().slice(0, 14);
   Member.avatar = safePic(d.avatar);
@@ -546,8 +547,9 @@ window.addEventListener('message', (ev) => {
 // ---- open rooms (listed by the Rarible Droid site; outside the site there is no list) ----
 function toSite(msg) { try { if (window.parent !== window && window.parent.location.origin === location.origin) { window.parent.postMessage(msg, location.origin); return true; } } catch (e) {} return false; }
 const askRooms = () => toSite({ channel: 'dump-guys-rooms-list' });
-function renderRooms(rooms) {
+function renderRooms(rooms, failed) {
   const box = $('openRooms'), list = $('openList');
+  if (failed) { S.roomsSig = 'failed'; box.hidden = false; list.textContent = ''; const d = document.createElement('div'); d.className = 'none'; d.textContent = 'The list of open rooms could not be loaded. You can still create a room or join with a code.'; list.appendChild(d); return; }
   const good = (Array.isArray(rooms) ? rooms : []).filter((r) => r && /^[A-Z0-9]{3,8}$/.test(String(r.code))).slice(0, 20);
   const sig = JSON.stringify(good.map((r) => [r.code, r.host, r.players]));
   if (!box.hidden && sig === S.roomsSig) return;   // unchanged: leave the buttons alone so a click is never lost
@@ -607,7 +609,7 @@ async function playOnline(opts = {}) {
   S.connecting = false;
   if (S.phase !== 'netwait') { net.leave(); return; }   // cancelled while connecting
   G.net = net; wireNet(net);
-  S.inShow = false; S.lobbyT = 9; S.lobbySig = '';
+  S.inShow = false; S.lobbyT = 9; S.lobbySig = ''; S.roomListed = undefined;
   S.phase = 'lobby'; netView('netLobby');
   if (opts.local && !opts.lobby && net.host) hostNewShow();   // automated tests skip the lobby
 }
@@ -643,7 +645,7 @@ function lobbyFrame(dt) {
   $('bNetStart').hidden = !host;
   const ob = $('bNetOpen'); ob.hidden = !host; ob.textContent = S.roomOpen === false ? 'Invite only' : 'Open to everyone'; ob.classList.toggle('on', S.roomOpen !== false);
   announceRoom();
-  $('lobbyMsg').textContent = host ? 'You are the host. Share the code, then start when everyone is in.'
+  $('lobbyMsg').textContent = host ? (S.roomOpen !== false && S.roomListed === false ? 'Your room could not be put on the open list (run /verify in Discord and reopen the site). Sharing the code still works.' : S.roomOpen !== false && S.roomListed ? 'You are the host. Your room is on the open list. Start when everyone is in.' : 'You are the host. Share the code, then start when everyone is in.')
     : S.lobbyLate ? 'A show is running. You are in for the next one.' : 'Waiting for the host to start the show…';
 }
 // Online field size: bots are most of the network traffic, so a small party gets a smaller field.
