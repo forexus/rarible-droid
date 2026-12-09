@@ -439,8 +439,10 @@ function showResults() {
 function reportResult(crowned, place, winner) {
   S.reported = true;
   const roundsPlayed = S.roundIdx + 1;
-  const points = crowned ? 100 : Math.min(60, roundsPlayed * 10 + Math.max(0, 20 - place));
-  const msg = { channel: 'dump-guys-run-end', source: 'dump-guys', type: 'show-result', run: S.runId, crowned, place, rounds: roundsPlayed, players: S.chars.length, winner: winner ? winner.name : null, points };
+  // an online show counts as multiplayer only if at least two people started it
+  const online = !!G.net && S.humansAtStart >= 2;
+  const points = crowned ? (online ? 1000 : 100) : Math.min(60, roundsPlayed * 10 + Math.max(0, 20 - place));
+  const msg = { channel: 'dump-guys-run-end', source: 'dump-guys', type: 'show-result', run: S.runId, crowned, place, rounds: roundsPlayed, players: S.chars.length, winner: winner ? winner.name : null, points, online };
   try {
     if (window.parent !== window) {
       let sameOrigin = false;
@@ -623,6 +625,7 @@ function netBuildShow(sh) {
   const bots = makeBots(sh.bots, S.rng);
   Profile.difficulty = keep;
   for (const b of bots) b.remote = !G.net.host;
+  S.humansAtStart = humans.length;
   S.chars = [...humans, ...bots]; S.alive = S.chars.slice();
   S.player = humans.find((c) => c.isPlayer) || humans[0]; G.player = S.player;
   S.roundIdx = 0; S.history = []; S.playerOut = false; S.spectate = null; S.reported = false; S.runId = Date.now();
@@ -851,6 +854,7 @@ function updateHUD(dt) {
   const L = S.level; if (!L) return;
   const h = L.hud();
   $('hCount').textContent = h.a; $('hCountL').textContent = h.aLabel;
+  const ns = $('netStat'); ns.hidden = !G.net; if (G.net && G.net.lag !== undefined) { const ms = Math.round(G.net.lag * 1000); ns.textContent = `NET ${ms >= 600 ? '600+' : ms} ms`; ns.className = ms > 300 ? 'bad' : ''; }
   const tl = L.type === 'final' || L.type === 'logic' ? null : L.timeLeft();
   const te = $('hTimer');
   if (tl === null) { te.textContent = L.type === 'logic' ? `${Math.min(L.cycle + 1, L.maxCycles)}/${L.maxCycles}` : fmt(L.elapsed); te.classList.remove('hot'); }
@@ -1058,7 +1062,7 @@ async function boot() {
   window.DumpGuys = { G, S, cam, simulate, newShow, startRound, beginCountdown, toMenu, Profile, renderer, fx, playOnline, forceRound: (type) => { S._force = type; startRound(); } };
   askMember();
   if (/[#&]r=/.test(location.hash)) playOnline();   // opened from an invite link: go straight to the room
-  if (urlMp === 'local') playOnline({ local: true, room: QS.get('room') || 'test', want: +(QS.get('want') || 2), lobby: QS.get('lobby') === '1' });
+  if (urlMp === 'local') playOnline({ local: true, room: QS.get('room') || 'test', want: +(QS.get('want') || 2), lobby: QS.get('lobby') === '1', lag: +(QS.get('lagms') || 0) });
 }
 // ?round=survival etc. forces the first round type (handy for testing)
 let urlRound = null, urlSegs = null, urlMp = null;

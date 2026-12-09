@@ -48,8 +48,8 @@ class PointGuardTest(unittest.TestCase):
 
     def test_dump_guys_keeps_paying(self) -> None:
         for _ in range(20):
-            self.assertIsNone(bot.client_point_gate("9", "earn", 20, "Dump Guys"))
-        self.assertIsNotNone(bot.client_point_gate("8", "earn", 21, "Dump Guys"))
+            self.assertIsNone(bot.client_point_gate("9", "earn", 100, "Dump Guys"))
+        self.assertIsNotNone(bot.client_point_gate("8", "earn", 101, "Dump Guys"))
 
     def test_abyss_keeps_paying(self) -> None:
         self.assertIsNotNone(bot.client_point_gate("1", "earn", 21, "The Abyss"))

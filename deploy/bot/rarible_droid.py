@@ -3081,7 +3081,7 @@ _CLAIM_MAX = {
     "Rariman": 20,
     "Volt Dodge": 20,
     "The Abyss": 20,
-    "Dump Guys": 20,
+    "Dump Guys": 100,  # an online win pays 1000, sent as ten claims of 100
     "R-Ari": 1000,
     "R-Snooker": 200,
     "R-Pool": 100,
@@ -3091,7 +3091,7 @@ _CLAIM_MAX = {
 # A run can never pay faster than this, so a faked score takes as long as a real one.
 RUN_RATES = {
     "R-Stack": 4, "Rariman": 4, "Volt Dodge": 4, "The Abyss": 4, "R-Ari": 4,
-    "Dump Guys": 2, "Pinball": 6, "R-Pool": 2, "R-Snooker": 3, "Solvable": 2,
+    "Dump Guys": 4, "Pinball": 6, "R-Pool": 2, "R-Snooker": 3, "Solvable": 2,
     "Klondike clear": 1, "FreeCell clear": 1.5, "TriPeaks clear": 2,
     "Bust-A-Bot": 6, "Orbit Rush": 6, "R-Snakes": 2, "Mint Rush+": 2, "R-Hunt": 2,
 }

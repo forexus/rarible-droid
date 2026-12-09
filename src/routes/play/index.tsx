@@ -29,7 +29,7 @@ const originals = [
   {
     href: "/play/dump-guys",
     title: "Dump Guys",
-    copy: "Race, survive and slam your way to the crown, solo or online with friends. 100 points for a win.",
+    copy: "Race, survive and slam your way to the crown, solo or online with friends. 1,000 points for an online win.",
     poster: "/games/dump-guys/assets/game-card.jpg?v=2",
     video: "/games/dump-guys/assets/Dump-Guys-promo.mp4?v=2",
     webm: "/games/dump-guys/assets/Dump-Guys-promo.webm?v=2",

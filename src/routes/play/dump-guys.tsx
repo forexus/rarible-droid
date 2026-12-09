@@ -7,8 +7,10 @@ import { useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/dump-guys")({ component: Page });
 
-const RUN_CAP = 100;
+const RUN_CAP = 100; // a solo show
+const RUN_CAP_ONLINE = 1000; // winning a show against other members
 const STEP = 20;
+const STEP_ONLINE = 100;
 
 function Game() {
   useGameRun("Dump Guys");
@@ -20,21 +22,24 @@ function Game() {
   const given = useRef(0);
 
   useEffect(() => {
-    function credit(data: { run?: unknown; points?: unknown }) {
+    function credit(data: { run?: unknown; points?: unknown; online?: unknown }) {
+      const online = data.online === true;
+      const cap = online ? RUN_CAP_ONLINE : RUN_CAP;
+      const step = online ? STEP_ONLINE : STEP;
       const nextRun = Number(data.run);
       if (Number.isFinite(nextRun) && nextRun !== run.current) {
         run.current = nextRun;
         given.current = 0;
       }
       const stated = Math.floor(Number(data.points));
-      const target = Math.min(RUN_CAP, Math.max(0, Number.isFinite(stated) ? stated : 0));
+      const target = Math.min(cap, Math.max(0, Number.isFinite(stated) ? stated : 0));
       if (target <= given.current || practiceRef.current) {
         given.current = Math.max(given.current, target);
         return;
       }
       let paid = 0;
       while (given.current < target) {
-        const delta = Math.min(STEP, target - given.current);
+        const delta = Math.min(step, target - given.current);
         const res = useFloor.getState().movePoints("me", delta, "Dump Guys", "earn");
         if (!res.ok) {
           if (res.note) toast(res.note);
@@ -87,7 +92,7 @@ function Page() {
       <p className="text-xs font-semibold uppercase tracking-widest text-volt">Rarible Originals</p>
       <h1 className="mt-1 font-wordmark text-4xl">Dump Guys</h1>
       <p className="mt-2 max-w-xl text-sm text-mute">
-        Twenty beans. Five knockout rounds across floating islands. One crown. Play solo or online with friends. Win the show for 100 points.
+        Twenty beans. Five knockout rounds across floating islands. One crown. Play solo or online with friends. Win a solo show for 100 points, or an online show for 1,000.
       </p>
       <NeedLink>
         <Game />
