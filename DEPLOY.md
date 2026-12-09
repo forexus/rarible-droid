@@ -127,6 +127,7 @@ The bot posts gacha pulls only, into `GACHA_CHANNEL_ID`. Marketplace sales stay 
 ## 7. Security settings
 
 - **Website environment:** set `BOT_API_TOKEN` (the same value as on Heroku) and `RARIBLE_API_KEY` in the site's settings. The site sends the token to the bot on every call.
+- **Duplicate-address rule:** off by default. Shared addresses (in-app browsers, mobile networks, households) are only written to the bot log as `shared address ...`. To let the bot pause the later accounts automatically again, run `heroku config:set DUPLICATE_IP_PAUSE=1`.
 - **Lock the bot to the website:** once the site has the token, run `heroku config:set BOT_REQUIRE_TOKEN=1`. The bot then refuses any `/v1` call that did not come through the website, so the duplicate-IP check cannot be dodged by calling Heroku directly.
 - **Wallets:** connecting a wallet now asks it to sign a free message (no transaction). Holder roles, gacha roles, OG roles, allowlists, and purchase rewards only use signed wallets. Members who saved a wallet before this change keep it unchanged: the first run of `security-hardening.sql` counts every wallet already saved as signed. Only new or changed wallets need a signature.
 - **Links:** `/verify` links still last 7 days. Staff pages need a link from the last 24 hours. `/signout` turns off every link a member was sent.

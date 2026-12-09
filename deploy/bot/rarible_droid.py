@@ -54,6 +54,11 @@ GACHA_PAGES = "https://gacha.collectorcrypt.com/api/getWinners"
 RARIBLE_KEY = os.environ.get("RARIBLE_API_KEY", "").strip()
 # Set to 1 once the website has BOT_API_TOKEN: every /v1 call must then carry it.
 REQUIRE_TOKEN = os.environ.get("BOT_REQUIRE_TOKEN", "").strip().lower() in {"1", "true", "yes"}
+# The duplicate-address rule only pauses accounts when this is set to 1. Off by default: in-app
+# browsers and mobile networks send many members through the same few proxy addresses, so a shared
+# address is not proof of a second account. With it off, matches are only written to the log.
+DUPLICATE_IP_PAUSE = os.environ.get("DUPLICATE_IP_PAUSE", "").strip() == "1"
+_dup_logged: set[str] = set()
 STAFF_LINK_MAX_AGE = 24 * 3600
 RPCS = {
     "ethereum": ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"],
@@ -4505,6 +4510,12 @@ async def note_visit(discord_id: str, ip: str) -> None:
                 _ip_table_ready = False
                 print(f"ip log unavailable, run deploy/supabase/ip-log.sql: {exc}")
     if len(seen) < 2 or len(seen) > 6:
+        return
+    if not DUPLICATE_IP_PAUSE:
+        note = f"{ip}|{','.join(seen)}"
+        if note not in _dup_logged:
+            _dup_logged.add(note)
+            print(f"shared address {ip}: {', '.join(seen)} (not paused; review in the IP log)")
         return
     for who in seen[1:]:
         await ban_duplicate(who, ip)

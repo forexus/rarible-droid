@@ -72,11 +72,17 @@ function first(value: string | null): string {
   return parse(ip) ? ip : "";
 }
 
-/** One address, or "" when none can be trusted. */
+/**
+ * One address for the visitor, or "" when none can be found.
+ *
+ * The site is served through an edge proxy, so x-real-ip and x-forwarded-for hold the proxy's
+ * address (a small pool shared by every visitor), not the visitor's. The edge puts the visitor's
+ * own address in cf-connecting-ip, so that header is read first, as it was originally.
+ */
 export function trustedClientIp(header: (name: string) => string | null): string {
+  const visitor = first(header("cf-connecting-ip"));
+  if (visitor && !isCloudflare(visitor)) return visitor;
   const seen = first(header("x-real-ip")) || first(header("x-vercel-forwarded-for")) || first(header("x-forwarded-for"));
-  const viaCloudflare = first(header("cf-connecting-ip"));
-  if (seen && viaCloudflare && isCloudflare(seen)) return viaCloudflare;
   if (seen && isCloudflare(seen)) return "";
   return seen;
 }
