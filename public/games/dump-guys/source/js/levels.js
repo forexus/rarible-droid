@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { G, RNG, clamp, lerp } from './util.js';
 import { World, Ball } from './physics.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { tileTex, stripeTex, hazardTex, conveyorTex, padTex, makeSlime, makeDecor, animateDecor, canvasTex, star, glowLine, neonMat } from './fx.js';
+import { tileTex, discTex, hexTex, stripeTex, hazardTex, conveyorTex, padTex, makeSlime, makeDecor, animateDecor, canvasTex, star, glowLine, neonMat } from './fx.js';
 import { model, kitMat, geo } from './assets.js';
 
 // ---------- material / mesh helpers ----------
@@ -152,10 +152,20 @@ class Level {
     else if (o.box) col = this.world.addBox(holder, o.box[0], o.box[1], o.box[2], o);
     return { mesh: holder, model: m, col };
   }
-  /** Round floor with proper panels on top. */
+  /** Material for the top of a round object: rings and spokes drawn to fit the circle (never square tiles). */
+  roundTop(color, R = 2) {
+    const c = color || this.theme.floor, big = R >= 8, k = 'round' + c + this.theme.line + big;
+    return matCache[k] || (matCache[k] = neonMat(discTex(c, this.theme.line, big), 1, 1));
+  }
+  /** Material for the top of a six-sided object. */
+  hexTop(color) {
+    const c = color || this.theme.floor, k = 'hextop' + c + this.theme.line;
+    return matCache[k] || (matCache[k] = neonMat(hexTex(c, this.theme.line), 1, 1));
+  }
+  /** Round floor. */
   disc(R, h, x, y, z, color, opts = {}) {
     const T = this.theme, c = color || T.floor;
-    const side = texMat(stripeTex(c, '#ffffff', 12), 6, 1), top = texMat(tileTex(c, T.line), Math.max(1, R / 2), Math.max(1, R / 2));
+    const side = texMat(stripeTex(c, '#ffffff', 12), Math.max(2, Math.round(R / 1.5)), 1), top = this.roundTop(c, R);
     return this.cyl(R, h, x, y, z, [side, top, top], { seg: 64, ...opts });
   }
   /** A meteor that drops on (x, z) after a warning ring. onHit(pos) runs when it lands. */
@@ -391,7 +401,7 @@ class RaceLevel extends Level {
       const cz = z + 9 + i * 15;
       const high = i === 1 && this.rng.chance(0.6);
       const p = this.pivot(0, y, cz);
-      this.cyl(1, high ? 2.6 : 1.4, 0, (high ? 1.3 : 0.7), 0, texMat(stripeTex('#111', '#fbf000', 4), 2, 1), { parent: p, dynamic: true, kind: 'bumper', force: 10 });
+      this.cyl(1, high ? 2.6 : 1.4, 0, (high ? 1.3 : 0.7), 0, [texMat(stripeTex('#111', '#fbf000', 4), 2, 1), this.roundTop('#fbf000'), this.roundTop('#fbf000')], { parent: p, dynamic: true, kind: 'bumper', force: 10 });
       const armY = high ? 1.25 : 0.55;
       const arm = this.box(17, 0.55, 0.55, 0, armY, 0, texMat(hazardTex(), 6, 1, { emissive: '#331a00' }), { parent: p, dynamic: true, kind: 'hazard', force: 14 });
       arm.col.data = { avoid: high ? 'high' : 'low' };
@@ -451,7 +461,7 @@ class RaceLevel extends Level {
         this.waypoints[this.waypoints.length - 1].track = p;
       } else if (kind === 'spin') {
         const p = this.pivot(x, ny - 1, cz);
-        this.cyl(d / 2 + 1, 2, 0, 0, 0, texMat(stripeTex(T.alt, '#ffffff', 6), 3, 1), { parent: p, dynamic: true });
+        this.cyl(d / 2 + 1, 2, 0, 0, 0, [texMat(stripeTex(T.alt, '#ffffff', 6), 3, 1), this.roundTop(T.alt), this.roundTop(T.alt)], { parent: p, dynamic: true });
         const sp = this.rng.range(0.8, 1.4) * (this.rng.chance(0.5) ? 1 : -1);
         this.anims.push((dt, t) => { p.rotation.y = t * sp; });
         this.addWaypoint(x, cz, 2, ny);
@@ -484,7 +494,7 @@ class RaceLevel extends Level {
       const R = 8.5;
       cz += R;
       const p = this.pivot(0, y - 1, cz);
-      this.cyl(R, 2, 0, 0, 0, texMat(stripeTex('#ffffff', T.alt, 8), 4, 1), { parent: p, dynamic: true });
+      this.cyl(R, 2, 0, 0, 0, [texMat(stripeTex('#ffffff', T.alt, 8), 4, 1), this.roundTop(T.alt, R), this.roundTop(T.alt, R)], { parent: p, dynamic: true });
       const sp = (0.35 + this.rng.range(0, 0.3)) * (i % 2 ? 1 : -1);
       for (let k = 0; k < 6; k++) {
         const a = (k / 6) * Math.PI * 2, r = k % 2 ? 5.5 : 3;
@@ -666,7 +676,7 @@ class RaceLevel extends Level {
         xs.push(c * 4 + (r % 2 ? 2 : 0) - 1);
         const hh = this.rng.range(0, 0.6);
         const col = this.rng.pick([T.alt, T.floor, '#ffffff']);
-        this.cyl(2.05, 3, c * 4 + (r % 2 ? 2 : 0) - 1, ny - 1.5 + hh * 0.3, cz, texMat(tileTex(col, T.line), 1, 1), { seg: 6 });
+        this.cyl(2.05, 3, c * 4 + (r % 2 ? 2 : 0) - 1, ny - 1.5 + hh * 0.3, cz, [texMat(stripeTex(col, '#ffffff', 6), 1, 1), this.hexTop(col), this.hexTop(col)], { seg: 6 });
       }
       this.addWaypoint(0, cz, 6, ny);
       this.waypoints[this.waypoints.length - 1].options = xs;
@@ -706,7 +716,7 @@ class RaceLevel extends Level {
       const R = 5.2; cz += R + 1.6;
       const p = this.pivot(0, y - 1, cz);
       const c = i % 2 ? T.alt : T.floor;
-      this.cyl(R, 2, 0, 0, 0, [texMat(stripeTex(c, '#ffffff', 8), 4, 1), texMat(tileTex(c, T.line), 3, 3), texMat(tileTex(c, T.line), 3, 3)], { parent: p, dynamic: true, seg: 40 });
+      this.cyl(R, 2, 0, 0, 0, [texMat(stripeTex(c, '#ffffff', 8), 4, 1), this.roundTop(c, R), this.roundTop(c, R)], { parent: p, dynamic: true, seg: 40 });
       const arm = this.box(R * 2 - 0.6, 0.5, 0.5, 0, 1.55, 0, texMat(hazardTex(), 5, 1), { parent: p, dynamic: true, kind: 'hazard', force: 12 });
       arm.col.data = { avoid: 'low' }; this.avoid.push(arm.col);
       const sp = this.rng.range(0.7, 1.1) * (i % 2 ? 1 : -1);
@@ -954,7 +964,7 @@ class HuntLevel extends Level {
     }
     // center spinner
     const p = this.pivot(0, 0, 0);
-    this.cyl(1.4, 1.2, 0, 0.6, 0, texMat(stripeTex('#111', '#fbf000', 4), 2, 1), { kind: 'bumper', force: 10 });
+    this.cyl(1.4, 1.2, 0, 0.6, 0, [texMat(stripeTex('#111', '#fbf000', 4), 2, 1), this.roundTop('#fbf000'), this.roundTop('#fbf000')], { kind: 'bumper', force: 10 });
     const arm = this.box(16, 0.5, 0.5, 0, 0.5, 0, texMat(hazardTex(), 6, 1), { parent: p, dynamic: true, kind: 'hazard', force: 12 });
     arm.col.data = { avoid: 'low' }; this.avoid.push(arm.col);
     this.anims.push((dt, t) => { p.rotation.y = t * 0.9; });
@@ -1345,7 +1355,7 @@ class KeysLevel extends Level {
     this.spots = [];
     for (let i = 0; i < 6; i++) {
       const a = (i / 6) * Math.PI * 2 + 0.3, r = 13, h = 2.2 + (i % 3) * 0.5, x = Math.cos(a) * r, z = Math.sin(a) * r;
-      const top = texMat(tileTex(T.alt, T.line), 1, 1);
+      const top = this.hexTop(T.alt);
       this.cyl(2.7, h, x, h / 2, z, [texMat(stripeTex(T.alt, '#ffffff', 6), 3, 1), top, top], { seg: 6 });
       this.prop('Pad', x - Math.cos(a) * 4.2, 0.15, z - Math.sin(a) * 4.2, { kind: 'bounce', force: 12 + (i % 3), cyl: [1.3, 0.3] });
       this.spots.push(new THREE.Vector3(x, h, z));
