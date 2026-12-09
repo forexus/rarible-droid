@@ -62,6 +62,43 @@ export function tileTex(base, line) {
     g.globalAlpha = 1;
   });
 }
+// Round tops. A cylinder cap maps the whole texture across the circle once, so the pattern is drawn
+// to fit a circle: a rim line, rings, and (on big arenas) spokes that split it into curved panels.
+export function discTex(base, line, big = false) {
+  const col = accentOf(base, line), S = big ? 1024 : 512;
+  return pair(`disc${col}${big}`, S, S, (g, w, h, em) => {
+    const c = w / 2, u = w / 512;
+    if (!em) { navyFill(g, w, h, col); }
+    g.globalAlpha = em ? 0.85 : 1;
+    const ring = (r, lw) => glowLine(g, col, lw * u, () => { g.beginPath(); g.arc(c, c, r * w, 0, Math.PI * 2); });
+    const spokes = (n, r0, r1, off = 0) => { for (let i = 0; i < n; i++) { const a = (i / n) * Math.PI * 2 + off; glowLine(g, col, 2.5 * u, () => { g.beginPath(); g.moveTo(c + Math.cos(a) * r0 * w, c + Math.sin(a) * r0 * w); g.lineTo(c + Math.cos(a) * r1 * w, c + Math.sin(a) * r1 * w); }); } };
+    if (big) {
+      ring(0.475, 3); ring(0.36, 2); ring(0.245, 2); ring(0.13, 2);
+      spokes(16, 0.36, 0.475); spokes(12, 0.245, 0.36, Math.PI / 12); spokes(8, 0.13, 0.245);
+      if (!em) { g.strokeStyle = 'rgba(0,0,0,0.4)'; g.lineWidth = 5 * u; for (const r of [0.47, 0.355, 0.24, 0.125]) { g.beginPath(); g.arc(c, c, r * w - 5 * u, 0, Math.PI * 2); g.stroke(); } }
+    } else {
+      ring(0.455, 5); ring(0.30, 3);
+      spokes(8, 0.335, 0.42, Math.PI / 8);
+      g.fillStyle = col; for (let i = 0; i < 8; i++) { const a = (i / 8) * Math.PI * 2; g.beginPath(); g.arc(c + Math.cos(a) * 0.378 * w, c + Math.sin(a) * 0.378 * w, 5 * u, 0, 6.3); g.fill(); }
+    }
+    glowLine(g, col, 4 * u, () => { g.beginPath(); g.moveTo(c - 22 * u, c); g.lineTo(c + 22 * u, c); g.moveTo(c, c - 22 * u); g.lineTo(c, c + 22 * u); });
+    g.globalAlpha = 1;
+  });
+}
+// Six-sided tops: a hexagonal inlay that follows the edges (a corner points along +u, like the cap's own corners).
+export function hexTex(base, line) {
+  const col = accentOf(base, line);
+  return pair(`hex${col}`, 256, 256, (g, w, h, em) => {
+    const c = w / 2;
+    if (!em) navyFill(g, w, h, col);
+    g.globalAlpha = em ? 0.85 : 1;
+    const hex = (r) => { g.beginPath(); for (let i = 0; i <= 6; i++) { const a = (i / 6) * Math.PI * 2; g.lineTo(c + Math.cos(a) * r, c + Math.sin(a) * r); } };
+    glowLine(g, col, 4, () => hex(w * 0.40));
+    g.fillStyle = col; for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2; g.beginPath(); g.arc(c + Math.cos(a) * w * 0.40, c + Math.sin(a) * w * 0.40, 5, 0, 6.3); g.fill(); }
+    glowLine(g, col, 4, () => { g.beginPath(); g.moveTo(c - 18, c); g.lineTo(c + 18, c); g.moveTo(c, c - 18); g.lineTo(c, c + 18); });
+    g.globalAlpha = 1;
+  });
+}
 export function stripeTex(a, b, n = 2, diag = false) {
   const col = accentOf(a, b);
   return pair(`stripe${col}${n}${diag}`, 256, 256, (g, w, h, em) => {
