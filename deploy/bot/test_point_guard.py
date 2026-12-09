@@ -19,32 +19,33 @@ class PointGuardTest(unittest.TestCase):
             self.assertIsNone(bot.client_point_gate("4", "earn", 10, "Pinball"))
 
     def test_rejects_invented_scores(self) -> None:
-        self.assertIsNone(bot.client_point_gate("1", "earn", 10000, "R-Stack"))
+        self.assertIsNotNone(bot.client_point_gate("1", "earn", 10000, "R-Stack"))
+        self.assertIsNone(bot.client_point_gate("1", "earn", 400, "R-Stack"))
         self.assertIsNotNone(bot.client_point_gate("1", "earn", 5000, "Daily Fortune wheel"))
         self.assertIsNotNone(bot.client_point_gate("1", "refund", 1000, "Raffle refund · x"))
 
     def test_r_stack_keeps_paying(self) -> None:
         for _ in range(30):
             self.assertIsNone(bot.client_point_gate("1", "earn", 20, "R-Stack"))
-        self.assertIsNone(bot.client_point_gate("1", "earn", 500, "R-Stack"))
+        self.assertIsNotNone(bot.client_point_gate("1", "earn", 500, "R-Stack"))
 
     def test_rariman_keeps_paying(self) -> None:
-        self.assertIsNone(bot.client_point_gate("1", "earn", 21, "Rariman"))
+        self.assertIsNotNone(bot.client_point_gate("1", "earn", 21, "Rariman"))
         for _ in range(30):
             self.assertIsNone(bot.client_point_gate("1", "earn", 20, "Rariman"))
 
     def test_volt_dodge_keeps_paying(self) -> None:
-        self.assertIsNone(bot.client_point_gate("1", "earn", 21, "Volt Dodge"))
+        self.assertIsNotNone(bot.client_point_gate("1", "earn", 21, "Volt Dodge"))
         for _ in range(30):
             self.assertIsNone(bot.client_point_gate("1", "earn", 20, "Volt Dodge"))
 
     def test_dump_guys_keeps_paying(self) -> None:
         for _ in range(20):
             self.assertIsNone(bot.client_point_gate("9", "earn", 20, "Dump Guys"))
-        self.assertIsNone(bot.client_point_gate("8", "earn", 21, "Dump Guys"))
+        self.assertIsNotNone(bot.client_point_gate("8", "earn", 21, "Dump Guys"))
 
     def test_abyss_keeps_paying(self) -> None:
-        self.assertIsNone(bot.client_point_gate("1", "earn", 21, "The Abyss"))
+        self.assertIsNotNone(bot.client_point_gate("1", "earn", 21, "The Abyss"))
         for _ in range(30):
             self.assertIsNone(bot.client_point_gate("1", "earn", 20, "The Abyss"))
 
@@ -52,10 +53,14 @@ class PointGuardTest(unittest.TestCase):
         for _ in range(40):
             self.assertIsNone(bot.client_point_gate("3", "earn", 1, "R-Ari"))
         self.assertIsNone(bot.client_point_gate("3", "earn", 80, "R-Ari"))
+        self.assertIsNotNone(bot.client_point_gate("3", "earn", 1001, "R-Ari"))
 
     def test_table_wins_pay(self) -> None:
         self.assertIsNone(bot.client_point_gate("5", "earn", 25, "R-Pool"))
         self.assertIsNone(bot.client_point_gate("5", "earn", 200, "R-Snooker"))
+        self.assertIsNotNone(bot.client_point_gate("5", "earn", 201, "R-Snooker"))
+        self.assertIsNotNone(bot.client_point_gate("5", "earn", 101, "R-Pool"))
+        self.assertIsNotNone(bot.client_point_gate("6", "earn", 26, "Solvable"))
         self.assertIsNone(bot.client_point_gate("6", "earn", 10, "Solvable"))
         self.assertIsNone(bot.client_point_gate("6", "earn", 25, "Solvable"))
         self.assertIsNotNone(bot.client_point_gate("5", "earn", 25, "Not a table"))
@@ -93,6 +98,28 @@ class PointGuardTest(unittest.TestCase):
             self.assertIsNone(bot.client_point_gate("9", "spend", -20, "Slots spin"))
             self.assertIsNone(bot.client_point_gate("9", "earn", 260, "Slots win"))
         self.assertIsNone(bot.client_point_gate("9", "earn", 20, "Rariman"))
+
+    def test_no_limit_on_how_often_valid_scores_pay(self) -> None:
+        for _ in range(500):
+            self.assertIsNone(bot.client_point_gate("7", "earn", 400, "R-Stack"))
+
+    def test_stake_games_cannot_bank_more_than_one_run(self) -> None:
+        self.assertIsNone(bot.client_point_gate("8", "spend", -10, "Orbit Rush"))
+        self.assertIsNotNone(bot.client_point_gate("8", "earn", 501, "Orbit Rush"))
+        self.assertIsNone(bot.client_point_gate("8", "earn", 500, "Orbit Rush"))
+        self.assertIsNone(bot.client_point_gate("8", "spend", -10, "R-Snakes"))
+        self.assertIsNotNone(bot.client_point_gate("8", "earn", 81, "R-Snakes"))
+
+    def test_slots_win_cannot_beat_the_top_prize(self) -> None:
+        self.assertIsNone(bot.client_point_gate("9", "spend", -20, "Slots spin"))
+        self.assertIsNotNone(bot.client_point_gate("9", "earn", 2241, "Slots win"))
+        self.assertIsNone(bot.client_point_gate("9", "earn", 2240, "Slots win"))
+
+    def test_tic_tac_toe_win_is_bounded_by_the_pot(self) -> None:
+        self.assertIsNone(bot.client_point_gate("10", "spend", -25, "Tic Tac Toe"))
+        self.assertIsNone(bot.client_point_gate("10", "spend", -25, "Tic Tac Toe"))
+        self.assertIsNotNone(bot.client_point_gate("10", "earn", 151, "Tic Tac Toe win"))
+        self.assertIsNone(bot.client_point_gate("10", "earn", 150, "Tic Tac Toe win"))
 
 
 if __name__ == "__main__":

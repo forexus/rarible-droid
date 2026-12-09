@@ -129,9 +129,10 @@ function OnboardPage() {
     connecting.current = true;
     setPending(w.id);
     try {
+      const discordId = useFloor.getState().members.find((member) => member.id === "me")?.discordId ?? "";
       const address = w.id === "walletconnect"
-        ? await (await import("@/lib/walletconnect")).connectWithWalletConnect()
-        : await connectWallet(w);
+        ? await (await import("@/lib/walletconnect")).connectWithWalletConnect(discordId)
+        : await connectWallet(w, discordId);
       if (w.chain === "evm") {
         setEvm(address);
         setEvmPreview(false);

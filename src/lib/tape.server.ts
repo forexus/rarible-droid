@@ -4,8 +4,6 @@ import type { TapeCard, TapePayload } from "./tape";
 const GACHA = "https://gacha.collectorcrypt.com/api/getAllWinners?slug=rare";
 const SALES = "https://api.rarible.org/v0.1/activities/search";
 const ITEMS = "https://api.rarible.org/v0.1/items/";
-/** Server-only. A pasted admin key or RARIBLE_API_KEY still overrides this. */
-const RARIBLE_KEY = "a90fa8a9-5255-4507-9205-5b01b00055a6";
 
 type Json = Record<string, unknown>;
 
@@ -385,7 +383,8 @@ function recentMix(pulled: TapeCard[], sold: TapeCard[], rwa: TapeCard[]): TapeC
 }
 
 async function fetchFloorTape(clientKey: string): Promise<TapePayload> {
-  const key = env("RARIBLE_API_KEY") || clientKey || RARIBLE_KEY;
+  // Server-only. Set RARIBLE_API_KEY in the site settings; a pasted admin key also works.
+  const key = env("RARIBLE_API_KEY") || clientKey || "";
   const [gacha, sales, rwa] = await Promise.all([
     gachaCards().catch(() => null),
     key

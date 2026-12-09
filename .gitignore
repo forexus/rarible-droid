@@ -12,3 +12,4 @@ __pycache__/
 *.pyc
 .project_id
 .DS_Store
+deploy/bot/local-store.json

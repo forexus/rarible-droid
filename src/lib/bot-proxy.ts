@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 import { getRequest } from "@tanstack/react-start/server";
+import * as clientIpTools from "./client-ip";
 
 export type BotReply = { ok: boolean; status: number; json: string };
 
@@ -7,9 +8,8 @@ function clientAddress(): string {
   try {
     const headers = getRequest()?.headers;
     if (!headers) return "";
-    return [headers.get("cf-connecting-ip"), headers.get("x-real-ip"), headers.get("x-forwarded-for")]
-      .filter((value): value is string => !!value)
-      .join(",");
+    const { trustedClientIp } = clientIpTools;
+    return trustedClientIp((name) => headers.get(name));
   } catch {
     return "";
   }

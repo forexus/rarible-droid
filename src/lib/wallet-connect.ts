@@ -1,4 +1,5 @@
 import { isEvmAddress, isSolAddress } from "./wallets.ts";
+import { bytesBase64, proofMessage, rememberProof, utf8Hex } from "./wallet-proof.ts";
 
 export type Chain = "evm" | "solana";
 
@@ -21,8 +22,8 @@ export const WALLETS: { id: string; name: string; chain: Chain }[] = [
   { id: "backpack", name: "Backpack", chain: "solana" },
 ];
 
-type EthProvider = {
-  request: (args: { method: string }) => Promise<string[]>;
+export type EthProvider = {
+  request: (args: { method: string; params?: unknown[] }) => Promise<unknown>;
   isZerion?: boolean;
   isMetaMask?: boolean;
   isPhantom?: boolean;
@@ -34,7 +35,10 @@ type EthProvider = {
   isOKExWallet?: boolean;
   providers?: EthProvider[];
 };
-type SolProvider = { connect: () => Promise<{ publicKey: { toString: () => string } }> };
+type SolProvider = {
+  connect: () => Promise<{ publicKey: { toString: () => string } }>;
+  signMessage?: (message: Uint8Array, display?: "utf8" | "hex") => Promise<{ signature: Uint8Array } | Uint8Array>;
+};
 
 const EVM_RDNS: Record<string, string> = {
   metamask: "io.metamask",
@@ -62,11 +66,12 @@ type StandardAccount = {
 type StandardConnect = {
   connect: (input?: { silent?: boolean }) => Promise<{ accounts?: readonly StandardAccount[] }>;
 };
+type StandardSignMessage = (input: { account: StandardAccount; message: Uint8Array }) => Promise<readonly { signature: Uint8Array }[]>;
 type StandardWallet = {
   name?: string;
   chains?: readonly string[];
   accounts?: readonly StandardAccount[];
-  features?: Record<string, { connect?: StandardConnect["connect"] } | undefined>;
+  features?: Record<string, { connect?: StandardConnect["connect"]; signMessage?: StandardSignMessage } | undefined>;
 };
 
 const standardWallets: StandardWallet[] = [];
@@ -280,7 +285,7 @@ function legacySol(kind: "zerion" | "metamask" | "ronin" | "okx"): SolProvider |
   return list.find((provider) => provider.isMetaMask && !provider.isPhantom);
 }
 
-async function connectNamedSolana(kind: "zerion" | "metamask" | "ronin" | "okx"): Promise<string> {
+async function connectNamedSolana(kind: "zerion" | "metamask" | "ronin" | "okx", discordId: string): Promise<string> {
   requestStandard();
   const wallet = pickStandard(kind);
   if (wallet) {
@@ -290,16 +295,40 @@ async function connectNamedSolana(kind: "zerion" | "metamask" | "ronin" | "okx")
       const result = await connectFeature();
       if (result?.accounts?.length) accounts = [...result.accounts];
     }
-    const address = accounts.map(accountSol).find(Boolean);
-    if (address) return address;
-    throw new Error("no account");
+    const account = accounts.find((item) => accountSol(item));
+    const address = account ? accountSol(account) : "";
+    if (!account || !address) throw new Error("no account");
+    const sign = wallet.features?.["solana:signMessage"]?.signMessage;
+    if (sign && discordId) {
+      const message = proofMessage("solana", address, discordId);
+      const [signed] = await sign({ account, message: new TextEncoder().encode(message) });
+      if (signed?.signature) rememberProof("solana", address, { message, signature: bytesBase64(signed.signature) });
+    }
+    return address;
   }
   const legacy = legacySol(kind);
   if (!legacy) throw new Error("missing");
   const res = await legacy.connect();
   const address = res.publicKey.toString();
   if (!isSolAddress(address)) throw new Error("no account");
+  await proveLegacySol(legacy, address, discordId);
   return address;
+}
+
+async function proveLegacySol(provider: SolProvider, address: string, discordId: string) {
+  if (!provider.signMessage || !discordId) return;
+  const message = proofMessage("solana", address, discordId);
+  const signed = await provider.signMessage(new TextEncoder().encode(message), "utf8");
+  const bytes = signed instanceof Uint8Array ? signed : signed?.signature;
+  if (bytes instanceof Uint8Array) rememberProof("solana", address, { message, signature: bytesBase64(bytes) });
+}
+
+/** Ask an EVM wallet to sign the ownership message. Free; no transaction. */
+export async function proveEvm(provider: EthProvider, address: string, discordId: string) {
+  if (!discordId) return;
+  const message = proofMessage("evm", address, discordId);
+  const signature = await provider.request({ method: "personal_sign", params: [utf8Hex(message), address] });
+  if (typeof signature === "string" && /^0x[0-9a-fA-F]{130}$/.test(signature)) rememberProof("evm", address, { message, signature });
 }
 
 
@@ -319,21 +348,28 @@ export function hasWalletProvider(wallet: WalletOption): boolean {
   return Boolean(solProvider(wallet.id));
 }
 
-export async function connectWallet(wallet: WalletOption): Promise<string> {
+/**
+ * Connect a wallet, then ask it to sign the ownership message for this Discord
+ * account. Declining the signature cancels the connection.
+ */
+export async function connectWallet(wallet: WalletOption, discordId = ""): Promise<string> {
   if (wallet.id.endsWith("-sol")) {
-    return connectNamedSolana(wallet.id.replace("-sol", "") as "zerion" | "metamask" | "ronin" | "okx");
+    return connectNamedSolana(wallet.id.replace("-sol", "") as "zerion" | "metamask" | "ronin" | "okx", discordId);
   }
   if (wallet.chain === "evm") {
     const provider = evmProvider(wallet.id);
     if (!provider) throw new Error("missing");
-    const accounts = await provider.request({ method: "eth_requestAccounts" });
-    if (!accounts[0] || !isEvmAddress(accounts[0])) throw new Error("no account");
-    return accounts[0];
+    const accounts = (await provider.request({ method: "eth_requestAccounts" })) as string[];
+    const address = Array.isArray(accounts) ? accounts[0] : undefined;
+    if (!address || !isEvmAddress(address)) throw new Error("no account");
+    await proveEvm(provider, address, discordId);
+    return address;
   }
   const provider = solProvider(wallet.id);
   if (!provider) throw new Error("missing");
   const result = await provider.connect();
   const address = result.publicKey.toString();
   if (!isSolAddress(address)) throw new Error("no account");
+  await proveLegacySol(provider, address, discordId);
   return address;
 }

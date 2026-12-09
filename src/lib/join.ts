@@ -1,5 +1,6 @@
 import { askBot } from "./bot-proxy";
 import { useFloor } from "./store";
+import { proofBody } from "./wallet-proof";
 
 export async function pushJoin(input: { evm: string; sol: string; country: string; name: string; discordId: string }): Promise<{ error: string | null; warning: string }> {
   const { verifyT, verifyS } = useFloor.getState();
@@ -12,6 +13,7 @@ export async function pushJoin(input: { evm: string; sol: string; country: strin
         country: input.country,
         t: verifyT,
         s: verifyS,
+        ...proofBody(input.evm, input.sol),
   });
   if (!res) return { error: "The bot did not save this account.", warning: "" };
   if (!res.ok) return { error: text(res.body.error) || "The bot did not save this account.", warning: "" };
