@@ -52,6 +52,12 @@ function Game() {
       const data = event.data;
       if (!data || typeof data !== "object") return;
       if (data.channel === "dump-guys-run-end") credit(data);
+      // The game asks who is playing, so its online lobby can show the member's name and picture.
+      if (data.channel === "dump-guys-hello") {
+        const me = useFloor.getState().members.find((m) => m.id === "me");
+        const avatar = me?.avatarUrl && me.avatarUrl.startsWith("https://") ? me.avatarUrl : "";
+        frameWindow.postMessage({ channel: "dump-guys-member", name: me?.name ?? "", avatar }, window.location.origin);
+      }
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);

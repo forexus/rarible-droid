@@ -11,7 +11,7 @@ import { Audio } from './audio.js';
 import { Effects, makeSky, makeDecor, animateDecor, stripeTex, tileTex, neonMat, makeSlime } from './fx.js';
 import { Char, HATS, PATTERNS, SPECIALS } from './character.js';
 import { loadAssets, model, kitMat } from './assets.js';
-import { connectNet } from './net.js';
+import { connectNet, MAX_PLAYERS } from './net.js';
 import { buildLevel, ROUND_INFO, TEAM_COLORS } from './levels.js';
 import { updateBot, resetBrain } from './ai.js';
 import { World } from './physics.js';
@@ -528,32 +528,94 @@ function toMenu() {
 }
 
 // ---------------- online play (Playroom) ----------------
-const myLook = () => ({ name: Profile.name, color: Profile.color, accent: Profile.accent, pattern: Profile.pattern, hat: Profile.hat, special: Profile.special });
-async function playOnline(opts = {}) {
+// On the Rarible Droid site the page around the game tells it who is playing (name and profile picture).
+const Member = { name: '', avatar: '' };
+const safePic = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>]{4,300}$/.test(u) ? u : '');
+window.addEventListener('message', (ev) => {
+  if (ev.origin !== location.origin || ev.source !== window.parent) return;
+  const d = ev.data;
+  if (!d || d.channel !== 'dump-guys-member') return;
+  Member.name = String(d.name || '').trim().slice(0, 14);
+  Member.avatar = safePic(d.avatar);
+  if (G.net && G.net.tr) G.net.tr.setMine('look', myLook(), true);
+});
+function askMember() { try { if (window.parent !== window && window.parent.location.origin === location.origin) window.parent.postMessage({ channel: 'dump-guys-hello' }, location.origin); } catch (e) {} }
+const myLook = () => ({ pic: Member.avatar, name: Member.name || Profile.name, color: Profile.color, accent: Profile.accent, pattern: Profile.pattern, hat: Profile.hat, special: Profile.special });
+const netView = (which) => { for (const k of ['netChoose', 'netBusy', 'netLobby']) $(k).hidden = k !== which; };
+/** Menu button: choose between making a room and joining one. */
+function openOnline() {
   if (G.net) return;
+  show('menu', false); netView('netChoose'); show('netwait'); S.phase = 'netwait';
+}
+async function playOnline(opts = {}) {
+  if (G.net || S.connecting) return;
+  askMember();
   audio.unlock();
   show('menu', false);
-  $('netMsg').textContent = 'Opening the lobby…'; show('netwait');
-  try { G.net = await connectNet(myLook(), opts); }
-  catch (e) { console.error(e); G.net = null; show('netwait', false); show('menu'); G.toast('Could not open the lobby'); return; }
-  wireNet(G.net);
-  S.phase = 'netwait';
-  $('netMsg').textContent = 'Waiting for the host to start the show…';
-  if (G.net.host) hostNewShow();
+  $('netMsg').textContent = opts.code ? 'Joining room ' + opts.code + '…' : 'Opening the lobby…'; netView('netBusy'); show('netwait');
+  S.phase = 'netwait'; S.connecting = true;
+  let net = null;
+  try { net = await connectNet(myLook(), opts); }
+  catch (e) {
+    console.error(e); S.connecting = false;
+    const full = /ROOM_LIMIT/.test(String(e && e.message));
+    netView('netChoose'); G.toast(full ? 'That room is full' : 'Could not open the lobby');
+    return;
+  }
+  S.connecting = false;
+  if (S.phase !== 'netwait') { net.leave(); return; }   // cancelled while connecting
+  G.net = net; wireNet(net);
+  S.inShow = false; S.lobbyT = 9; S.lobbySig = '';
+  S.phase = 'lobby'; netView('netLobby');
+  if (opts.local && !opts.lobby && net.host) hostNewShow();   // automated tests skip the lobby
+}
+function inviteLink() {
+  const code = G.net.tr.roomCode();
+  let base = location.href.split('#')[0];
+  // on the Rarible Droid site the game sits in a frame: invite people to the site page, so points still count
+  try { if (window.parent !== window && window.parent.location.origin === location.origin) base = window.parent.location.href.split('#')[0]; } catch (e) {}
+  return base + '#r=R' + code;
+}
+/** Redraw the lobby a few times a second: who is here, who is host, what happens next. */
+function lobbyFrame(dt) {
+  S.lobbyT += dt; if (S.lobbyT < 0.4) return; S.lobbyT = 0;
+  const net = G.net, looks = net.looks(), ids = net.tr.ids(), host = net.host;
+  $('lobbyCode').textContent = net.tr.roomCode() || '----';
+  const size = Math.max(ids.length, Math.min(Profile.players, MAX_PLAYERS));
+  $('lobbyCount').textContent = `PLAYERS ${ids.length} / ${MAX_PLAYERS}`;
+  const sig = JSON.stringify([ids.map((id) => [id, (looks[id] || {}).name, (looks[id] || {}).pic, (looks[id] || {}).color]), size]);
+  const list = $('lobbyList');
+  if (sig !== S.lobbySig) { S.lobbySig = sig; list.textContent = '';
+  for (const id of ids) {
+    const lk = looks[id] || {};
+    const d = document.createElement('div'); d.className = 'pl q' + (id === net.me ? ' me' : '');
+    const pic = safePic(lk.pic);
+    let dot;
+    if (pic) { dot = document.createElement('img'); dot.className = 'pfp'; dot.alt = ''; dot.referrerPolicy = 'no-referrer'; dot.src = pic; dot.style.borderColor = lk.color || '#38e8ff'; }
+    else { dot = document.createElement('span'); dot.className = 'dot'; dot.style.background = lk.color || '#38e8ff'; dot.style.color = lk.color || '#38e8ff'; }
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = String(lk.name || lk.prName || 'Player').slice(0, 14);
+    d.append(dot, nm); list.appendChild(d);
+  }
+  if (size > ids.length) { const d = document.createElement('div'); d.className = 'pl bot'; d.textContent = `+ ${size - ids.length} bots`; list.appendChild(d); }
+  }
+  $('bNetStart').hidden = !host;
+  $('lobbyMsg').textContent = host ? 'You are the host. Share the code, then start when everyone is in.'
+    : S.lobbyLate ? 'A show is running. You are in for the next one.' : 'Waiting for the host to start the show…';
 }
 function hostNewShow() {
   const ids = G.net.tr.ids();
-  const total = Math.max(ids.length, Math.min(Profile.players, 20));
+  const total = Math.max(ids.length, Math.min(Profile.players, MAX_PLAYERS));
   netBuildShow(G.net.publish('show', { seed: (Math.random() * 1e9) | 0, ids, bots: total - ids.length, diff: Profile.difficulty }));
   hostPlanRound();
 }
 function netBuildShow(sh) {
+  S.inShow = true;
   clearLevel();
   S.rng = new RNG(sh.seed);
   const looks = G.net.looks();
   const humans = sh.ids.map((id) => {
     const lk = looks[id] || {}, mine = id === G.net.me;
-    const c = new Char({ name: String(lk.prName || lk.name || 'Player').slice(0, 14), color: lk.color || '#38e8ff', accent: lk.accent || '#ffffff', pattern: lk.pattern, hat: lk.hat, special: lk.special, isPlayer: mine, remote: !mine });
+    const c = new Char({ name: String(lk.name || lk.prName || 'Player').slice(0, 14), color: lk.color || '#38e8ff', accent: lk.accent || '#ffffff', pattern: lk.pattern, hat: lk.hat, special: lk.special, isPlayer: mine, remote: !mine });
     c.netId = 'p:' + id; c.ownerId = id;
     return c;
   });
@@ -584,14 +646,16 @@ function netBeginRound(r) {
 }
 function netFrame(dt) {
   const net = G.net;
+  if (S.phase === 'lobby') lobbyFrame(dt);
   while (net.quit.length) {
     const c = net.char('p:' + net.quit.shift());
     if (c && !c.out) { if (S.level && !c.finished) S.level.eliminate(c); c.out = true; feed(`${c.name} left`, 'e'); }
   }
   if (!net.host) {
-    const sh = net.fresh('show'); if (sh) netBuildShow(sh);
-    const r = net.fresh('round'); if (r && S.chars.length) netBeginRound(r);
-    const res = net.fresh('result'); if (res && S.net && res.idx === S.net.round.idx && S.phase === 'play') endRound(res.q);
+    const sh = net.fresh('show');
+    if (sh) { if (sh.ids.includes(net.me)) { S.lobbyLate = false; netBuildShow(sh); } else if (!S.inShow) S.lobbyLate = true; }   // joined mid-show: wait in the lobby
+    const r = net.fresh('round'); if (r && S.inShow) netBeginRound(r);
+    const res = net.fresh('result'); if (res && S.inShow && S.net && res.idx === S.net.round.idx && S.phase === 'play') endRound(res.q);
   }
   const R = S.net && S.net.round;
   if (R && S.level) {
@@ -836,7 +900,13 @@ $('bPSettings').onclick = () => { show('settings'); };
 // ---------------- menus ----------------
 function openPanel(id) { audio.unlock(); audio.play('ui'); show(id); }
 $('bPlay').onclick = () => { audio.play('ui'); newShow(); };
-$('bOnline').onclick = () => { audio.play('ui'); playOnline(); };
+$('bOnline').onclick = () => { audio.play('ui'); openOnline(); };
+$('bNetCreate').onclick = () => { audio.play('ui'); playOnline(); };
+$('bNetJoin').onclick = () => { const code = $('netCode').value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '').replace(/^R(?=.{4,}$)/, ''); if (!code) { G.toast('Type the room code'); return; } audio.play('ui'); playOnline({ code }); };
+$('netCode').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') $('bNetJoin').click(); });
+$('bNetBack').onclick = $('bNetCancel').onclick = () => { audio.play('ui'); toMenu(); };
+$('bNetStart').onclick = () => { if (G.net && G.net.host && S.phase === 'lobby') { audio.play('ui'); hostNewShow(); } };
+$('bNetCopy').onclick = async () => { const link = inviteLink(); try { await navigator.clipboard.writeText(link); G.toast('Invite link copied'); } catch (e) { window.prompt('Copy this invite link', link); } };
 $('bCustom').onclick = () => { openPanel('custom'); buildCustomizer(); };
 $('bHow').onclick = () => openPanel('how');
 $('bSettings').onclick = () => { openPanel('settings'); buildSettings(); };
@@ -986,8 +1056,9 @@ async function boot() {
   window.addEventListener('pointerdown', startMusic); window.addEventListener('keydown', startMusic);
   // debug / automation hooks
   window.DumpGuys = { G, S, cam, simulate, newShow, startRound, beginCountdown, toMenu, Profile, renderer, fx, playOnline, forceRound: (type) => { S._force = type; startRound(); } };
+  askMember();
   if (/[#&]r=/.test(location.hash)) playOnline();   // opened from an invite link: go straight to the room
-  if (urlMp === 'local') playOnline({ local: true, room: QS.get('room') || 'test', want: +(QS.get('want') || 2) });
+  if (urlMp === 'local') playOnline({ local: true, room: QS.get('room') || 'test', want: +(QS.get('want') || 2), lobby: QS.get('lobby') === '1' });
 }
 // ?round=survival etc. forces the first round type (handy for testing)
 let urlRound = null, urlSegs = null, urlMp = null;

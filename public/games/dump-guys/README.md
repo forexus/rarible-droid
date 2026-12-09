@@ -56,13 +56,14 @@ Once you qualify or get eliminated, the round auto fast-forwards at 6× (tap the
 Each bot has a skill rating (Settings → easy / normal / hard). They follow course waypoints, time jumps over sweepers, dive under high bars, wait out pendulums, jump-dive gaps, mantle ledges, pick doors and remember which were fake, chase and flee in Tail Chase, memorize tiles (imperfectly) in Pattern Panic, play attacker/defender roles in Ball Brawl, pick safe tiles in the final, grab pickups, and occasionally grief you.
 
 ## Online play (Playroom Kit)
-**Play online** opens a Playroom lobby (game ID in `source/js/net.js`). Up to 12 people per room; empty places are filled with bots.
+**Play online** opens the game's own lobby (room code, invite link, player list with Rarible Droid names and pictures); Playroom Kit carries the connection with its built-in lobby switched off (game ID in `source/js/net.js`). Up to 30 people per room; empty places up to the "players per show" setting are filled with bots.
 - Each player simulates their own bean and sends its position about 15 times a second.
 - The host simulates the bots, picks the rounds and rules on finishing places, keys, tails and results.
 - Obstacles are a pure function of a shared seed and a shared clock, so everyone sees the same course.
 - Ball Brawl (team round) is left out online.
 - `playroom.js` (the Playroom library) is only downloaded when someone presses Play online.
-- Invite link on the site: `/play/dump-guys#r=ROOMCODE`.
+- Invite link on the site: `/play/dump-guys#r=R<CODE>` (the lobby has a copy button), or type the code under Play online.
+- CSS animation names are prefixed `dg-` because Playroom's script adds its own global styles (its `slideIn` used to shift the results table).
 - Local test without Playroom servers: open two tabs on `index.html?mp=local&room=test&want=2`.
 
 ## Tech

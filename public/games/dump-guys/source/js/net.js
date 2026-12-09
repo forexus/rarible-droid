@@ -13,7 +13,7 @@ import * as THREE from 'three';
 import { G } from './util.js';
 
 export const GAME_ID = 'kxjdVb3SD7PxwS6P5JPi';
-const MAX_PLAYERS = 12;
+export const MAX_PLAYERS = 30;   // the largest show the game offers
 const SEND_MS = 66;
 const STATES = ['normal', 'dive', 'getup', 'stun', 'mantle', 'slam', 'dash'];
 const r2 = (n) => Math.round(n * 100) / 100;
@@ -26,7 +26,7 @@ function loadScript(src) {
 }
 
 // ---------------- Playroom transport ----------------
-async function playroomTransport(onPlayers) {
+async function playroomTransport(onPlayers, code) {
   if (!window.Playroom) await loadScript(new URL('./playroom.js', location.href).href);
   const PR = window.Playroom;
   const players = new Map();
@@ -35,8 +35,11 @@ async function playroomTransport(onPlayers) {
     players.set(p.id, p); onPlayers();
     p.onQuit(() => { players.delete(p.id); onPlayers(p.id); });
   });
-  // Shows Playroom's own lobby (room code, invite link, names) and resolves when the host presses Launch.
-  await PR.insertCoin({ gameId: GAME_ID, maxPlayersPerRoom: MAX_PLAYERS, reconnectGracePeriod: 8000 });
+  // skipLobby: the game draws its own lobby (main.js), so Playroom only carries the connection.
+  // With no code given, Playroom joins the room named in the page address (#r=R<code>) or opens a new one.
+  const init = { gameId: GAME_ID, skipLobby: true, maxPlayersPerRoom: MAX_PLAYERS, reconnectGracePeriod: 8000 };
+  if (code) init.roomCode = code;
+  await PR.insertCoin(init);
   PR.RPC.register('e', async (data, sender) => { onEvent(data, sender && sender.id); });
   PR.RPC.register('h', async (data, sender) => { if (PR.isHost()) onHostMsg(data, sender && sender.id); });
   return {
@@ -103,7 +106,7 @@ export class Net {
 
   async connect(look, opts = {}) {
     const changed = (goneId) => { if (goneId) this.quit.push(goneId); };
-    this.tr = opts.local ? await localTransport(changed, opts.room || 'test', opts.want || 2) : await playroomTransport(changed);
+    this.tr = opts.local ? await localTransport(changed, opts.room || 'test', opts.want || 2) : await playroomTransport(changed, opts.code);
     this.tr.setMine('look', look, true);
     this.tr.onEvent((d) => this.receive(d));
     this.tr.onHostMsg((d, from) => this.hostReceive(d, from));
