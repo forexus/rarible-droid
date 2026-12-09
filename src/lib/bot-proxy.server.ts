@@ -60,5 +60,12 @@ export async function forwardBot(input: { method: "GET" | "POST"; path: string; 
   }).catch(() => null);
   if (!res) return { ok: false, status: 0, body: { error: "The bot did not answer." } };
   const parsed = (await res.json().catch(() => null)) as Record<string, unknown> | null;
-  return { ok: res.ok, status: res.status, body: parsed && typeof parsed === "object" ? parsed : {} };
+  const body = parsed && typeof parsed === "object" ? parsed : {};
+  if (res.status === 401 && body.error === "unauthorized") {
+    // The bot's lock (BOT_REQUIRE_TOKEN) refused this call. Say which side is wrong.
+    body.error = token
+      ? "The bot rejected this website's BOT_API_TOKEN. The website and Heroku values do not match."
+      : "This website cannot see BOT_API_TOKEN. Add it to the published app's secrets, then publish again.";
+  }
+  return { ok: res.ok, status: res.status, body };
 }
