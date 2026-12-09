@@ -564,6 +564,27 @@ export async function startRun(game: RunGame) {
   await askBot("POST", "/v1/runs/start", { ...whoBody(who), game }).catch(() => null);
 }
 
+export type OpenRoom = { code: string; host: string; players: number; max: number };
+
+/** Dump Guys: the multiplayer rooms that are open to everyone right now. */
+export async function dumpGuysRooms(): Promise<OpenRoom[]> {
+  const who = signer();
+  if (!who) return [];
+  const res = await askBot("POST", "/v1/dg/rooms/list", whoBody(who)).catch(() => null);
+  const rows = res && res.ok && Array.isArray(res.body.rooms) ? (res.body.rooms as unknown[]) : [];
+  return rows
+    .map((row) => (row && typeof row === "object" ? (row as Record<string, unknown>) : {}))
+    .map((row) => ({ code: text(row.code), host: text(row.host), players: Number(row.players) || 1, max: Number(row.max) || 30 }))
+    .filter((room) => /^[A-Z0-9]{3,8}$/.test(room.code));
+}
+
+/** Dump Guys: announce the room this member hosts as open, or withdraw it. */
+export async function dumpGuysRoomSet(code: string, players: number, open: boolean) {
+  const who = signer();
+  if (!who) return;
+  await askBot("POST", "/v1/dg/rooms/set", { ...whoBody(who), code, players, open }).catch(() => null);
+}
+
 /** Open a run when a game page is shown, and again when the player comes back to the tab. */
 export function useGameRun(game: RunGame) {
   useEffect(() => {

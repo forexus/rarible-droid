@@ -67,6 +67,7 @@ Each bot has a skill rating (Settings → easy / normal / hard). They follow cou
 - `playroom.js` (the Playroom library) is only downloaded when someone presses Play online.
 - Invite link on the site: `/play/dump-guys#r=R<CODE>` (the lobby has a copy button), or type the code under Play online.
 - CSS animation names are prefixed `dg-` because Playroom's script adds its own global styles (its `slideIn` used to shift the results table).
+- Open rooms: a host can leave the room "Open to everyone" (default) or switch to "Invite only". Open rooms waiting in the lobby are listed under Play online with a Join button. The list lives in the bot (`/v1/dg/rooms/list`, `/v1/dg/rooms/set`, in memory, entries expire after 40 s) and is reached through the play page, so it only appears on the site.
 - Local test without Playroom servers: open two tabs on `index.html?mp=local&room=test&want=2`.
 
 ## Tech

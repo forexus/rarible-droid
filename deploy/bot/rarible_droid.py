@@ -3307,6 +3307,77 @@ async def http_run_start(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "game": game})
 
 
+# ---- Dump Guys: open multiplayer rooms -------------------------------------------------
+# A host who leaves the room "open to everyone" re-announces it every few seconds; an entry that is
+# not refreshed disappears by itself. Kept in memory only: it is a waiting list, not a record.
+DG_ROOM_TTL = 40.0
+DG_ROOM_MAX = 30
+_dg_rooms: dict[str, dict] = {}
+_DG_CODE = re.compile(r"^[A-Z0-9]{3,8}$")
+
+
+def dg_room_set(host_id: str, code: str, players: int, name: str, is_open: bool, now: float | None = None) -> bool:
+    """Announce (or withdraw) the room this member hosts. One room per member."""
+    now = time.time() if now is None else now
+    if not is_open:
+        _dg_rooms.pop(host_id, None)
+        return True
+    code = str(code or "").strip().upper()
+    if not _DG_CODE.match(code):
+        return False
+    clean = re.sub(r"[^\w .\-]", "", str(name or ""))[:14].strip() or "Player"
+    _dg_rooms[host_id] = {"code": code, "players": max(1, min(DG_ROOM_MAX, int(players or 1))), "host": clean, "seen": now}
+    return True
+
+
+def dg_room_list(now: float | None = None) -> list[dict]:
+    now = time.time() if now is None else now
+    for key in [key for key, room in _dg_rooms.items() if now - room["seen"] > DG_ROOM_TTL]:
+        _dg_rooms.pop(key, None)
+    seen_codes: set[str] = set()
+    rooms = []
+    for room in sorted(_dg_rooms.values(), key=lambda room: -room["players"]):
+        if room["code"] in seen_codes or room["players"] >= DG_ROOM_MAX:
+            continue
+        seen_codes.add(room["code"])
+        rooms.append({"code": room["code"], "host": room["host"], "players": room["players"], "max": DG_ROOM_MAX})
+    return rooms[:20]
+
+
+async def _dg_signed(request: web.Request):
+    try:
+        body = await request.json()
+    except Exception:
+        return None, web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    if not isinstance(body, dict):
+        return None, web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    discord_id = str(body.get("discord_id") or "")
+    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        return None, web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
+    return body, None
+
+
+async def http_dg_rooms_list(request: web.Request) -> web.Response:
+    _body, problem = await _dg_signed(request)
+    if problem is not None:
+        return problem
+    return web.json_response({"ok": True, "rooms": dg_room_list()})
+
+
+async def http_dg_rooms_set(request: web.Request) -> web.Response:
+    body, problem = await _dg_signed(request)
+    if problem is not None:
+        return problem
+    try:
+        players = int(body.get("players") or 1)
+    except (TypeError, ValueError):
+        players = 1
+    done = dg_room_set(str(body.get("discord_id")), str(body.get("code") or ""), players, str(body.get("username") or ""), body.get("open") is True)
+    if not done:
+        return web.json_response({"ok": False, "error": "That room code is not valid."}, status=400)
+    return web.json_response({"ok": True})
+
+
 async def http_points_adjust(request: web.Request) -> web.Response:
     try:
         body = await request.json()
@@ -4743,6 +4814,8 @@ async def start_http() -> None:
     app.router.add_post("/v1/points", http_points)
     app.router.add_post("/v1/points/adjust", http_points_adjust)
     app.router.add_post("/v1/runs/start", http_run_start)
+    app.router.add_post("/v1/dg/rooms/list", http_dg_rooms_list)
+    app.router.add_post("/v1/dg/rooms/set", http_dg_rooms_set)
     app.router.add_post("/v1/rooms", http_room)
     app.router.add_post("/v1/stage/open", http_stage_open)
     app.router.add_post("/v1/stage/claim", http_stage_claim)

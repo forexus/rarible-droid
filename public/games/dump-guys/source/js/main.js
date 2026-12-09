@@ -512,7 +512,8 @@ function victory(winner) {
 }
 
 function toMenu() {
-  if (G.net) { G.net.leave(); G.net = null; S.net = null; }
+  clearInterval(S.roomsPoll);
+  if (G.net) { const listed = S.roomCodeSent; S.phase = 'menu'; if (listed) announceRoom(true); G.net.leave(); G.net = null; S.net = null; }
   show('netwait', false);
   S.phase = 'menu';
   G.roundActive = false;
@@ -536,11 +537,45 @@ const safePic = (u) => (typeof u === 'string' && /^https:\/\/[^\s"'<>]{4,300}$/.
 window.addEventListener('message', (ev) => {
   if (ev.origin !== location.origin || ev.source !== window.parent) return;
   const d = ev.data;
+  if (d && d.channel === 'dump-guys-rooms') { if (S.phase === 'netwait' && !G.net) renderRooms(d.rooms); return; }
   if (!d || d.channel !== 'dump-guys-member') return;
   Member.name = String(d.name || '').trim().slice(0, 14);
   Member.avatar = safePic(d.avatar);
   if (G.net && G.net.tr) G.net.tr.setMine('look', myLook(), true);
 });
+// ---- open rooms (listed by the Rarible Droid site; outside the site there is no list) ----
+function toSite(msg) { try { if (window.parent !== window && window.parent.location.origin === location.origin) { window.parent.postMessage(msg, location.origin); return true; } } catch (e) {} return false; }
+const askRooms = () => toSite({ channel: 'dump-guys-rooms-list' });
+function renderRooms(rooms) {
+  const box = $('openRooms'), list = $('openList');
+  const good = (Array.isArray(rooms) ? rooms : []).filter((r) => r && /^[A-Z0-9]{3,8}$/.test(String(r.code))).slice(0, 20);
+  const sig = JSON.stringify(good.map((r) => [r.code, r.host, r.players]));
+  if (!box.hidden && sig === S.roomsSig) return;   // unchanged: leave the buttons alone so a click is never lost
+  S.roomsSig = sig; box.hidden = false; list.textContent = '';
+  if (!good.length) { const d = document.createElement('div'); d.className = 'none'; d.textContent = 'No open rooms right now. Create one and others can join.'; list.appendChild(d); return; }
+  for (const r of good) {
+    const row = document.createElement('div'); row.className = 'room';
+    const nm = document.createElement('b'); nm.textContent = String(r.host || 'Player').slice(0, 14) + "'s room";
+    const n = document.createElement('span'); n.textContent = `${Math.max(1, r.players | 0)} / ${r.max | 0 || MAX_PLAYERS}`;
+    const j = document.createElement('button'); j.className = 'btn small'; j.textContent = 'Join';
+    j.onclick = () => { audio.play('ui'); playOnline({ code: String(r.code) }); };
+    row.append(nm, n, j); list.appendChild(row);
+  }
+}
+/** Host only: keep my room on the open list while it is waiting in the lobby, and take it off otherwise. */
+function announceRoom(force) {
+  const net = G.net;
+  const open = !!net && net.host && S.phase === 'lobby' && S.roomOpen !== false;
+  const code = net && net.tr ? String(net.tr.roomCode() || '').toUpperCase().replace(/[^A-Z0-9]/g, '') : '';
+  const key = open ? code + '|' + net.tr.ids().length : '';
+  const now = performance.now();
+  if (!force && key === S.roomKey && (!open || now - (S.roomAt || 0) < 12000)) return;
+  if (!open && !S.roomKey && !force) return;
+  S.roomKey = key; S.roomAt = now;
+  if (open && code) toSite({ channel: 'dump-guys-room-set', code, players: net.tr.ids().length, open: true });
+  else if (S.roomCodeSent || force) toSite({ channel: 'dump-guys-room-set', code: S.roomCodeSent || code || 'NONE', players: 1, open: false });
+  S.roomCodeSent = open ? code : '';
+}
 function askMember() { try { if (window.parent !== window && window.parent.location.origin === location.origin) window.parent.postMessage({ channel: 'dump-guys-hello' }, location.origin); } catch (e) {} }
 const myLook = () => ({ pic: Member.avatar, name: Member.name || Profile.name, color: Profile.color, accent: Profile.accent, pattern: Profile.pattern, hat: Profile.hat, special: Profile.special });
 const netView = (which) => { for (const k of ['netChoose', 'netBusy', 'netLobby']) $(k).hidden = k !== which; };
@@ -548,9 +583,14 @@ const netView = (which) => { for (const k of ['netChoose', 'netBusy', 'netLobby'
 function openOnline() {
   if (G.net) return;
   show('menu', false); netView('netChoose'); show('netwait'); S.phase = 'netwait';
+  $('openRooms').hidden = true; S.roomsSig = null;
+  askRooms();
+  clearInterval(S.roomsPoll);
+  S.roomsPoll = setInterval(() => { if (S.phase === 'netwait' && !G.net && !S.connecting) askRooms(); else if (S.phase !== 'netwait') clearInterval(S.roomsPoll); }, 5000);
 }
 async function playOnline(opts = {}) {
   if (G.net || S.connecting) return;
+  if (urlMp === 'localrooms') opts = { local: true, lobby: true, room: opts.code || 'T' + Math.random().toString(36).slice(2, 5).toUpperCase(), want: 1 };   // test hook: rooms without Playroom
   askMember();
   audio.unlock();
   show('menu', false);
@@ -601,12 +641,15 @@ function lobbyFrame(dt) {
   if (size > ids.length) { const d = document.createElement('div'); d.className = 'pl bot'; d.textContent = `+ ${size - ids.length} bots`; list.appendChild(d); }
   }
   $('bNetStart').hidden = !host;
+  const ob = $('bNetOpen'); ob.hidden = !host; ob.textContent = S.roomOpen === false ? 'Invite only' : 'Open to everyone'; ob.classList.toggle('on', S.roomOpen !== false);
+  announceRoom();
   $('lobbyMsg').textContent = host ? 'You are the host. Share the code, then start when everyone is in.'
     : S.lobbyLate ? 'A show is running. You are in for the next one.' : 'Waiting for the host to start the show…';
 }
 // Online field size: bots are most of the network traffic, so a small party gets a smaller field.
 const onlineField = (humans) => Math.max(humans, Math.min(Profile.players, humans <= 6 ? 12 : humans <= 12 ? 20 : MAX_PLAYERS));
 function hostNewShow() {
+  S.phase = 'netwait'; announceRoom(true);   // the show is starting: take the room off the open list
   const ids = G.net.tr.ids();
   const total = onlineField(ids.length);
   netBuildShow(G.net.publish('show', { seed: (Math.random() * 1e9) | 0, ids, bots: total - ids.length, diff: Profile.difficulty }));
@@ -913,6 +956,7 @@ $('bNetJoin').onclick = () => { const code = $('netCode').value.trim().toUpperCa
 $('netCode').addEventListener('keydown', (e) => { e.stopPropagation(); if (e.key === 'Enter') $('bNetJoin').click(); });
 $('bNetBack').onclick = $('bNetCancel').onclick = () => { audio.play('ui'); toMenu(); };
 $('bNetStart').onclick = () => { if (G.net && G.net.host && S.phase === 'lobby') { audio.play('ui'); hostNewShow(); } };
+$('bNetOpen').onclick = () => { audio.play('ui'); S.roomOpen = S.roomOpen === false; S.lobbyT = 9; };
 $('bNetCopy').onclick = async () => { const link = inviteLink(); try { await navigator.clipboard.writeText(link); G.toast('Invite link copied'); } catch (e) { window.prompt('Copy this invite link', link); } };
 $('bCustom').onclick = () => { openPanel('custom'); buildCustomizer(); };
 $('bHow').onclick = () => openPanel('how');
