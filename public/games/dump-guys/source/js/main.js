@@ -583,7 +583,7 @@ function lobbyFrame(dt) {
   S.lobbyT += dt; if (S.lobbyT < 0.4) return; S.lobbyT = 0;
   const net = G.net, looks = net.looks(), ids = net.tr.ids(), host = net.host;
   $('lobbyCode').textContent = net.tr.roomCode() || '----';
-  const size = Math.max(ids.length, Math.min(Profile.players, MAX_PLAYERS));
+  const size = onlineField(ids.length);
   $('lobbyCount').textContent = `PLAYERS ${ids.length} / ${MAX_PLAYERS}`;
   const sig = JSON.stringify([ids.map((id) => [id, (looks[id] || {}).name, (looks[id] || {}).pic, (looks[id] || {}).color]), size]);
   const list = $('lobbyList');
@@ -604,9 +604,11 @@ function lobbyFrame(dt) {
   $('lobbyMsg').textContent = host ? 'You are the host. Share the code, then start when everyone is in.'
     : S.lobbyLate ? 'A show is running. You are in for the next one.' : 'Waiting for the host to start the show…';
 }
+// Online field size: bots are most of the network traffic, so a small party gets a smaller field.
+const onlineField = (humans) => Math.max(humans, Math.min(Profile.players, humans <= 6 ? 12 : humans <= 12 ? 20 : MAX_PLAYERS));
 function hostNewShow() {
   const ids = G.net.tr.ids();
-  const total = Math.max(ids.length, Math.min(Profile.players, MAX_PLAYERS));
+  const total = onlineField(ids.length);
   netBuildShow(G.net.publish('show', { seed: (Math.random() * 1e9) | 0, ids, bots: total - ids.length, diff: Profile.difficulty }));
   hostPlanRound();
 }
@@ -690,7 +692,8 @@ function wireNet(net) {
   net.on('out', (id) => { const L = lv(), c = ch(id); if (L && c && !c.out) L.eliminate(c); });
   net.on('q', (id) => { const L = lv(), c = ch(id); if (L && c && L.finish) L.finish(c, true); });
   net.on('tail', (d) => { const a = ch(d[0]), b = ch(d[1]); if (a) a.setTail(false); if (b) { b.setTail(true); b.tailCD = 1.6; } });
-  net.on('grab', (d) => { const a = ch(d[0]), b = ch(d[1]); if (!a || !b) return; if (!b.remote) { b.slowT = 0.8; if (b.isPlayer) G.toast('GRABBED!'); } if (net.host && lv() && lv().onGrab) lv().onGrab(a, b); });
+  net.on('grab', (d) => { const a = ch(d[0]), b = ch(d[1]); if (!a || !b) return; if (!b.remote) { b.slowT = 0.8; if (b.isPlayer) G.toast('GRABBED!'); } if (net.host && lv() && lv().onGrab) { lv().onGrab(a, b); if (lv().type === 'hunt') net.event('tails', lv().chars.filter((c) => c.hasTail).map((c) => c.netId)); } });
+  net.on('tails', (ids) => { const L = lv(); if (L && L.type === 'hunt') for (const c of L.chars) { const has = ids.includes(c.netId); if (!!c.hasTail !== has) c.setTail(has); } });
   net.on('key', (d) => { const L = lv(); if (L && L.keys && L.keys[d[0]] && L.keys[d[0]].gen === d[1]) L.grantKey(d[0], ch(d[2])); });
   net.on('host:fin', (id) => { const L = lv(), c = ch(id); if (L && c && L.finish) L.finish(c); });
   net.on('host:key', (d) => { const L = lv(); if (L && L.keys && L.keys[d[0]] && L.keys[d[0]].gen === d[1]) { L.grantKey(d[0], ch(d[2])); net.event('key', d); } });

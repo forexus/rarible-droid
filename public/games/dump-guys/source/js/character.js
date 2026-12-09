@@ -221,9 +221,23 @@ export class Char {
   }
 
   // ---------- Simulation ----------
+  /**
+   * Online: I hit someone else's character. Their own machine decides what really happens, but waiting for
+   * its answer makes hits feel late, so show the knock-back at once and let the real state take over after.
+   */
+  predictKnock(dir, force, up) {
+    if (this.pred && this.pred.t > 0.25) return;
+    if (this.shield > 0) { G.fx.shieldHit(this.pos.clone().add(_v.set(0, 0.6, 0))); return; }
+    this.pred = { t: 0.55, v: new THREE.Vector3().copy(dir).multiplyScalar(force), floor: this.pos.y };
+    this.pred.v.y = Math.max(this.pred.v.y, up);
+    this.state = 'stun'; this.stateT = 0; this.stunDur = 1.2; this.flashT = 0.16;
+    this.spin.set((Math.random() - 0.5) * 14, (Math.random() - 0.5) * 10, (Math.random() - 0.5) * 14);
+    G.fx.stars(this.pos.clone().add(_v.set(0, 1, 0)));
+    G.audio.play('bonk', this.audibility());
+  }
   knock(dir, force, up = 6, time = 1.2) {
     if (this.state === 'out' || this.finished) return false;
-    if (this.remote) { if (G.net) G.net.knock(this, dir, force, up, time); return true; }
+    if (this.remote) { if (G.net) { G.net.knock(this, dir, force, up, time); this.predictKnock(dir, force, up); } return true; }
     if (this.shield > 0) {
       this.vel.addScaledVector(dir, force * 0.25); this.vel.y = Math.max(this.vel.y, 2);
       G.fx.shieldHit(this.pos.clone().add(_v.set(0, 0.6, 0)));
@@ -590,7 +604,13 @@ export class Char {
       best = o; bd = d;
     }
     if (best) {
-      if (best.remote) { G.net.grab(this, best); this.grabCD = 0.6; G.audio.play('grab', 1); if (G.level && G.level.onGrab && G.net.host) G.level.onGrab(this, best); return; }
+      if (best.remote) {
+        G.net.grab(this, best); this.grabCD = 0.6; G.audio.play('grab', 1);
+        G.fx.sparkle(best.pos.clone().add(_v.set(0, 0.8, 0)), '#ffffff');
+        // the host rules on tail steals; show mine straight away (the host's reply corrects it if it disagrees)
+        if (G.level && G.level.onGrab) G.level.onGrab(this, best);
+        return;
+      }
       this.holding = best; best.heldBy = this; this.holdT = 0;
       G.audio.play('grab', Math.max(this.audibility(), best.audibility()));
       this.meter = Math.min(1, this.meter + 0.06);
