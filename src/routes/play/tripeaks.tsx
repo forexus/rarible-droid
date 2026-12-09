@@ -7,6 +7,7 @@ import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
 import { cn } from "@/lib/cn";
 import { dealTri, triAdjacent, triFree, triPositions, triStuck, type TriState } from "@/lib/solitaire";
 import { useFloor } from "@/lib/store";
+import { useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/tripeaks")({ component: Page });
 
@@ -27,6 +28,7 @@ function Page() {
 }
 
 function Game() {
+  useGameRun("TriPeaks clear");
   const practice = usePractice();
   const [g, setG] = useState<TriState>(() => dealTri());
   const [paid, setPaid] = useState(false);

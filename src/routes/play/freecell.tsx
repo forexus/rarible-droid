@@ -8,6 +8,7 @@ import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
 import { cn } from "@/lib/cn";
 import { dealFreeCell, freeCellStuck, freeCellWon, moveFreeCell, sendFreeHome, type FreeCellState, type PileCard } from "@/lib/solitaire";
 import { useFloor } from "@/lib/store";
+import { useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/freecell")({ component: Page });
 
@@ -29,6 +30,7 @@ function Page() {
 }
 
 function Game() {
+  useGameRun("FreeCell clear");
   const practice = usePractice();
   const [g, setG] = useState<FreeCellState>(() => dealFreeCell());
   const [from, setFrom] = useState<From>(null);

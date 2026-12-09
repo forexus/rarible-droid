@@ -23,7 +23,8 @@ import {
   type RowName,
   type SlotState,
 } from "@/lib/slots";
-import { useFloor, useMe } from "@/lib/store";
+import { useMe } from "@/lib/store";
+import { playHouse } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/slots")({ component: Page });
 
@@ -79,6 +80,18 @@ function Machine() {
   const [laps, setLaps] = useState([2, 3, 4]);
   const lock = useRef(false);
   const job = useRef<{ pull: Pull; done: boolean } | null>(null);
+
+  useEffect(() => {
+    if (practice) return;
+    let on = true;
+    void playHouse("/v1/games/reels", { action: "state" }).then((res) => {
+      const next = res.body.state as SlotState | undefined;
+      if (on && res.ok && next && Array.isArray(next.stops)) setState(next);
+    });
+    return () => {
+      on = false;
+    };
+  }, [practice]);
   const soundRef = useRef(sound);
   soundRef.current = sound;
   const practiceRef = useRef(practice);
@@ -106,7 +119,6 @@ function Machine() {
       setLinesOn(result.payout > 0 ? result.lines : null);
       if (result.payout > 0) {
         if (practiceRef.current) setPurse((p) => p + result.payout);
-        else useFloor.getState().movePoints("me", result.payout, "Slots win", "earn");
         const where = (["top", "mid", "bot"] as RowName[]).filter((row) => result.lines[row].pay > 0).map((row) => `${row === "mid" ? "middle" : row} ${formatPts(result.lines[row].pay)}`);
         const big = result.kind === "three" && result.mult >= 20;
         setBanner(big ? `${SLOT_SYMBOLS[result.lines.mid.symbol]!.name.toUpperCase()} · ${formatPts(result.payout)}` : `WIN ${formatPts(result.payout)}`);
@@ -145,21 +157,27 @@ function Machine() {
     });
   }
 
-  function spin() {
+  async function spin() {
     if (spinning || lock.current) return;
-    const result = pull(state, mask);
+    let result: Pull;
     if (practice) {
+      result = pull(state, mask);
       if (purse < result.cost) {
         toast("Practice purse is empty.");
         return;
       }
       setPurse((p) => p - result.cost);
     } else {
-      const spent = useFloor.getState().movePoints("me", -result.cost, "Slots spin", "spend");
-      if (!spent.ok) {
-        toast(spent.note ?? "Not enough points");
+      // The bot spins, charges the spin and pays any win.
+      lock.current = true;
+      const res = await playHouse("/v1/games/reels", { action: "spin", hold: mask });
+      const served = res.body.pull as Pull | undefined;
+      if (!res.ok || !served) {
+        lock.current = false;
+        toast(res.error || "The spin did not go through.");
         return;
       }
+      result = served;
     }
     const planned = spinPlan(state.stops, result.stops, result.usedMask);
     lock.current = true;
@@ -229,7 +247,7 @@ function Machine() {
           <aside className="slot-side">
             <p className="slot-side-label">This spin</p>
             <p className="slot-stake">{formatPts(costShown)}</p>
-            <Button className="slot-spin" onClick={spin} disabled={spinning}>
+            <Button className="slot-spin" onClick={() => void spin()} disabled={spinning}>
               {spinning ? "Spinning" : "Spin"}
             </Button>
             <button type="button" className="slot-sound" onClick={() => setSound((v) => !v)}>

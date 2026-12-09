@@ -551,6 +551,45 @@ export function useTablePresence(game: string) {
   }, [game]);
 }
 
+/** Game names the bot uses for run tickets. Must match RUN_RATES in the bot. */
+export type RunGame =
+  | "R-Stack" | "Rariman" | "Volt Dodge" | "The Abyss" | "R-Ari" | "Dump Guys" | "Pinball"
+  | "R-Pool" | "R-Snooker" | "Solvable" | "Klondike clear" | "FreeCell clear" | "TriPeaks clear"
+  | "Bust-A-Bot" | "Orbit Rush" | "R-Snakes" | "Mint Rush+" | "R-Hunt";
+
+/** Ask the bot for a run ticket. Points only count while the run for that game is open. */
+export async function startRun(game: RunGame) {
+  const who = signer();
+  if (!who) return;
+  await askBot("POST", "/v1/runs/start", { ...whoBody(who), game }).catch(() => null);
+}
+
+/** Open a run when a game page is shown, and again when the player comes back to the tab. */
+export function useGameRun(game: RunGame) {
+  useEffect(() => {
+    void startRun(game);
+    const again = () => {
+      if (document.visibilityState === "visible") void startRun(game);
+    };
+    document.addEventListener("visibilitychange", again);
+    return () => document.removeEventListener("visibilitychange", again);
+  }, [game]);
+}
+
+/** Server-run games (slots, the card table): the bot decides the result and moves the points. */
+export async function playHouse(path: "/v1/games/reels" | "/v1/games/table", input: Record<string, unknown>) {
+  const who = signer();
+  if (!who) return { ok: false, error: "Open your /verify link again.", body: {} as Record<string, unknown> };
+  const res = await askBot("POST", path, { ...whoBody(who), ...input });
+  if (!res) return { ok: false, error: "The bot did not answer.", body: {} as Record<string, unknown> };
+  if (typeof res.body.points === "number") {
+    const mine = useFloor.getState().members.find((member) => member.id === "me");
+    useFloor.getState().applyAccount({ points: Number(res.body.points) || 0, weekly: Number(res.body.weekly_points) || mine?.weekly || 0 });
+  }
+  if (!res.ok || res.body.ok === false) return { ok: false, error: text(res.body.error) || "The table did not answer.", body: res.body };
+  return { ok: true, error: "", body: res.body };
+}
+
 export function syncPoints(delta: number, reason: string, kind: "earn" | "spend" | "refund") {
   pointQueue.push({ delta, reason: reason.slice(0, 80), kind });
   savePointQueue();

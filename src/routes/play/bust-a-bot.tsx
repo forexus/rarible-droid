@@ -4,6 +4,7 @@ import { toast } from "sonner";
 import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { useFloor } from "@/lib/store";
+import { useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/bust-a-bot")({ component: Page });
 
@@ -30,6 +31,7 @@ function Page() {
 }
 
 function Cabinet() {
+  useGameRun("Bust-A-Bot");
   const practice = usePractice();
   const practiceRef = useRef(practice);
   practiceRef.current = practice;
