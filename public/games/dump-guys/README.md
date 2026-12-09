@@ -57,7 +57,8 @@ Each bot has a skill rating (Settings → easy / normal / hard). They follow cou
 
 ## Online play (Playroom Kit)
 **Play online** opens the game's own lobby (room code, invite link, player list with Rarible Droid names and pictures); Playroom Kit carries the connection with its built-in lobby switched off (game ID in `source/js/net.js`). Up to 30 people per room; empty places up to the "players per show" setting are filled with bots.
-- Each player simulates their own bean and sends its position about 15 times a second.
+- Each player simulates their own bean and sends its position and velocity about 12 times a second (bots about 7). Every update carries its send time on a shared clock, so the receiver places the puppet where its owner is now (position + velocity x age, up to 0.6 s) and keeps it moving between updates. The HUD shows the measured delay as `NET n ms`.
+- An online show that starts with at least two people pays 1,000 points for the win (solo: 100).
 - The host simulates the bots, picks the rounds and rules on finishing places, keys, tails and results.
 - Obstacles are a pure function of a shared seed and a shared clock, so everyone sees the same course.
 - Ball Brawl (team round) is left out online.

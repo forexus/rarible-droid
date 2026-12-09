@@ -137,13 +137,15 @@ kbd { font-family: var(--display); border: 1px solid var(--cyan); color: var(--c
 .meter.ready { border-color: var(--yellow); animation: dg-glow .6s infinite alternate; }
 .meter.ready .f { background: var(--yellow); box-shadow: 0 0 16px var(--yellow); }
 .meter.ready span { color: var(--void); text-shadow: none; }
-#feed { position: absolute; right: max(16px, env(safe-area-inset-right)); top: 92px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; pointer-events: none; }
+#feed { position: absolute; right: max(16px, env(safe-area-inset-right)); top: 104px; display: flex; flex-direction: column; gap: 4px; align-items: flex-end; pointer-events: none; }
 #feed div { border-radius: 6px 0 0 6px; background: rgba(6, 10, 28, .7); border-right: 2px solid currentColor; padding: 3px 10px; font-family: var(--display); font-size: 11px; letter-spacing: .1em; text-transform: uppercase; animation: dg-slideIn .25s ease-out; }
 #feed .q { color: var(--green); } #feed .e { color: var(--red); }
 #toast { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); font-family: var(--display); font-weight: 800; letter-spacing: .14em; font-size: clamp(20px, 3.4vw, 34px); color: #fff; text-shadow: 0 0 10px var(--cyan), 0 0 30px var(--cyan); text-align: center; pointer-events: none; white-space: nowrap; }
 #toast.show { animation: dg-toastIn 1.6s ease-out forwards; }
 #hint { border-radius: 999px; position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); background: rgba(6, 10, 28, .75); border: 1px solid rgba(56, 232, 255, .3); padding: 6px 14px; font-size: 14px; color: #c5d0ee; pointer-events: none; white-space: nowrap; }
 
+#netStat { position: absolute; right: max(16px, env(safe-area-inset-right)); top: 84px; font-family: var(--display); font-size: 10px; letter-spacing: .2em; color: var(--dim); }
+#netStat.bad { color: var(--red); }
 #bFF { position: absolute; left: 50%; bottom: max(16px, env(safe-area-inset-bottom)); transform: translateX(-50%); }
 #bFF:active { transform: translateX(-50%) translateY(2px); }
 #bFF.on { background: var(--cyan); color: var(--void); text-shadow: none; animation: dg-glow .6s infinite alternate; }
@@ -326,6 +328,7 @@ kbd { font-family: var(--display); border: 1px solid var(--cyan); color: var(--c
     <div class="tl"><span class="tag" id="hKind">RACE</span><div class="roundName" id="hName">GAUNTLET GALLOP</div><div class="timer" id="hTimer">2:30</div></div>
     <div class="tr"><div class="counter"><b id="hCount">0/14</b><span id="hCountL">QUALIFIED</span></div><button class="iconbtn" id="bPause" aria-label="Pause">❚❚</button></div>
     <div class="bl" id="hPowers"></div>
+    <div id="netStat" hidden></div>
     <button class="btn small" id="bFF" hidden>Fast-forward ▸▸</button>
     <div class="br" id="hMeterWrap"><div class="meter" id="hMeter"><div class="f" id="hMeterF"></div><span id="hMeterT">SLAM</span></div></div>
   </div>
