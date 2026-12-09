@@ -3358,9 +3358,8 @@ async def _dg_signed(request: web.Request):
 
 
 async def http_dg_rooms_list(request: web.Request) -> web.Response:
-    _body, problem = await _dg_signed(request)
-    if problem is not None:
-        return problem
+    # Reading the list needs no verify link: an open room is an invitation to everyone, and a member
+    # whose link has aged out must still be able to find a game. Announcing a room stays signed.
     return web.json_response({"ok": True, "rooms": dg_room_list()})
 
 
