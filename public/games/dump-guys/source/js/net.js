@@ -167,7 +167,9 @@ export class Net {
     c.vel.copy(n.v);
     if (!n.has || c.pos.distanceToSquared(n.p) > 49) c.pos.copy(n.p);
     n.has = true;
-    if (c.state !== st) { c.state = st; c.stateT = 0; }
+    n.st = st;
+    if (c.pred) { if (st === 'stun') c.pred = null; }   // the owner confirmed the hit: follow the real thing
+    if (!c.pred && c.state !== st) { c.state = st; c.stateT = 0; }
     c.grounded = !air; c.turbo = f & 2 ? 1 : 0; c.shield = f & 4 ? 2 : 0; c.spring = f & 64 ? 1 : 0;
   }
   /** Called every frame: send my characters, pull everyone else's, glide puppets toward their targets. */
@@ -203,6 +205,15 @@ export class Net {
       const quiet = (now - n.t) / 1000;
       if (!n.still && quiet < 0.35) { n.p.x += n.v.x * dt; n.p.z += n.v.z * dt; }
       else if (quiet > 0.35) c.vel.multiplyScalar(0.85);
+      if (c.pred) {
+        // a hit I dealt, shown ahead of the owner's confirmation
+        const pr = c.pred; pr.t -= dt;
+        pr.v.y -= 30 * dt; c.pos.addScaledVector(pr.v, dt);
+        if (c.pos.y < pr.floor) { c.pos.y = pr.floor; pr.v.y = 0; pr.v.multiplyScalar(0.9); }
+        if (pr.t <= 0) { c.pred = null; if (c.state !== n.st) { c.state = n.st || 'normal'; c.stateT = 0; } }
+        c.stateT += dt;
+        continue;
+      }
       c.pos.lerp(n.p, k);
       let dy = n.yaw - c.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy)); c.yaw += dy * k; c.root.rotation.y = c.yaw;
       c.stateT += dt;

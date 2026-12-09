@@ -62,6 +62,8 @@ Each bot has a skill rating (Settings → easy / normal / hard). They follow cou
 - The host simulates the bots, picks the rounds and rules on finishing places, keys, tails and results.
 - Obstacles are a pure function of a shared seed and a shared clock, so everyone sees the same course.
 - Ball Brawl (team round) is left out online.
+- Field size online: up to 6 people play in a field of 12, up to 12 people in 20, more in 30 (never more than the "players per show" setting). Bots are most of the traffic.
+- Hits you deal to someone else's bean show at once on your screen (knock-back, stars, sound); their machine confirms a moment later. Tail steals show at once too, and the host's ruling corrects them if needed.
 - `playroom.js` (the Playroom library) is only downloaded when someone presses Play online.
 - Invite link on the site: `/play/dump-guys#r=R<CODE>` (the lobby has a copy button), or type the code under Play online.
 - CSS animation names are prefixed `dg-` because Playroom's script adds its own global styles (its `slideIn` used to shift the results table).
