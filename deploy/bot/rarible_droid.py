@@ -200,18 +200,36 @@ def draw_raffle(tickets: list[int]) -> dict[str, Any]:
 # The same tickets always give the same winner, so drawing again cannot pick someone else.
 RAFFLE_SECRET = os.environ.get("RAFFLE_SECRET", "")
 COMMITTED_DRAW = "c1-"   # raffles drawn before commitments existed have no seed to reveal
+STORED_DRAW = "c2-"      # "c2-<seed>.<digest>": the seed is saved with the result at draw time
+
+
+def stored_draw(shuffle_hash: Any) -> tuple[str, str]:
+    """(seed, digest) saved with a draw, or ("", digest-or-text) for older draws."""
+    text = str(shuffle_hash or "")
+    if text.startswith(STORED_DRAW):
+        seed, _, digest = text[len(STORED_DRAW):].partition(".")
+        return seed, digest
+    if text.startswith(COMMITTED_DRAW):
+        return "", text[len(COMMITTED_DRAW):]
+    return "", text
 
 
 def raffle_proof(row: dict[str, Any]) -> tuple[str, str]:
-    """(commitment, seed) to publish for a raffle row: the commitment while it is open or when it
-    was drawn from it, and the seed only after such a draw."""
+    """(commitment, seed) to publish for a raffle row. Open raffle: the commitment from the secret.
+    Drawn raffle: the seed saved at draw time and its hash, so the proof no longer depends on the
+    secret (changing RAFFLE_SECRET or VERIFY_SECRET later cannot break it). Raffles drawn before
+    commitments existed publish nothing."""
     raffle_id = str(row.get("id") or "")
-    committed = str(row.get("shuffle_hash") or "").startswith(COMMITTED_DRAW)
-    if row.get("status") == "drawn" and not committed:
-        return "", ""
-    commitment = raffle_commitment(raffle_id)
-    seed = raffle_seed(raffle_id) if commitment and row.get("status") == "drawn" else ""
-    return commitment, seed
+    if row.get("status") != "drawn":
+        return raffle_commitment(raffle_id), ""
+    seed, _digest = stored_draw(row.get("shuffle_hash"))
+    if seed:
+        return hashlib.sha256(seed.encode()).hexdigest(), seed
+    if str(row.get("shuffle_hash") or "").startswith(COMMITTED_DRAW):
+        # drawn by the first version, which did not save the seed: still derived from the secret
+        commitment = raffle_commitment(raffle_id)
+        return commitment, raffle_seed(raffle_id) if commitment else ""
+    return "", ""
 
 
 def raffle_seed(raffle_id: str) -> str:
@@ -643,7 +661,7 @@ async def raffle_draw_cmd(interaction: discord.Interaction, raffle_id: str) -> N
         return
     row = (sb_client.table("raffles").select("winning_ticket,winner_id,shuffle_hash,draw_index").eq("id", raffle_id).limit(1).execute().data or [{}])[0]
     await interaction.response.send_message(
-        f"Winner <@{row.get('winner_id')}> · ticket {row.get('winning_ticket')}\nSeed {raffle_seed(raffle_id)} (sha256 of it was shown while tickets were on sale)\nIndex {row.get('draw_index')}"
+        f"Winner <@{row.get('winner_id')}> · ticket {row.get('winning_ticket')}\nSeed {stored_draw(row.get('shuffle_hash'))[0]} (sha256 of it was shown while tickets were on sale)\nIndex {row.get('draw_index')}"
     )
 
 
@@ -2752,7 +2770,7 @@ def _epoch_ms(value: Any) -> int:
 
 def settle_raffle(client, raffle_id: str, again: bool = False) -> str:
     """Draw an open raffle once. A second call keeps the saved winner unless staff redraws."""
-    found = client.table("raffles").select("id,status").eq("id", raffle_id).limit(1).execute().data or []
+    found = client.table("raffles").select("id,status,shuffle_hash").eq("id", raffle_id).limit(1).execute().data or []
     if not found:
         return "missing"
     if found[0].get("status") == "drawn" and not again:
@@ -2773,11 +2791,13 @@ def settle_raffle(client, raffle_id: str, again: bool = False) -> str:
     eligible = [row for row in tickets if str(row.get("discord_id") or "") not in banned]
     if not eligible:
         return "paused"
-    drawn = fair_draw(raffle_seed(raffle_id), raffle_id, [int(row["ticket"]) for row in eligible])
+    # A redraw uses the seed saved with the first draw, so a later secret change cannot alter it.
+    seed = stored_draw(found[0].get("shuffle_hash"))[0] or raffle_seed(raffle_id)
+    drawn = fair_draw(seed, raffle_id, [int(row["ticket"]) for row in eligible])
     winner = next(str(row["discord_id"]) for row in eligible if int(row["ticket"]) == drawn["ticket"])
     payload = {
         "status": "drawn",
-        "shuffle_hash": COMMITTED_DRAW + drawn["hash"],   # marks a draw made from the committed seed
+        "shuffle_hash": f"{STORED_DRAW}{seed}.{drawn['hash']}",   # the seed is kept with the result
         "draw_index": drawn["index"],
         "winning_ticket": drawn["ticket"],
         "winner_id": winner,
@@ -2868,7 +2888,7 @@ def shared_raffles() -> list[dict[str, Any]]:
                 "draw": {
                     "winning_ticket": int(row.get("winning_ticket") or 0),
                     "winner_discord_id": str(row.get("winner_id") or ""),
-                    "shuffle_hash": str(row.get("shuffle_hash") or ""),
+                    "shuffle_hash": stored_draw(row.get("shuffle_hash"))[1],
                     "seed": raffle_proof(row)[1],
                     "index": int(row.get("draw_index") or 0),
                     "pool": len(pool),
