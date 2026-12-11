@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { ArrowUpRight } from "lucide-react";
 import { formatPts } from "@/lib/cards";
 import { banActive, useFloor, useMe } from "@/lib/store";
-import { Shell } from "@/components/shell";
+import { JoinDiscord, Shell } from "@/components/shell";
 
 export const Route = createFileRoute("/")({ component: Home });
 
@@ -41,6 +41,7 @@ function Home() {
             {linked ? "Finish onboarding" : "Start verification"}
           </Link>
         )}
+        {!linked ? <JoinDiscord className="w-auto" /> : null}
         <Link to="/play" className="inline-flex min-h-11 items-center rounded-lg border border-line px-4 text-sm font-semibold">
           Pick your game
         </Link>

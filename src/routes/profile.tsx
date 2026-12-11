@@ -2,7 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Avatar, BadgeCheck, Button, Field, Panel } from "@/components/bits";
-import { Shell } from "@/components/shell";
+import { JoinDiscord, Shell } from "@/components/shell";
 import { WalletDialog } from "@/components/wallet-dialog";
 import { formatPts, shortAddr } from "@/lib/cards";
 import { checkRoles, pullAccount, saveAvatar } from "@/lib/floor-api";
@@ -137,9 +137,12 @@ function ProfilePage() {
                     : "Points buy raffle tickets and play the tables. They are not cash."}
           </p>
           {!linked ? (
-            <Link to="/verify" className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-volt px-4 text-sm font-semibold text-ink">
-              Start verification
-            </Link>
+            <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+              <Link to="/verify" className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-volt px-4 text-sm font-semibold text-ink sm:w-auto">
+                Start verification
+              </Link>
+              <JoinDiscord />
+            </div>
           ) : !onboarded ? (
             <Link to="/onboarding" className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-volt px-4 text-sm font-semibold text-ink">
               Continue setup
