@@ -182,7 +182,7 @@ function Machine({
   const canPress = !drawn && ready && afford >= 1 && room >= 1 && left > 0;
 
   return (
-    <article className={`flex h-full flex-col rounded-2xl border bg-ink-2 p-3.5 max-md:pr-16 ${drawn ? "border-volt" : "border-volt/40"}`}>
+    <article className={`flex h-full flex-col rounded-2xl border bg-ink-2 p-3.5 ${drawn ? "border-volt" : "border-volt/40"}`}>
       <div className="mb-2 flex items-center justify-center gap-2">
         <i className="motion-ok h-1.5 w-1.5 rounded-full bg-volt shadow-[0_0_8px_#fbf000]" />
         <b className="text-[11px] font-semibold tracking-[0.18em] text-volt">RARIBLE</b>

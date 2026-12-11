@@ -37,6 +37,10 @@ if (embedded) {
       site.turn = Math.max(-1, Math.min(1, Number(d.dir) || 0));
     } else if (['jump', 'dive', 'grab', 'special'].includes(d.command)) {
       site[d.command] = d.pressed === true;
+    } else if (d.command === 'site-controls') {
+      // The site confirmed it draws the phone buttons: hide the in-game stick and round buttons.
+      const ui = document.getElementById('touchUI');
+      if (ui) ui.classList.add('siteControls');
     } else if (d.command === 'release') {
       site.mx = site.my = site.turn = 0; site.jump = site.dive = site.grab = site.special = false;
     }
@@ -103,7 +107,8 @@ function initTouch(onAnyGesture) {
   const ui = document.getElementById('touchUI');
   if (!ui) return;
   if (InputState.isTouch) ui.hidden = false;
-  if (embedded) ui.classList.add('siteControls');   // the site draws the buttons; keep swipe-to-look
+  // Inside the site the in-game buttons stay until the site says it draws its own (an older copy
+  // of the site page would not), so the game is never left without controls.
   const stick = document.getElementById('stick');
   const knob = document.getElementById('knob');
   let stickId = null, sx = 0, sy = 0;
