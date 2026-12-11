@@ -18,6 +18,30 @@ export const Settings = {
 const keys = {};
 let mouseDX = 0, mouseDY = 0, mouseL = false, mouseR = false;
 const touch = { mx: 0, my: 0, jump: false, dive: false, grab: false, special: false, lookDX: 0, lookDY: 0 };
+const site = { mx: 0, my: 0, jump: false, dive: false, grab: false, special: false, turn: 0 };
+
+/** True when the game runs inside the Rarible Droid site, which draws the phone controls itself. */
+export const embedded = (() => {
+  try { return window.parent !== window && window.parent.location.origin === location.origin; } catch (e) { return false; }
+})();
+
+if (embedded) {
+  window.addEventListener('message', (e) => {
+    if (e.origin !== location.origin || e.source !== window.parent) return;
+    const d = e.data;
+    if (!d || d.channel !== 'dump-guys-control') return;
+    if (d.command === 'move') {
+      site.mx = Math.max(-1, Math.min(1, Number(d.x) || 0));
+      site.my = Math.max(-1, Math.min(1, Number(d.y) || 0));
+    } else if (d.command === 'turn') {
+      site.turn = Math.max(-1, Math.min(1, Number(d.dir) || 0));
+    } else if (['jump', 'dive', 'grab', 'special'].includes(d.command)) {
+      site[d.command] = d.pressed === true;
+    } else if (d.command === 'release') {
+      site.mx = site.my = site.turn = 0; site.jump = site.dive = site.grab = site.special = false;
+    }
+  });
+}
 let prev = { jump: false, dive: false, special: false, pause: false };
 export const InputState = {
   mx: 0, my: 0, jump: false, jumpP: false, diveP: false, grab: false, specialP: false,
@@ -79,6 +103,7 @@ function initTouch(onAnyGesture) {
   const ui = document.getElementById('touchUI');
   if (!ui) return;
   if (InputState.isTouch) ui.hidden = false;
+  if (embedded) ui.classList.add('siteControls');   // the site draws the buttons; keep swipe-to-look
   const stick = document.getElementById('stick');
   const knob = document.getElementById('knob');
   let stickId = null, sx = 0, sy = 0;
@@ -148,10 +173,10 @@ const dz = (v, d = 0.18) => (Math.abs(v) < d ? 0 : (v - Math.sign(v) * d) / (1 -
 
 export function pollInput(dt) {
   let mx = 0, my = 0;
-  if (keys.KeyW || keys.ArrowUp) my += 1;
-  if (keys.KeyS || keys.ArrowDown) my -= 1;
-  if (keys.KeyA || keys.ArrowLeft) mx -= 1;
-  if (keys.KeyD || keys.ArrowRight) mx += 1;
+  if (keys.KeyW) my += 1;
+  if (keys.KeyS) my -= 1;
+  if (keys.KeyA) mx -= 1;
+  if (keys.KeyD) mx += 1;
   let jump = !!keys.Space;
   let dive = !!(keys.KeyE || keys.ControlLeft || keys.ControlRight || keys.KeyC || mouseR);
   let grab = !!(keys.ShiftLeft || keys.ShiftRight || mouseL);
@@ -160,6 +185,11 @@ export function pollInput(dt) {
   let lookX = mouseDX * 0.0022 * Settings.sens;
   let lookY = mouseDY * 0.0022 * Settings.sens;
   mouseDX = mouseDY = 0;
+  // Arrow keys turn the camera: left/right swing around the bean, up/down tilt.
+  const turn = (keys.ArrowRight ? 1 : 0) - (keys.ArrowLeft ? 1 : 0);
+  const tilt = (keys.ArrowDown ? 1 : 0) - (keys.ArrowUp ? 1 : 0);
+  lookX += turn * 2.6 * dt * Settings.sens;
+  lookY += tilt * 1.4 * dt * Settings.sens;
 
   // Gamepad
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
@@ -180,6 +210,14 @@ export function pollInput(dt) {
     if (b(12)) my = 1; if (b(13)) my = -1; if (b(14)) mx = -1; if (b(15)) mx = 1;
     break;
   }
+
+  // Buttons on the Rarible Droid site (phones)
+  mx += site.mx; my += site.my;
+  if (site.jump) jump = true;
+  if (site.dive) dive = true;
+  if (site.grab) grab = true;
+  if (site.special) special = true;
+  lookX += site.turn * 2.4 * dt * Settings.sens;
 
   // Touch
   mx += touch.mx; my += touch.my;

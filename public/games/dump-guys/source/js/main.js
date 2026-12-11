@@ -6,7 +6,7 @@ import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js'
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { G, RNG, clamp, damp, lerp, angDiff, PALETTE, BOT_NAMES } from './util.js';
-import { initInput, pollInput, InputState, Settings, pointerLocked, releasePointer } from './input.js';
+import { initInput, pollInput, InputState, Settings, pointerLocked, releasePointer, embedded } from './input.js';
 import { Audio } from './audio.js';
 import { Effects, makeSky, makeDecor, animateDecor, stripeTex, tileTex, neonMat, makeSlime } from './fx.js';
 import { Char, HATS, PATTERNS, SPECIALS } from './character.js';
@@ -939,6 +939,7 @@ function togglePause(force) {
   const on = force !== undefined ? force : !G.paused;
   G.paused = on;
   show('pause', on);
+  if (!on && S.settingsFromPause) { S.settingsFromPause = false; show('settings', false); }
   if (on) releasePointer();
 }
 $('bPause').onclick = () => togglePause(true);
@@ -947,7 +948,8 @@ window.addEventListener('keydown', (e) => { if ((e.code === 'Enter' || e.code ==
 $('bResume').onclick = () => togglePause(false);
 $('bQuit').onclick = () => { togglePause(false); toMenu(); };
 $('bNetLeave').onclick = () => { audio.play('ui'); toMenu(); };
-$('bPSettings').onclick = () => { show('settings'); };
+// Settings replaces the pause menu while it is open; Done brings the pause menu back.
+$('bPSettings').onclick = () => { audio.play('ui'); S.settingsFromPause = true; show('pause', false); show('settings'); buildSettings(); };
 
 // ---------------- menus ----------------
 function openPanel(id) { audio.unlock(); audio.play('ui'); show(id); }
@@ -963,7 +965,13 @@ $('bNetCopy').onclick = async () => { const link = inviteLink(); try { await nav
 $('bCustom').onclick = () => { openPanel('custom'); buildCustomizer(); };
 $('bHow').onclick = () => openPanel('how');
 $('bSettings').onclick = () => { openPanel('settings'); buildSettings(); };
-document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => { audio.play('ui'); b.closest('.ui').hidden = true; Profile.save(); }));
+document.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', () => {
+  audio.play('ui');
+  const panel = b.closest('.ui');
+  panel.hidden = true;
+  Profile.save();
+  if (panel.id === 'settings' && S.settingsFromPause) { S.settingsFromPause = false; if (G.paused) show('pause'); }
+}));
 
 function buildCustomizer() {
   const nameIn = $('nameIn');
@@ -1010,11 +1018,26 @@ function buildSettings() {
   $('tInvert').onclick = () => { Settings.invertY = !Settings.invertY; Settings.save(); buildSettings(); };
 }
 
+// ---------------- phone controls on the Rarible Droid site ----------------
+// The site draws the move pad and buttons above its footer; it shows them only while a round runs.
+let lastStatus = '';
+function postStatus() {
+  if (!embedded) return;
+  const panelOpen = ['settings', 'how', 'custom', 'results'].some((id) => $(id) && !$(id).hidden);
+  const active = ['intro', 'countdown', 'play', 'roundEnd'].includes(S.phase) && !panelOpen;
+  const special = (SPECIALS[(S.player && S.player.special) || Profile.special] || 'Dump Slam').split(' ').pop().toUpperCase();
+  const status = JSON.stringify({ active, paused: !!G.paused, special });
+  if (status === lastStatus) return;
+  lastStatus = status;
+  try { window.parent.postMessage({ channel: 'dump-guys-status', active, paused: !!G.paused, special }, location.origin); } catch (e) {}
+}
+
 // ---------------- main loop ----------------
 const MAXDT = /fastsim/.test(location.search) ? 0.12 : 0.05;
 let last = performance.now();
 let fwT = 0;
 function frame(now) {
+  postStatus();
   requestAnimationFrame(frame);
   let dt = Math.min(MAXDT, (now - last) / 1000);
   last = now;

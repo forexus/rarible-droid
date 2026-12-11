@@ -1,0 +1,23 @@
+/* Dump Guys phone controls on the Rarible Droid site: a rounded bar above the mobile nav. */
+.dg-platform-controls{position:fixed;left:50%;bottom:18px;transform:translateX(-50%);z-index:35;display:none;align-items:stretch;gap:10px;padding:9px;border:1px solid #2a4a7a;background:#0b1230f0;backdrop-filter:blur(16px);-webkit-backdrop-filter:blur(16px);border-radius:16px;box-shadow:0 8px 30px #0009;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;touch-action:none}
+.dg-platform-controls *{touch-action:none;-webkit-tap-highlight-color:transparent}
+.dg-pad{display:grid;grid-template-columns:repeat(3,46px);grid-template-rows:repeat(3,42px);grid-template-areas:"tl up tr" "left mid right" ". down .";gap:4px;padding:2px;border-radius:12px;cursor:pointer}
+.dg-arrow,.dg-turn,.dg-hub{display:flex;align-items:center;justify-content:center;border-radius:9px}
+.dg-arrow{border:1px solid #2f5d93;background:#14204a;color:#38e8ff;font:15px Arial,sans-serif;transition:background .06s}
+.dg-arrow.on{background:#38e8ff;color:#06102a;border-color:#38e8ff}
+.dg-hub{background:radial-gradient(circle,#38e8ff33 0 40%,transparent 41%)}
+.dg-turn{border:1px dashed #2f5d93;background:transparent;color:#9fb7e6;font:18px Arial,sans-serif;padding:0;cursor:pointer}
+.dg-turn:active{background:#14204a;color:#fff}
+.dg-actions{display:grid;grid-template-columns:62px 62px;grid-template-rows:42px 1fr;gap:6px}
+.dg-actions button{border:1px solid #2f5d93;border-radius:10px;background:#14204a;color:#e9f1ff;display:flex;align-items:center;justify-content:center;padding:0;cursor:pointer;transition:transform .05s,filter .05s}
+.dg-actions button span{font:800 11px/1 system-ui,-apple-system,Segoe UI,sans-serif;letter-spacing:.08em}
+.dg-actions button.on{transform:translateY(1px);filter:brightness(1.35)}
+.dg-actions button:focus-visible,.dg-turn:focus-visible{outline:2px solid #fbf000;outline-offset:2px}
+.dg-actions .dg-special{border-color:#fbf00088;color:#fbf000}
+.dg-actions .dg-dive{border-color:#ffc94a99;color:#ffc94a}
+.dg-actions .dg-jump{background:#fbf000;border-color:#fbf000;color:#0b1230;box-shadow:0 4px 0 #a89f00}
+.dg-actions .dg-jump span{font-size:13px}
+@media (hover:none),(pointer:coarse){.dg-platform-controls{display:flex}}
+@media(max-width:1023px){.dg-platform-controls{bottom:calc(88px + env(safe-area-inset-bottom,0px))}}
+@media(min-width:1024px){.dg-platform-controls{left:calc((100% - 20rem)/2)}}
+@media(max-width:340px){.dg-pad{grid-template-columns:repeat(3,42px);grid-template-rows:repeat(3,38px)}.dg-actions{grid-template-columns:56px 56px;grid-template-rows:38px 1fr}}
