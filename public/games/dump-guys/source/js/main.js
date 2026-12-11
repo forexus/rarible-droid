@@ -1031,10 +1031,13 @@ function postStatus() {
   if (touchUI.hidden === wantTouch) touchUI.hidden = !wantTouch;
   if (!embedded) return;
   const special = (SPECIALS[(S.player && S.player.special) || Profile.special] || 'Dump Slam').split(' ').pop().toUpperCase();
-  const status = JSON.stringify({ active, paused: !!G.paused, special });
+  // show: a show is running (rounds and the screens between them), so a phone page can give the
+  // game the whole screen until the player is back on the main menu
+  const show = ['intro', 'countdown', 'play', 'roundEnd', 'results', 'victory'].includes(S.phase);
+  const status = JSON.stringify({ active, show, paused: !!G.paused, special });
   if (status === lastStatus) return;
   lastStatus = status;
-  try { window.parent.postMessage({ channel: 'dump-guys-status', active, paused: !!G.paused, special }, location.origin); } catch (e) {}
+  try { window.parent.postMessage({ channel: 'dump-guys-status', active, show, paused: !!G.paused, special }, location.origin); } catch (e) {}
 }
 
 // ---------------- main loop ----------------

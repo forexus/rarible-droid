@@ -10,7 +10,7 @@ type Command = "jump" | "dive" | "grab" | "special";
  * Left: a move pad. Press anywhere on it and slide; the direction comes from where the finger is
  * relative to the pad's centre, so diagonals work. Its corners turn the camera. Right: actions.
  */
-export function DumpGuysControls({ frame, active, paused, special }: { frame: RefObject<HTMLIFrameElement | null>; active: boolean; paused: boolean; special: string }) {
+export function DumpGuysControls({ frame, active, paused, special, docked = false }: { frame: RefObject<HTMLIFrameElement | null>; active: boolean; paused: boolean; special: string; docked?: boolean }) {
   const [mounted, setMounted] = useState(false);
   const [dir, setDir] = useState({ x: 0, y: 0 });
   const [held, setHeld] = useState<Record<string, boolean>>({});
@@ -95,8 +95,8 @@ export function DumpGuysControls({ frame, active, paused, special }: { frame: Re
 
   return createPortal(
     <>
-      <link rel="stylesheet" href="/games/dump-guys/platform-controls.css?v=1" />
-      <div className="dg-platform-controls" role="group" aria-label="Dump Guys touch controls">
+      <link rel="stylesheet" href="/games/dump-guys/platform-controls.css?v=2" />
+      <div className={"dg-platform-controls" + (docked ? " dg-docked" : "")} role="group" aria-label="Dump Guys touch controls">
         <div
           ref={padRef}
           className="dg-pad"
