@@ -1022,9 +1022,14 @@ function buildSettings() {
 // The site draws the move pad and buttons above its footer; it shows them only while a round runs.
 let lastStatus = '';
 function postStatus() {
-  if (!embedded) return;
   const panelOpen = ['settings', 'how', 'custom', 'results'].some((id) => $(id) && !$(id).hidden);
   const active = ['intro', 'countdown', 'play', 'roundEnd'].includes(S.phase) && !panelOpen;
+  // The touch layer (swipe to look, in-game stick) exists only during a round. On menus it would
+  // sit on top of the buttons and swallow taps meant for Play.
+  const touchUI = $('touchUI');
+  const wantTouch = InputState.isTouch && active && !G.paused;
+  if (touchUI.hidden === wantTouch) touchUI.hidden = !wantTouch;
+  if (!embedded) return;
   const special = (SPECIALS[(S.player && S.player.special) || Profile.special] || 'Dump Slam').split(' ').pop().toUpperCase();
   const status = JSON.stringify({ active, paused: !!G.paused, special });
   if (status === lastStatus) return;

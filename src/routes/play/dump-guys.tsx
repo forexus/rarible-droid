@@ -79,6 +79,8 @@ function Game() {
       if (!data || typeof data !== "object") return;
       if (data.channel === "dump-guys-run-end") credit(data);
       if (data.channel === "dump-guys-status") {
+        // tell the game this page draws the phone buttons, so it can hide its own
+        frameWindow.postMessage({ channel: "dump-guys-control", command: "site-controls" }, window.location.origin);
         setStatus({ active: data.active === true, paused: data.paused === true, special: typeof data.special === "string" ? data.special.slice(0, 8) : "SLAM" });
       }
       // Open rooms: the game asks for the list, and a host announces or withdraws their own room.
