@@ -92,10 +92,10 @@ In Discord, type `/` and you should see `/verify`, `/balance`, `/points`, `/lead
 
 ## 4. Website
 
-The site is already published at https://rarible-droid.grok.me. It cannot see the bot until the Heroku URL is in `public/deploy.json`.
+The site is already published at https://rarible-droid.grok.me. It cannot see the bot until the Heroku URL is in `src/lib/bot-url.server.ts` (server-only, never sent to browsers).
 
 1. Send that Heroku URL back in this chat (`https://rarible-droid-bot-xxxxx.herokuapp.com`, no slash at the end).
-2. It gets written into `public/deploy.json` as `botUrl`.
+2. It gets written into `src/lib/bot-url.server.ts` as `BOT_URL`. Never put it under `public/`: everything there is downloadable by anyone.
 3. Press **Publish** in this Grok chat again. That is the upload. There is no FTP step.
 
 Wallets, country, and stage claims from every visitor go to that URL. Pasting the bot URL only under Admin → Security saves it in your browser, not for everyone else.

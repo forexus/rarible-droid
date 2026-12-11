@@ -4900,6 +4900,80 @@ async def http_ban_lift(request: web.Request) -> web.Response:
     return web.json_response({"ok": True})
 
 
+# ---- Points held at the tables survive restarts --------------------------------------
+# Table chips and open bets live in memory. A copy of what each member has at stake is kept in
+# the open_stakes table (deploy/supabase/open-stakes.sql). On start, refund_open_stakes() gives it
+# all back and clears it in one transaction, so a restart, deploy or crash never eats points.
+_stakes_written: dict[tuple[str, str], int] = {}
+_stakes_ready = False
+
+
+def tables_holding() -> dict[tuple[str, str], int]:
+    import house_games
+
+    out = dict(rooms.held()) if rooms is not None else {}
+    for key, amount in house_games.held().items():
+        out[key] = out.get(key, 0) + amount
+    return out
+
+
+def write_stakes(now: dict[tuple[str, str], int], before: dict[tuple[str, str], int]) -> None:
+    client = supabase()
+    if client is None:
+        return
+    gone = [key for key in before if key not in now]
+    changed = [{"discord_id": pid, "game": game, "amount": amount} for (pid, game), amount in now.items() if before.get((pid, game)) != amount]
+    if changed:
+        client.table("open_stakes").upsert(changed, on_conflict="discord_id,game").execute()
+    for pid, game in gone:
+        client.table("open_stakes").delete().eq("discord_id", pid).eq("game", game).execute()
+
+
+def refund_left_stakes() -> int:
+    client = supabase()
+    if client is None:
+        return 0
+    return int(client.rpc("refund_open_stakes", {}).execute().data or 0)
+
+
+async def keep_stakes() -> None:
+    global _stakes_written, _stakes_ready
+    retry_at = time.time() + 60
+    while True:
+        await asyncio.sleep(1)
+        if not _stakes_ready:
+            # The start-up refund failed (database briefly away?). Nothing new has been written,
+            # so retrying only ever refunds rows left from before the restart.
+            if time.time() >= retry_at:
+                retry_at = time.time() + 60
+                try:
+                    await asyncio.to_thread(refund_left_stakes)
+                    _stakes_ready = True
+                except Exception:
+                    pass
+            continue
+        try:
+            now = tables_holding()
+            if now != _stakes_written:
+                await asyncio.to_thread(write_stakes, now, dict(_stakes_written))
+                _stakes_written = now
+        except Exception as exc:
+            print(f"open stakes: {exc}")
+
+
+async def flush_stakes() -> None:
+    """Last write before Heroku stops the bot (it sends SIGTERM and waits up to 30 seconds)."""
+    global _stakes_written
+    if not _stakes_ready:
+        return
+    try:
+        now = tables_holding()
+        await asyncio.to_thread(write_stakes, now, dict(_stakes_written))
+        _stakes_written = now
+    except Exception as exc:
+        print(f"open stakes flush: {exc}")
+
+
 async def start_http() -> None:
     app = web.Application(client_max_size=16_384, middlewares=[token_mw, rate_mw, visit_mw])
     app.router.add_get("/health", health)
@@ -4942,11 +5016,36 @@ async def start_http() -> None:
     house_games.register(app, signature_ok, award, profile_row, check_recorded_game_roles)
     import daily_fortune_http
     daily_fortune_http.register(app, signature_ok, profile_row, supabase)
+    # Give back whatever the tables held when the bot last stopped, before anyone can sit down.
+    global _stakes_ready
+    try:
+        count = await asyncio.to_thread(refund_left_stakes)
+        if count:
+            print(f"refunded {count} open table stakes from before the restart")
+        _stakes_ready = True
+    except Exception as exc:
+        # Without the open_stakes table the tables still work, just without restart protection.
+        print(f"open stakes are off (run deploy/supabase/open-stakes.sql): {exc}")
+    asyncio.create_task(keep_stakes())
+    try:
+        import signal
+
+        asyncio.get_running_loop().add_signal_handler(signal.SIGTERM, lambda: asyncio.create_task(stop_cleanly()))
+    except (NotImplementedError, RuntimeError, ValueError):
+        pass
     runner = web.AppRunner(app)
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", API_PORT)
     await site.start()
     asyncio.create_task(asyncio.to_thread(prepare_ip_log))
+
+
+async def stop_cleanly() -> None:
+    await flush_stakes()
+    try:
+        await client.close()
+    except Exception:
+        pass
 
 
 async def main() -> None:

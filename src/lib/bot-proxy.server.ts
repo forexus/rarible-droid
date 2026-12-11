@@ -1,4 +1,4 @@
-import deploy from "../../public/deploy.json";
+import { BOT_URL } from "./bot-url.server";
 
 const ROUTES = new Set([
   "POST /v1/games/daily-fortune",
@@ -41,7 +41,7 @@ const ROUTES = new Set([
 
 export function botOrigin(): string {
   const fromEnv = (process.env.BOT_PUBLIC_URL || "").replace(/\/$/, "");
-  const fromFile = typeof deploy.botUrl === "string" ? deploy.botUrl.replace(/\/$/, "") : "";
+  const fromFile = BOT_URL.replace(/\/$/, "");
   return fromEnv || fromFile;
 }
 
