@@ -24,7 +24,8 @@ declare
   r record;
   n integer := 0;
 begin
-  for r in delete from open_stakes returning discord_id, game, amount loop
+  -- "where true": Supabase refuses a DELETE with no WHERE part (pg-safeupdate), even inside a function.
+  for r in delete from open_stakes where true returning discord_id, game, amount loop
     perform award_points(r.discord_id, r.amount, r.game || ' refund (bot restarted)', 'refund');
     n := n + 1;
   end loop;
