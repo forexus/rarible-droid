@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { DumpGuysControls } from "@/components/dump-guys-controls";
 import { toast } from "sonner";
 import gameVersion from "../../../public/games/dump-guys/version.json";
 import { NeedLink, Shell, usePractice } from "@/components/shell";
@@ -22,6 +23,23 @@ function Game() {
   const practiceRef = useRef(practice);
   practiceRef.current = practice;
   const run = useRef(0);
+  // what the game reports: whether a round is running, whether it is paused, the special's name
+  const [status, setStatus] = useState({ active: false, paused: false, special: "SLAM" });
+  // Phones: the control bar sits above the footer, so the game is sized to the space above it,
+  // and scrolled into view when a round starts, so the bean is never hidden behind the buttons.
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(pointer: coarse) and (max-width: 1023px)");
+    const update = () => setPhone(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  useEffect(() => {
+    if (!phone || !status.active || !frame.current) return;
+    const top = frame.current.getBoundingClientRect().top + window.scrollY - 64;
+    if (Math.abs(window.scrollY - top) > 8) window.scrollTo({ top, behavior: "smooth" });
+  }, [phone, status.active]);
   const given = useRef(0);
 
   useEffect(() => {
@@ -60,6 +78,9 @@ function Game() {
       const data = event.data;
       if (!data || typeof data !== "object") return;
       if (data.channel === "dump-guys-run-end") credit(data);
+      if (data.channel === "dump-guys-status") {
+        setStatus({ active: data.active === true, paused: data.paused === true, special: typeof data.special === "string" ? data.special.slice(0, 8) : "SLAM" });
+      }
       // Open rooms: the game asks for the list, and a host announces or withdraws their own room.
       if (data.channel === "dump-guys-rooms-list") {
         void dumpGuysRooms().then((rooms) => frameWindow.postMessage({ channel: "dump-guys-rooms", rooms: rooms ?? [], failed: rooms === null }, window.location.origin));
@@ -91,14 +112,17 @@ function Game() {
   }, []);
 
   return (
+    <>
     <iframe
       ref={frame}
       title="Dump Guys 3D knockout party game"
       src={GAME_SRC}
       allow="autoplay; fullscreen; gamepad"
       className="mt-4 w-full rounded-card border border-line bg-ink"
-      style={{ height: "max(550px, calc(100svh - 160px))" }}
+      style={{ height: phone ? "max(380px, calc(100svh - 64px - 88px - 168px - env(safe-area-inset-bottom, 0px)))" : "max(550px, calc(100svh - 160px))" }}
     />
+    <DumpGuysControls frame={frame} active={status.active} paused={status.paused} special={status.special} />
+    </>
   );
 }
 

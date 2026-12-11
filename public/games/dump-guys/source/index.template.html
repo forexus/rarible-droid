@@ -202,6 +202,8 @@ kbd { font-family: var(--display); border: 1px solid var(--cyan); color: var(--c
 
 /* ---------- touch ---------- */
 #touchUI { pointer-events: none; }
+#touchUI.siteControls #stickZone, #touchUI.siteControls .tbtns { display: none; }
+#touchUI.siteControls #lookZone { left: 0; width: 100%; top: 80px; }
 #stickZone { position: absolute; left: 0; bottom: 0; width: 45%; height: 60%; pointer-events: auto; }
 #lookZone { position: absolute; right: 0; top: 90px; width: 55%; height: 100%; pointer-events: auto; }
 #stick { position: absolute; left: 40px; bottom: 40px; width: 140px; height: 140px; border-radius: 50%; border: 1px solid rgba(56, 232, 255, .6); box-shadow: inset 0 0 20px rgba(56, 232, 255, .2); background: rgba(6, 10, 28, .3); pointer-events: none; opacity: .55; }
@@ -289,6 +291,7 @@ kbd { font-family: var(--display); border: 1px solid var(--cyan); color: var(--c
       <div class="keys">
         <span><kbd>WASD</kbd> / <kbd>L-stick</kbd></span><span>Run</span>
         <span><kbd>Mouse</kbd> / <kbd>R-stick</kbd></span><span>Look around (click the game to lock the mouse)</span>
+        <span><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd></span><span>Turn and tilt the camera</span>
         <span><kbd>Space</kbd> / <kbd>A</kbd></span><span>Jump over gaps, hurdles and low sweepers</span>
         <span><kbd>E</kbd> <kbd>Ctrl</kbd> <kbd>R-click</kbd> / <kbd>X</kbd></span><span>Dive. Jump then dive to fly further, or dive under high bars</span>
         <span><kbd>Shift</kbd> <kbd>L-click</kbd> / <kbd>RT</kbd></span><span>Hold to grab: climb ledges, hold rivals, steal tails</span>
