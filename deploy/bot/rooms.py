@@ -1267,6 +1267,28 @@ _LAST_TICK = 0.0
 POKER = Poker()
 BLACKJACK = Blackjack()
 WHEEL = Roulette()
+
+
+def held() -> dict[tuple[str, str], int]:
+    """Points the tables hold for each member right now, which a restart would otherwise lose:
+    poker chips (plus what is in the pot of a hand in play), an unsettled blackjack bet, and
+    roulette chips on the current spin."""
+    out: dict[tuple[str, str], int] = {}
+
+    def add(pid: str, game: str, amount: int) -> None:
+        if pid and not pid.startswith("bot:") and amount > 0:
+            out[(pid, game)] = out.get((pid, game), 0) + int(amount)
+
+    live = POKER.street not in {"idle", "over"}
+    for seat in POKER.seats:
+        if seat and not seat["bot"]:
+            add(seat["pid"], "Poker", int(seat.get("stack") or 0) + (int(seat.get("totalIn") or 0) if live else 0))
+    for seat in BLACKJACK.seats:
+        if seat and not seat["bot"] and not seat.get("result"):
+            add(seat["pid"], "Blackjack", int(seat.get("bet") or 0))
+    for pid, row in WHEEL.players.items():
+        add(pid, "Roulette", sum(int(v or 0) for v in row.get("bets", {}).values()))
+    return out
 POKER.balance_bots()
 BLACKJACK.balance_bots()
 

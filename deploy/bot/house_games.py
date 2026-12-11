@@ -333,9 +333,23 @@ def table_view(table: dict[str, Any] | None) -> dict[str, Any] | None:
 
 # ------------------------------------------------------------- endpoints
 
+OPEN_TABLES: dict[str, dict[str, Any]] = {}
+
+
+def held() -> dict[tuple[str, str], int]:
+    """Points sitting in unfinished card-table hands."""
+    out: dict[tuple[str, str], int] = {}
+    for uid, table in OPEN_TABLES.items():
+        if table and table.get("phase") != "done":
+            put = int((table.get("seats") or [{}])[0].get("put") or 0)
+            if put > 0:
+                out[(uid, "Tic Tac Toe")] = put
+    return out
+
+
 def register(app: web.Application, signature_ok, award, profile_row, record_roles) -> None:
     slot_state: dict[str, dict[str, Any]] = {}
-    tables: dict[str, dict[str, Any]] = {}
+    tables: dict[str, dict[str, Any]] = OPEN_TABLES
     locks: dict[str, asyncio.Lock] = {}
 
     async def read(request: web.Request) -> tuple[dict[str, Any] | None, web.Response | None]:
