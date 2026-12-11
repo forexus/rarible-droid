@@ -236,8 +236,8 @@ class Poker:
         others = [s for s in self.humans() if s["pid"] != pid]
         live = self.street not in {"idle", "over"}
         if not others:
+            # Leaving mid-hand forfeits what is already in the pot, exactly like folding.
             if seat and live:
-                seat["stack"] += int(seat.get("totalIn") or 0)
                 seat["totalIn"] = 0
                 seat["streetBet"] = 0
             if seat:
@@ -678,12 +678,7 @@ class Blackjack:
         if i < 0:
             return None
         seat = self.seats[i]
-        others = [s for s in self.humans() if s["pid"] != pid]
-        if seat and not others and self.phase == "play" and int(seat.get("bet") or 0) > 0 and not seat.get("result"):
-            try:
-                _pay(pid, int(seat["bet"]), "Blackjack leave", "refund")
-            except Exception:
-                pass
+        # Leaving mid-hand forfeits the bet: a refund here would let a player keep only the wins.
         was = self.turn == i
         self.seats[i] = None
         if not self.humans():
@@ -1049,6 +1044,27 @@ def _covers(spot: str, n: int) -> bool:
     return False
 
 
+def _spots() -> frozenset[str]:
+    spots = {f"n{n}" for n in range(37)}
+    spots |= {"red", "yellow", "black", "odd", "even", "low", "high", "d1", "d2", "d3", "c1", "c2", "c3", "ff", "st-0-1", "st-0-2"}
+    spots |= {"sp-0-1", "sp-0-2", "sp-0-3"}
+    for n in range(1, 37):
+        if n % 3 != 0:
+            spots.add(f"sp-{n}-{n + 1}")
+        if n <= 33:
+            spots.add(f"sp-{n}-{n + 3}")
+        if n % 3 != 0 and n <= 32:
+            spots.add(f"cr-{n}")
+    for n in range(1, 37, 3):
+        spots.add(f"st-{n}")
+        if n <= 31:
+            spots.add(f"sx-{n}")
+    return frozenset(spots)
+
+
+SPOTS = _spots()
+
+
 def _mult(spot: str) -> int:
     if spot.startswith("n"):
         return 36
@@ -1087,7 +1103,7 @@ class Roulette:
     def place(self, pid: str, name: str, spot: str, amount: int, points: int) -> str | None:
         if self.phase != "betting":
             return "Betting is closed."
-        if amount not in {10, 25, 50, 100} or not spot or len(spot) > 16:
+        if amount not in {10, 25, 50, 100} or spot not in SPOTS:
             return "Bad bet."
         if points < amount:
             return "Not enough points."
@@ -1142,7 +1158,7 @@ class Roulette:
         for pid, row in self.players.items():
             back = win = 0
             for spot, amount in row["bets"].items():
-                if amount and _covers(str(spot), self.number):
+                if amount and spot in SPOTS and _covers(str(spot), self.number):
                     back += int(amount)
                     win += int(amount) * (_mult(str(spot)) - 1)
             row["last"] = dict(row["bets"])
@@ -1244,90 +1260,6 @@ class Roulette:
         }
 
 
-class Rush:
-    def __init__(self) -> None:
-        self.players: dict[str, dict[str, Any]] = {}
-        self.drops: list[dict[str, Any]] = []
-        self.ends = time.time() + 40
-        self.spawn = 0.0
-        self.seq = 0
-
-    def player(self, pid: str, name: str) -> dict[str, Any]:
-        row = self.players.get(pid)
-        if not row:
-            row = {"name": name[:24] or "Player", "x": 180, "score": 0, "seen": time.time(), "settled": False}
-            self.players[pid] = row
-        row["seen"] = time.time()
-        row["name"] = name[:24] or row["name"]
-        return row
-
-    def move(self, pid: str, name: str, x: float) -> None:
-        row = self.player(pid, name)
-        row["x"] = max(28, min(332, float(x)))
-
-    def _settle(self, row: dict[str, Any], pid: str) -> None:
-        if row["settled"]:
-            return
-        row["settled"] = True
-        delta = int(row["score"])
-        if delta > 0:
-            _pay(pid, delta, "Floor Rush", "earn")
-        elif delta < 0:
-            try:
-                _pay(pid, delta, "Floor Rush", "spend")
-            except Exception:
-                pass
-
-    def tick(self, now: float, dt: float = 0.25) -> None:
-        step = dt if dt > 0 else 0.25
-        if now >= self.ends:
-            for pid, row in list(self.players.items()):
-                self._settle(row, pid)
-            self.drops = []
-            self.ends = now + 40
-            self.spawn = 0
-            for row in self.players.values():
-                row["score"] = 0
-                row["settled"] = False
-        stale = [pid for pid, row in self.players.items() if now - row["seen"] > 8]
-        for pid in stale:
-            self._settle(self.players[pid], pid)
-            self.players.pop(pid, None)
-        self.spawn -= dt
-        if self.players and self.spawn <= 0:
-            self.spawn = 0.45
-            roll = secrets.randbelow(100)
-            kind = "rare" if roll > 86 else "rug" if roll > 62 else "mint"
-            self.drops.append({"x": 20 + secrets.randbelow(300), "y": -10, "kind": kind, "vy": 90 + secrets.randbelow(80)})
-        for drop in self.drops:
-            drop["y"] += drop["vy"] * dt
-        kept = []
-        for drop in self.drops:
-            hit = False
-            if drop["y"] > 424:
-                for row in self.players.values():
-                    if abs(drop["x"] - row["x"]) < 28:
-                        row["score"] += 15 if drop["kind"] == "rare" else -8 if drop["kind"] == "rug" else 5
-                        hit = True
-                        break
-            if not hit and drop["y"] <= 480:
-                kept.append(drop)
-        self.drops = kept
-        self.seq += 1
-
-    def view(self, pid: str, name: str) -> dict[str, Any]:
-        you = self.players.get(pid)
-        return {
-            "ok": True,
-            "left": max(0, int(self.ends - time.time())),
-            "seq": self.seq,
-            "you": you["x"] if you else 180,
-            "score": you["score"] if you else 0,
-            "drops": [{"x": d["x"], "y": d["y"], "kind": d["kind"]} for d in self.drops],
-            "players": [{"name": row["name"], "x": row["x"], "score": row["score"], "you": key == pid} for key, row in self.players.items()],
-        }
-
-
 LEDGER: list[dict[str, Any]] = []
 _LEDGER_SEQ = 1
 _REV = 0
@@ -1335,7 +1267,6 @@ _LAST_TICK = 0.0
 POKER = Poker()
 BLACKJACK = Blackjack()
 WHEEL = Roulette()
-RUSH = Rush()
 POKER.balance_bots()
 BLACKJACK.balance_bots()
 
@@ -1348,7 +1279,6 @@ def tick(now: float | None = None) -> None:
     POKER.tick(moment)
     BLACKJACK.tick(moment)
     WHEEL.tick(moment)
-    RUSH.tick(moment, dt)
 
 
 def _ack(pid: str, ids: Any) -> None:
@@ -1447,10 +1377,4 @@ def act(game: str, pid: str, name: str, action: str, body: dict[str, Any]) -> di
             view["ok"] = False
             view["error"] = note
         return _stamp(view)
-    if game == "rush":
-        if action == "move":
-            RUSH.move(pid, label, float(body.get("x") or 180))
-        else:
-            RUSH.player(pid, label)
-        return _stamp(_with_ledger(RUSH.view(pid, label), pid))
     return _stamp({"ok": False, "error": "Unknown table."})

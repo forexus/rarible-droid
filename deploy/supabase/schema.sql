@@ -198,21 +198,16 @@ drop policy if exists feed_read on feed_events;
 drop policy if exists stage_read on stage_events;
 drop policy if exists channels_read on channel_config;
 
-create policy profiles_read on profiles for select to anon using (true);
 create policy roles_read on roles for select to anon using (true);
-create policy user_roles_read on user_roles for select to anon using (true);
 create policy raffles_read on raffles for select to anon using (true);
-create policy tickets_read on raffle_tickets for select to anon using (true);
 create policy feed_read on feed_events for select to anon using (true);
 create policy stage_read on stage_events for select to anon using (true);
 create policy channels_read on channel_config for select to anon using (true);
 
--- Ledger and bans stay private to the service role.
--- Wallet column is on profiles, which anon can read. If you want wallets private,
--- drop profiles_read and expose only the leaderboard view:
---   grant select on leaderboard to anon;
--- For the first deploy, profiles are readable so the site can show a connected collector.
--- Remove profiles_read before a public launch if wallets must stay hidden.
+-- Profiles (wallets, pause status), role grants, raffle tickets, the ledger and bans stay private
+-- to the service role: the site reads all of them through the bot. Running this file again never
+-- opens them up. The public key only gets the leaderboard view, which has no wallet columns.
+grant select on leaderboard to anon;
 
 alter table profiles add column if not exists wallet_evm text;
 alter table profiles add column if not exists wallet_sol text;

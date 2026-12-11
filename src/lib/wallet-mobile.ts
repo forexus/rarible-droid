@@ -1,4 +1,4 @@
-type Verification = { discordId?: string; name?: string; stamp?: string; signature?: string; back?: "profile" };
+type Verification = { discordId?: string; handoff?: string; back?: "profile" };
 
 export function isMobileBrowser(userAgent: string, touchPoints = 0): boolean {
   return /Android|iPhone|iPad|iPod/i.test(userAgent) || (/Macintosh/i.test(userAgent) && touchPoints > 1);
@@ -9,20 +9,17 @@ export function walletIcon(id: string): string {
   return `/wallets/${brand === "metamask" ? "metaMask" : brand}.svg`;
 }
 
-// Only copy the existing signed Discord verification, never the browser's full
-// persisted state or service credentials. Fragments stay out of HTTP requests.
+// A wallet app loads this link through its company's servers, so it must never carry the 7-day
+// login. It carries a one-time code that works once, for ten minutes (see /v1/handoff on the bot).
 export function walletTarget(origin: string, wallet: string, verification: Verification = {}): string {
   const back = verification.back === "profile" ? "/profile" : "/onboarding";
   const url = new URL(back, origin);
   if (url.protocol !== "https:" && url.protocol !== "http:") throw new Error("Unsupported site URL");
   url.searchParams.set("wallet", wallet);
-  if (/^\d{15,22}$/.test(verification.discordId ?? "") && verification.stamp && verification.signature) {
+  if (/^\d{15,22}$/.test(verification.discordId ?? "") && /^[\w-]{20,64}$/.test(verification.handoff ?? "")) {
     url.pathname = "/verify";
     url.search = "";
-    const hash = new URLSearchParams({
-      d: verification.discordId!, u: verification.name || "collector",
-      t: verification.stamp, s: verification.signature, wallet,
-    });
+    const hash = new URLSearchParams({ h: verification.handoff!, wallet });
     if (verification.back === "profile") hash.set("back", "profile");
     url.hash = hash.toString();
   }

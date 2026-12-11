@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { reportFromBot, type AnalyticsRange, type AnalyticsReport } from "./analytics";
 import { askBot } from "./bot-proxy";
-import { playTable } from "./pit";
 import { useFloor } from "./store";
 import { proofBody } from "./wallet-proof";
 import type { MoveKind, NftChain, Raffle, RoleDef, RoleGroup, RoleRule } from "./types";
@@ -72,6 +71,23 @@ function asRole(raw: unknown): RoleDef | null {
     discordRoleId: String(row.discordRoleId || ""),
     rule: asRule(row.rule),
   };
+}
+
+/** A one-time, ten-minute code that stands in for the login inside a wallet-app link. */
+export async function walletHandoffCode(): Promise<string> {
+  const who = signer();
+  if (!who) return "";
+  const res = await askBot("POST", "/v1/handoff/new", whoBody(who)).catch(() => null);
+  return res && res.ok && typeof res.body.code === "string" ? res.body.code : "";
+}
+
+/** Swap a wallet-app link's one-time code for the login it stands in for. */
+export async function redeemWalletHandoff(code: string): Promise<{ d: string; u: string; t: string; s: string } | null> {
+  const res = await askBot("POST", "/v1/handoff/take", { code }).catch(() => null);
+  if (!res || !res.ok) return null;
+  const b = res.body;
+  if (typeof b.d !== "string" || typeof b.t !== "string" || typeof b.s !== "string") return null;
+  return { d: b.d, u: typeof b.u === "string" ? b.u : "collector", t: b.t, s: b.s };
 }
 
 export async function pullAccount(): Promise<{ onboarded: boolean } | null> {
@@ -483,16 +499,12 @@ async function roomSyncNow(input: Record<string, unknown>): Promise<TableView> {
   let view: Record<string, unknown> | null = null;
   let mirror = false;
   const remoteError = remote?.body && typeof remote.body.error === "string" ? remote.body.error : "";
-  if (!(!remote || remote.status === 0 || remote.status === 404 || remoteError === "Tables run on the website.") && remote) {
-    view = remote.body;
-    mirror = true;
-  } else {
-    const reply = await playTable({ data: { json: JSON.stringify(payload) } }).catch(() => null);
-    if (reply && typeof reply.json === "string") {
-      const parsed = JSON.parse(reply.json) as unknown;
-      view = parsed && typeof parsed === "object" ? (parsed as Record<string, unknown>) : {};
-    }
+  // Tables run only on the bot. There is no copy on the website: it could not check who is playing.
+  if (!remote || remote.status === 0 || remote.status === 404 || remoteError === "Tables run on the website.") {
+    return { ok: false, error: "The tables are offline right now. Try again in a minute." };
   }
+  view = remote.body;
+  mirror = true;
   if (!view) return { ok: false, error: "The table did not answer." };
   if (mine < appliedTicket) return { ok: true, stale: true };
   appliedTicket = mine;
