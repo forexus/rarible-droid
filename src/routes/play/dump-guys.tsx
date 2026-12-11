@@ -23,10 +23,12 @@ function Game() {
   const practiceRef = useRef(practice);
   practiceRef.current = practice;
   const run = useRef(0);
-  // what the game reports: whether a round is running, whether it is paused, the special's name
-  const [status, setStatus] = useState({ active: false, paused: false, special: "SLAM" });
-  // Phones: the control bar sits above the footer, so the game is sized to the space above it,
-  // and scrolled into view when a round starts, so the bean is never hidden behind the buttons.
+  // what the game reports: whether a round is running, whether a show is on (rounds and the screens
+  // between them), whether it is paused, the special's name
+  const [status, setStatus] = useState({ active: false, show: false, paused: false, special: "SLAM" });
+  // Phones: while a show is on, the game takes the whole screen (no site header or footer) and the
+  // buttons sit in their own strip below it, so they never cover the game. Back on the main menu
+  // (or after quitting from pause) the page returns to normal.
   const [phone, setPhone] = useState(false);
   useEffect(() => {
     const query = window.matchMedia("(pointer: coarse) and (max-width: 1023px)");
@@ -35,11 +37,20 @@ function Game() {
     query.addEventListener("change", update);
     return () => query.removeEventListener("change", update);
   }, []);
+  const full = phone && status.show;
+  const buttons = full && status.active && !status.paused;
+  // no page scrolling behind the full-screen game
   useEffect(() => {
-    if (!phone || !status.active || !frame.current) return;
-    const top = frame.current.getBoundingClientRect().top + window.scrollY - 64;
-    if (Math.abs(window.scrollY - top) > 8) window.scrollTo({ top, behavior: "smooth" });
-  }, [phone, status.active]);
+    if (!full) return;
+    const html = document.documentElement;
+    const before = [html.style.overflow, document.body.style.overflow];
+    html.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    return () => {
+      html.style.overflow = before[0];
+      document.body.style.overflow = before[1];
+    };
+  }, [full]);
   const given = useRef(0);
 
   useEffect(() => {
@@ -81,7 +92,7 @@ function Game() {
       if (data.channel === "dump-guys-status") {
         // tell the game this page draws the phone buttons, so it can hide its own
         frameWindow.postMessage({ channel: "dump-guys-control", command: "site-controls" }, window.location.origin);
-        setStatus({ active: data.active === true, paused: data.paused === true, special: typeof data.special === "string" ? data.special.slice(0, 8) : "SLAM" });
+        setStatus({ active: data.active === true, show: data.show === true || data.active === true, paused: data.paused === true, special: typeof data.special === "string" ? data.special.slice(0, 8) : "SLAM" });
       }
       // Open rooms: the game asks for the list, and a host announces or withdraws their own room.
       if (data.channel === "dump-guys-rooms-list") {
@@ -114,17 +125,19 @@ function Game() {
   }, []);
 
   return (
-    <>
-    <iframe
-      ref={frame}
-      title="Dump Guys 3D knockout party game"
-      src={GAME_SRC}
-      allow="autoplay; fullscreen; gamepad"
-      className="mt-4 w-full rounded-card border border-line bg-ink"
-      style={{ height: phone ? "max(380px, calc(100svh - 64px - 88px - 168px - env(safe-area-inset-bottom, 0px)))" : "max(550px, calc(100svh - 160px))" }}
-    />
-    <DumpGuysControls frame={frame} active={status.active} paused={status.paused} special={status.special} />
-    </>
+    // The box keeps the game's place in the page while the game itself is lifted to full screen,
+    // so nothing jumps when it comes back. The iframe is never moved in the document (that would reload it).
+    <div className="mt-4" style={{ height: phone ? "max(420px, calc(100svh - 56px - 88px - 24px - env(safe-area-inset-bottom, 0px)))" : "max(550px, calc(100svh - 160px))" }}>
+      <iframe
+        ref={frame}
+        title="Dump Guys 3D knockout party game"
+        src={GAME_SRC}
+        allow="autoplay; fullscreen; gamepad"
+        className={full ? "fixed inset-x-0 top-0 z-50 w-full bg-ink" : "h-full w-full rounded-card border border-line bg-ink"}
+        style={full ? { height: buttons ? "calc(100dvh - 150px - env(safe-area-inset-bottom, 0px))" : "100dvh" } : undefined}
+      />
+      <DumpGuysControls frame={frame} active={status.active} paused={status.paused} special={status.special} docked={full} />
+    </div>
   );
 }
 
