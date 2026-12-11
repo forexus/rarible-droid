@@ -1,3 +1,4 @@
+import { DiscordIcon } from "./discord-icon";
 import { Link, useRouterState } from "@tanstack/react-router";
 import { Dices, Gamepad2, Radio, Store, Ticket, Trophy, UserRound } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
@@ -10,6 +11,8 @@ import { confirmAccess, pullAccount, pullSharedRoles, rollWeekly } from "@/lib/f
 import { Avatar, BadgeCheck } from "./bits";
 
 const DISCORD_SERVER = "https://discord.com/channels/722374645528920105";
+/** Invite to the Rarible Discord server: works for new members and opens the server for existing ones. */
+const DISCORD_INVITE = "https://discord.gg/kpsTFrsfCq";
 
 const links = [
   { to: "/", label: "Lobby", icon: Radio },
@@ -229,7 +232,17 @@ export function Shell({ children }: { children: ReactNode }) {
             </a>
           ))}
         </nav>
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-1.5 sm:gap-2">
+          <a
+            href={DISCORD_INVITE}
+            target="_blank"
+            rel="noreferrer"
+            aria-label="Join the Rarible Discord"
+            title="Join the Rarible Discord"
+            className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-md hover:bg-ink/10"
+          >
+            <DiscordIcon className="h-6 w-6" />
+          </a>
           {linked ? (
             <span className="rounded-md bg-ink px-3 py-1.5 text-sm font-semibold text-volt">{formatPts(me.points)} pts</span>
           ) : (
@@ -331,13 +344,31 @@ export function NeedLink({ children }: { children: ReactNode }) {
     <div className="rounded-card border border-line bg-ink-2 p-6">
       <p className="font-wordmark text-2xl text-volt">Verify first</p>
       <p className="mt-2 max-w-md text-sm text-mute">
-        In the Rarible Discord server, type /verify. The bot replies with a private link. Open it here, then save one wallet.
+        Join the Rarible Discord server, then type /verify there. The bot replies with a private link. Open it here, then save one wallet.
       </p>
-      <Link to="/verify" className="mt-4 inline-flex min-h-11 items-center rounded-lg bg-volt px-4 text-sm font-semibold text-ink">
-        Start verification
-      </Link>
+      <div className="mt-4 flex flex-col gap-2 sm:flex-row">
+        <Link to="/verify" className="inline-flex min-h-11 w-full items-center justify-center rounded-lg bg-volt px-4 text-sm font-semibold text-ink sm:w-auto">
+          Start verification
+        </Link>
+        <JoinDiscord />
+      </div>
     </div>
   );
 }
 
-export { DISCORD_SERVER };
+export { DISCORD_SERVER, DISCORD_INVITE };
+
+/** Secondary button that opens the Discord invite in a new tab. */
+export function JoinDiscord({ className }: { className?: string }) {
+  return (
+    <a
+      href={DISCORD_INVITE}
+      target="_blank"
+      rel="noreferrer"
+      className={cn("inline-flex min-h-11 w-full items-center justify-center gap-2 rounded-lg border border-line px-4 text-sm font-semibold hover:border-volt sm:w-auto", className)}
+    >
+      <DiscordIcon className="h-5 w-5" />
+      Join Discord
+    </a>
+  );
+}
