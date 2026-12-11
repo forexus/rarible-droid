@@ -1319,8 +1319,25 @@ class FinalLevel extends Level {
     this.flyPath = [new THREE.Vector3(26, 12, 26), new THREE.Vector3(-22, -10, 18), new THREE.Vector3(0, 14, -22)];
     this.flyLook = [new THREE.Vector3(0, -6, 0), new THREE.Vector3(0, -9, 0), new THREE.Vector3(0, -4, 0)];
   }
+  /** Start a tile's collapse (and tell the other players online). */
+  breakTile(tile) {
+    if (tile.state !== 'idle') return;
+    tile.state = 'shake'; tile.t = 0;
+    if (G.net) G.net.event('tile', tile.idx);
+  }
   update(dt, t) {
     super.update(dt, t);
+    // Standing still is no hiding place: a tile you have stood on for a second starts to break,
+    // even if you never moved (landing on a tile already breaks it straight away).
+    if (G.roundActive) {
+      for (const c of this.chars) {
+        const tile = !c.out && !c.remote && c.grounded && c.groundCol && c.groundCol.data && c.groundCol.data.tile;
+        if (!tile || tile.state !== 'idle') { c.tileStand = 0; c.tileOn = null; continue; }
+        if (c.tileOn !== tile) { c.tileOn = tile; c.tileStand = 0; }
+        c.tileStand += dt;
+        if (c.tileStand >= 1) { this.breakTile(tile); c.tileStand = 0; }
+      }
+    }
     for (const tl of this.tiles) {
       if (tl.state === 'shake') {
         tl.t += dt;
