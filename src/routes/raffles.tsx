@@ -222,6 +222,7 @@ function Machine({
         <Row k="Joined" v={String(groups.size)} />
         <Row k="Tickets" v={String(raffle.entries.length)} />
         <Row k="You" v={mine.length > 0 ? `${mine.length}/${cap}` : `0/${cap}`} />
+        {drawn && raffle.draw?.seed ? <ProofRow k="Seed" v={raffle.draw.seed} /> : raffle.commitment ? <ProofRow k="Seed hash" v={raffle.commitment} /> : null}
       </dl>
       <div className="mt-3 h-11">
         {canPress ? (
@@ -334,6 +335,21 @@ function TicketRoll({ raffle, onClose }: { raffle: Raffle; onClose: () => void }
           ))}
         </ol>
       </div>
+    </div>
+  );
+}
+
+/** The draw is committed before tickets close: sha256(seed) is shown now, the seed after the draw.
+ * Tap to copy the full value. */
+function ProofRow({ k, v }: { k: string; v: string }) {
+  return (
+    <div className="flex justify-between gap-3 text-mute">
+      <dt>{k}</dt>
+      <dd>
+        <button type="button" className="text-volt" title={v} aria-label={`Copy ${k.toLowerCase()} ${v}`} onClick={() => void navigator.clipboard?.writeText(v).catch(() => undefined)}>
+          {v.slice(0, 12)}…
+        </button>
+      </dd>
     </div>
   );
 }

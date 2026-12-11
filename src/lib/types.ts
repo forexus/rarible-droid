@@ -71,6 +71,8 @@ export type RaffleDraw = {
   winnerEvm?: string | null;
   winnerSol?: string | null;
   shuffleHash: string;
+  /** The raffle's seed, revealed after the draw (sha256 of it is the raffle's commitment). */
+  seed?: string;
   index: number;
   orderLength: number;
   sample: number[];
@@ -94,6 +96,8 @@ export type Raffle = {
   status: "open" | "drawn";
   entries: RaffleEntry[];
   nextTicket: number;
+  /** sha256 of the draw seed, published while tickets are on sale. */
+  commitment?: string;
   draw?: RaffleDraw;
 };
 
