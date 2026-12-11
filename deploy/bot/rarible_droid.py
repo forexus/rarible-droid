@@ -13,6 +13,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import hmac
+import itertools
 import ipaddress
 import json
 import os
@@ -68,6 +69,17 @@ REQUIRE_TOKEN = os.environ.get("BOT_REQUIRE_TOKEN", "").strip().lower() in {"1",
 # address is not proof of a second account. With it off, matches are only written to the log.
 DUPLICATE_IP_PAUSE = os.environ.get("DUPLICATE_IP_PAUSE", "").strip() == "1"
 _dup_logged: set[str] = set()
+# No in-memory map keyed by something a visitor controls (an address, a rate-limit key) may grow
+# past this. Older entries are dropped first; the database keeps the real history.
+CACHE_LIMIT = 20_000
+
+
+def bound_cache(cache: dict[Any, Any], limit: int = CACHE_LIMIT) -> None:
+    """Drop the oldest entries (insertion order) once the map passes the limit, down to 90%."""
+    if len(cache) <= limit:
+        return
+    for key in list(itertools.islice(iter(cache), len(cache) - int(limit * 0.9))):
+        cache.pop(key, None)
 STAFF_LINK_MAX_AGE = 24 * 3600
 RPCS = {
     "ethereum": ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"],
@@ -4680,9 +4692,11 @@ async def release_automatic_pause(discord_id: str) -> None:
 
 
 def _remember_ip(ip: str, discord_id: str) -> list[str]:
-    seen = _ip_seen.setdefault(ip, [])
+    seen = _ip_seen.pop(ip, [])     # re-insert, so the oldest-seen addresses are dropped first
+    _ip_seen[ip] = seen
     if discord_id not in seen:
         seen.append(discord_id)
+    bound_cache(_ip_seen)
     return seen
 
 
@@ -4719,7 +4733,9 @@ async def note_visit(discord_id: str, ip: str) -> None:
     fresh = now - _ip_recent.get(key, 0) >= 600
     seen = _remember_ip(ip, discord_id)
     if fresh:
+        _ip_recent.pop(key, None)
         _ip_recent[key] = now
+        bound_cache(_ip_recent)
         client = supabase()
         if client is not None and _ip_table_ready:
             try:
@@ -4746,6 +4762,8 @@ async def note_visit(discord_id: str, ip: str) -> None:
     if not DUPLICATE_IP_PAUSE:
         note = f"{ip}|{','.join(seen)}"
         if note not in _dup_logged:
+            if len(_dup_logged) >= CACHE_LIMIT:
+                _dup_logged.clear()     # only stops repeat log lines; forgetting just logs again
             _dup_logged.add(note)
             print(f"shared address {ip}: {', '.join(seen)} (not paused; review in the IP log)")
         return
@@ -4761,28 +4779,55 @@ async def token_mw(request: web.Request, handler):
 
 
 _buckets: dict[str, tuple[float, float]] = {}
+_member_buckets: dict[str, tuple[float, float]] = {}
 RATE_PER_SECOND = 8.0
 RATE_BURST = 40.0
 
 
+def _take(buckets: dict[str, tuple[float, float]], key: str, now: float) -> bool:
+    """One request from `key`'s token bucket. False when it is empty."""
+    level, last = buckets.pop(key, (RATE_BURST, now))
+    level = min(RATE_BURST, level + (now - last) * RATE_PER_SECOND)
+    allowed = level >= 1
+    buckets[key] = (level - 1 if allowed else level, now)   # most recent last, so trimming drops idle keys
+    bound_cache(buckets)
+    return allowed
+
+
+def signed_member(body: Any) -> str:
+    """The Discord ID a request is signed for, or "". Only the HMAC is checked (no database call):
+    enough to know whose link it is, so nobody can use up another member's allowance."""
+    if not isinstance(body, dict) or not VERIFY_SECRET:
+        return ""
+    discord_id, stamp, digest = str(body.get("discord_id") or ""), str(body.get("t") or ""), str(body.get("s") or "")
+    if not discord_id.isdigit() or not stamp.isdigit() or abs(time.time() - int(stamp)) > 7 * 24 * 3600:
+        return ""
+    expected = hmac.new(VERIFY_SECRET.encode(), f"{discord_id}.{stamp}".encode(), hashlib.sha256).hexdigest()
+    return discord_id if hmac.compare_digest(expected, digest) else ""
+
+
 @web.middleware
 async def rate_mw(request: web.Request, handler):
-    """Each visitor gets a steady 8 requests a second (40 in a burst), so one flood can no longer
-    tie up the bot for everyone else."""
+    """Each visitor address and each signed-in member gets a steady 8 requests a second (40 in a
+    burst), so one flood can no longer tie up the bot for everyone else, and a member cannot get
+    around the limit by switching addresses."""
     if not request.path.startswith("/v1/"):
         return await handler(request)
     # Key on the visitor, never on the website's own servers (that would throttle everyone together).
     forwarded = str(request.headers.get("X-RD-Client-IP", "")).split(",")[0].strip()[:64]
     who = request_ip(request) or (f"fwd:{forwarded}" if forwarded else "") or peer_ip(request) or "?"
     now = time.monotonic()
-    level, last = _buckets.get(who, (RATE_BURST, now))
-    level = min(RATE_BURST, level + (now - last) * RATE_PER_SECOND)
-    if level < 1:
-        _buckets[who] = (level, now)
-        return web.json_response({"ok": False, "error": "Slow down a moment."}, status=429)
-    _buckets[who] = (level - 1, now)
-    if len(_buckets) > 20_000:
-        _buckets.clear()
+    slow = web.json_response({"ok": False, "error": "Slow down a moment."}, status=429)
+    if not _take(_buckets, who, now):
+        return slow
+    if request.method == "POST" and request.can_read_body:
+        try:
+            body = await request.json()   # aiohttp keeps the body, so the handler can read it again
+        except Exception:
+            body = None
+        member = signed_member(body)
+        if member and not _take(_member_buckets, member, now):
+            return slow
     return await handler(request)
 
 

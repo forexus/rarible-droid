@@ -609,6 +609,8 @@ class _FakeRequest:
         self.path = path
         self.headers = {"X-RD-Client-IP": ip}
         self.remote = "127.0.0.1"
+        self.method = "GET"
+        self.can_read_body = False
 
 
 class M5_RateLimitsAndCaches(unittest.IsolatedAsyncioTestCase):
@@ -644,18 +646,48 @@ class M5_RateLimitsAndCaches(unittest.IsolatedAsyncioTestCase):
         self.assertLess(took, 1.0, "requests did not fit in one second")
         self.assertGreater(codes.count(429), 0)
 
+    SECRET = "verify-secret-for-tests"
+
+    def _signed(self, discord_id: str) -> dict[str, str]:
+        import hashlib
+        import hmac as hmac_mod
+
+        stamp = str(int(time.time()))
+        sig = hmac_mod.new(self.SECRET.encode(), f"{discord_id}.{stamp}".encode(), hashlib.sha256).hexdigest()
+        return {"discord_id": discord_id, "t": stamp, "s": sig}
+
     async def test_m5_one_member_many_addresses_gets_429(self) -> None:
-        # Same member (same discord_id), but each request arrives from a different address, e.g. a
-        # rotating proxy. FINDINGS asks for a per-member limit as well as a per-IP one.
-        getattr(bot, "_buckets", {}).clear()
-        async with TestClient(TestServer(self._app())) as client:
-            codes = []
-            for i in range(100):
-                res = await client.post("/v1/points", json={"discord_id": "555"}, headers={"X-RD-Client-IP": f"203.0.113.{i}"})
-                codes.append(res.status)
-                res.release()
+        # One member (a valid signed /verify link), but each request arrives from a different
+        # address, e.g. a rotating proxy. FINDINGS asks for a per-member limit as well as per-IP.
+        for name in ("_buckets", "_member_buckets"):
+            getattr(bot, name, {}).clear()
+        with mock.patch.object(bot, "VERIFY_SECRET", self.SECRET):
+            body = self._signed("555555555555555555")
+            async with TestClient(TestServer(self._app())) as client:
+                codes = []
+                for i in range(100):
+                    res = await client.post("/v1/points", json=body, headers={"X-RD-Client-IP": f"203.0.113.{i}"})
+                    codes.append(res.status)
+                    res.release()
         print(f"\n[M5] one member, 100 addresses: {codes.count(200)} x 200, {codes.count(429)} x 429")
         self.assertGreater(codes.count(429), 0, "no per-member limit: rotating the address avoids the limit")
+
+    async def test_m5_nobody_can_use_up_another_members_limit(self) -> None:
+        # 100 unsigned requests naming a victim's Discord ID, from many addresses, must not stop
+        # the victim's own signed request.
+        for name in ("_buckets", "_member_buckets"):
+            getattr(bot, name, {}).clear()
+        victim = "666666666666666666"
+        with mock.patch.object(bot, "VERIFY_SECRET", self.SECRET):
+            async with TestClient(TestServer(self._app())) as client:
+                for i in range(100):
+                    res = await client.post("/v1/points", json={"discord_id": victim, "t": "1", "s": "forged"},
+                                            headers={"X-RD-Client-IP": f"198.51.100.{i}"})
+                    res.release()
+                res = await client.post("/v1/points", json=self._signed(victim), headers={"X-RD-Client-IP": "192.0.2.77"})
+                status = res.status
+                res.release()
+        self.assertEqual(status, 200, "forged requests used up the victim's rate limit")
 
     async def test_m5_caches_bounded_after_100k_ips(self) -> None:
         saved = (dict(bot._ip_seen), dict(bot._ip_recent), set(bot._dup_logged))
