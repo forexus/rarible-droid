@@ -179,6 +179,51 @@ def draw_raffle(tickets: list[int]) -> dict[str, Any]:
     return {"order": order, "index": index, "ticket": order[index], "hash": digest}
 
 
+# ---- Provably fair raffles -------------------------------------------------------------
+# Each raffle's seed is fixed from the moment the raffle exists: HMAC(RAFFLE_SECRET, raffle id).
+# While tickets are on sale everyone sees sha256(seed) (the "commitment"); after the draw the seed
+# itself is shown. Anyone can then check sha256(seed) == commitment and recompute the winner:
+#   digest = HMAC-SHA256(key=bytes.fromhex(seed), msg="<raffle id>|<eligible tickets, ascending, comma-separated>")
+#   index  = int(digest, 16) mod (number of eligible tickets)
+# The same tickets always give the same winner, so drawing again cannot pick someone else.
+RAFFLE_SECRET = os.environ.get("RAFFLE_SECRET", "")
+COMMITTED_DRAW = "c1-"   # raffles drawn before commitments existed have no seed to reveal
+
+
+def raffle_proof(row: dict[str, Any]) -> tuple[str, str]:
+    """(commitment, seed) to publish for a raffle row: the commitment while it is open or when it
+    was drawn from it, and the seed only after such a draw."""
+    raffle_id = str(row.get("id") or "")
+    committed = str(row.get("shuffle_hash") or "").startswith(COMMITTED_DRAW)
+    if row.get("status") == "drawn" and not committed:
+        return "", ""
+    commitment = raffle_commitment(raffle_id)
+    seed = raffle_seed(raffle_id) if commitment and row.get("status") == "drawn" else ""
+    return commitment, seed
+
+
+def raffle_seed(raffle_id: str) -> str:
+    key = RAFFLE_SECRET or VERIFY_SECRET
+    if not key:
+        raise RuntimeError("Set RAFFLE_SECRET on the bot before drawing raffles.")
+    return hmac.new(key.encode(), f"raffle-seed|{raffle_id}".encode(), hashlib.sha256).hexdigest()
+
+
+def raffle_commitment(raffle_id: str) -> str:
+    try:
+        return hashlib.sha256(raffle_seed(raffle_id).encode()).hexdigest()
+    except RuntimeError:
+        return ""
+
+
+def fair_draw(seed: str, raffle_id: str, tickets: list[int]) -> dict[str, Any]:
+    order = sorted({int(n) for n in tickets})
+    message = f"{raffle_id}|{','.join(str(n) for n in order)}".encode()
+    digest = hmac.new(bytes.fromhex(seed), message, hashlib.sha256).hexdigest()
+    index = int(digest, 16) % len(order)
+    return {"order": order, "index": index, "ticket": order[index], "hash": digest}
+
+
 def spin_slots(bet: int) -> dict[str, Any]:
     bag: list[str] = []
     for symbol, (weight, _pay) in SLOT_PAY.items():
@@ -574,23 +619,19 @@ async def raffle_draw_cmd(interaction: discord.Interaction, raffle_id: str) -> N
         # A winner is final here. A deliberate redraw is a separate, visible staff action on the site.
         await interaction.response.send_message("That raffle already has a winner.", ephemeral=True)
         return
-    tickets = sb_client.table("raffle_tickets").select("ticket,discord_id").eq("raffle_id", raffle_id).execute().data or []
-    if not tickets:
-        await interaction.response.send_message("No tickets.", ephemeral=True)
+    try:
+        result = settle_raffle(sb_client, raffle_id)
+    except Exception as exc:
+        print(f"raffle draw: {exc}")
+        await interaction.response.send_message("The draw did not finish.", ephemeral=True)
         return
-    drawn = draw_raffle([int(row["ticket"]) for row in tickets])
-    winner = next(row["discord_id"] for row in tickets if int(row["ticket"]) == drawn["ticket"])
-    sb_client.table("raffles").update(
-        {
-            "status": "drawn",
-            "shuffle_hash": drawn["hash"],
-            "draw_index": drawn["index"],
-            "winning_ticket": drawn["ticket"],
-            "winner_id": winner,
-        }
-    ).eq("id", raffle_id).execute()
+    if result in {"missing", "empty", "paused", "kept"}:
+        notes = {"missing": "No such raffle.", "empty": "No tickets.", "paused": "Every ticket holder is paused.", "kept": "That raffle already has a winner."}
+        await interaction.response.send_message(notes[result], ephemeral=True)
+        return
+    row = (sb_client.table("raffles").select("winning_ticket,winner_id,shuffle_hash,draw_index").eq("id", raffle_id).limit(1).execute().data or [{}])[0]
     await interaction.response.send_message(
-        f"Winner <@{winner}> · ticket {drawn['ticket']}\nShuffle {drawn['hash'][:16]}…\nIndex {drawn['index']}"
+        f"Winner <@{row.get('winner_id')}> · ticket {row.get('winning_ticket')}\nSeed {raffle_seed(raffle_id)} (sha256 of it was shown while tickets were on sale)\nIndex {row.get('draw_index')}"
     )
 
 
@@ -1323,7 +1364,7 @@ async def http_join(request: web.Request) -> web.Response:
     digest = str(body.get("s") or "")
     if not signature_ok(discord_id, stamp, digest):
         return web.json_response({"error": "bad signature"}, status=401)
-    username = " ".join(str(body.get("username") or "").split())[:32] or "collector"
+    # The display name is never taken from the browser (it is not signed); the bot saves it from Discord at /verify.
     evm = str(body.get("wallet_evm") or "").strip()
     sol = str(body.get("wallet_sol") or "").strip()
     country = str(body.get("country") or "").strip()[:8]
@@ -1348,10 +1389,10 @@ async def http_join(request: web.Request) -> web.Response:
     staff = await member_is_staff(discord_id)
     if staff:
         await release_automatic_pause(discord_id)
-    row = {"discord_id": discord_id, "username": username, "wallet": evm or sol, "wallet_evm": evm, "wallet_sol": sol, "country": country, **proofs}
+    row = {"discord_id": discord_id, "wallet": evm or sol, "wallet_evm": evm, "wallet_sol": sol, "country": country, **proofs}
     client = supabase()
     if client is None:
-        saved = MEM.profile(discord_id, username)
+        saved = MEM.profile(discord_id)
         saved.update(row)
         MEM.save()
         return web.json_response({"ok": True, "is_admin": staff, "warning": warning})
@@ -1473,13 +1514,13 @@ async def http_stage_claim(request: web.Request) -> web.Response:
     status, voice = await discord_json(f"/guilds/{guild_id}/voice-states/{discord_id}")
     if status == 404 or str(voice.get("channel_id") or "") != channel_id:
         return web.json_response({"ok": False, "error": "Join the live stage, then claim."}, status=400)
-    username = " ".join(str(body.get("username") or "").split())[:32] or "collector"
+    # The display name is never taken from the browser (it is not signed); the bot saves it from Discord at /verify.
     client = supabase()
     if client is None:
         seen = MEM.data.setdefault("stage_attendance", [])
         if any(row.get("event_id") == task["id"] and row.get("discord_id") == discord_id for row in seen):
             return web.json_response({"ok": False, "error": "Already claimed."}, status=400)
-        MEM.profile(discord_id, username)
+        MEM.profile(discord_id)
         try:
             award(discord_id, int(task["points"]), f"Stage · {task['name']}", "earn")
         except Exception:
@@ -1487,7 +1528,7 @@ async def http_stage_claim(request: web.Request) -> web.Response:
         seen.append({"event_id": task["id"], "discord_id": discord_id})
         MEM.save()
         return web.json_response({"ok": True, "points": int(task["points"])})
-    client.table("profiles").upsert({"discord_id": discord_id, "username": username}, on_conflict="discord_id").execute()
+    client.table("profiles").upsert({"discord_id": discord_id}, on_conflict="discord_id").execute()
     # Claim the seat first. The primary key lets only one request through,
     # so two claims sent at the same moment cannot both be paid.
     try:
@@ -2472,7 +2513,7 @@ async def http_roles_check(request: web.Request) -> web.Response:
     evm = str(body.get("wallet_evm") or "").strip()
     sol = str(body.get("wallet_sol") or "").strip()
     country = str(body.get("country") or "").strip()[:8]
-    username = " ".join(str(body.get("username") or "").split())[:32] or "collector"
+    # The display name is never taken from the browser (it is not signed); the bot saves it from Discord at /verify.
     evm_ok = valid_evm(evm)
     sol_ok = valid_sol(sol)
     if not evm_ok and not sol_ok:
@@ -2486,7 +2527,7 @@ async def http_roles_check(request: web.Request) -> web.Response:
     if problem:
         return web.json_response({"ok": False, "error": problem}, status=400)
     client = supabase()
-    profile = {"discord_id": discord_id, "username": username, "wallet": evm or sol, "wallet_evm": evm, "wallet_sol": sol, **proofs}
+    profile = {"discord_id": discord_id, "wallet": evm or sol, "wallet_evm": evm, "wallet_sol": sol, **proofs}
     # Holder roles only look at wallets this account proved it owns.
     role_evm = evm if proofs.get("wallet_evm_proved_at") else ""
     role_sol = sol if proofs.get("wallet_sol_proved_at") else ""
@@ -2494,7 +2535,7 @@ async def http_roles_check(request: web.Request) -> web.Response:
     if country:
         profile["country"] = country
     if client is None:
-        saved = MEM.profile(discord_id, username)
+        saved = MEM.profile(discord_id)
         saved.update(profile)
         points = int(saved.get("points") or 0)
     else:
@@ -2720,11 +2761,11 @@ def settle_raffle(client, raffle_id: str, again: bool = False) -> str:
     eligible = [row for row in tickets if str(row.get("discord_id") or "") not in banned]
     if not eligible:
         return "paused"
-    drawn = draw_raffle([int(row["ticket"]) for row in eligible])
+    drawn = fair_draw(raffle_seed(raffle_id), raffle_id, [int(row["ticket"]) for row in eligible])
     winner = next(str(row["discord_id"]) for row in eligible if int(row["ticket"]) == drawn["ticket"])
     payload = {
         "status": "drawn",
-        "shuffle_hash": drawn["hash"],
+        "shuffle_hash": COMMITTED_DRAW + drawn["hash"],   # marks a draw made from the committed seed
         "draw_index": drawn["index"],
         "winning_ticket": drawn["ticket"],
         "winner_id": winner,
@@ -2810,11 +2851,13 @@ def shared_raffles() -> list[dict[str, Any]]:
                 "max_tickets": cap,
                 "ends_at": _epoch_ms(row.get("ends_at")),
                 "status": "drawn" if row.get("status") == "drawn" else "open",
+                "commitment": raffle_proof(row)[0],
                 "entries": entries,
                 "draw": {
                     "winning_ticket": int(row.get("winning_ticket") or 0),
                     "winner_discord_id": str(row.get("winner_id") or ""),
                     "shuffle_hash": str(row.get("shuffle_hash") or ""),
+                    "seed": raffle_proof(row)[1],
                     "index": int(row.get("draw_index") or 0),
                     "pool": len(pool),
                 }
@@ -3128,6 +3171,40 @@ RUN_GRACE = 90  # seconds a queued claim may still settle against the run you ju
 # stops a game left open for hours from banking a day of points to cash in later.
 RUN_BANK = 3600
 _runs: dict[str, dict[str, Any]] = {}
+# The most a member can bank in any 24 hours from timed games (everything in RUN_RATES together).
+# A run never stops earning while the game is open, so without this an idle or scripted run banks
+# RUN_RATES x 24 hours a day. Counted from the ledger, so a restart does not reset it.
+DAILY_GAME_CAP = int(os.environ.get("DAILY_GAME_POINTS_CAP", "") or 20_000)
+_day_earns: dict[str, list[tuple[float, int]]] = {}
+
+
+def _ledger_day_earns(discord_id: str, now: float) -> list[tuple[float, int]]:
+    """Timed-game earnings of the last 24 hours, read once per member after the bot starts."""
+    since = now - 86_400
+    client = supabase()
+    if client is None:
+        rows = [{"at": r.get("at"), "delta": r.get("delta"), "reason": r.get("reason")} for r in MEM.data.get("ledger", [])
+                if str(r.get("discord_id")) == discord_id and r.get("kind") == "earn"]
+    else:
+        iso = datetime.fromtimestamp(since, timezone.utc).isoformat()
+        rows = client.table("point_ledger").select("created_at,delta,reason").eq("discord_id", discord_id).eq("kind", "earn").gte("created_at", iso).limit(5000).execute().data or []
+        rows = [{"at": r.get("created_at"), "delta": r.get("delta"), "reason": r.get("reason")} for r in rows]
+    out = []
+    for r in rows:
+        at = stamp_of(r.get("at"))
+        game = (_stake_reason(str(r.get("reason") or "")) or (str(r.get("reason") or ""), False))[0]
+        if at > since and game in RUN_RATES:
+            out.append((at, int(r.get("delta") or 0)))
+    return out
+
+
+def day_game_points(discord_id: str, now: float) -> int:
+    rows = _day_earns.get(discord_id)
+    if rows is None:
+        rows = _ledger_day_earns(discord_id, now)
+    rows = [row for row in rows if now - row[0] < 86_400]
+    _day_earns[discord_id] = rows
+    return sum(delta for _at, delta in rows)
 
 
 def start_run(discord_id: str, game: str, now: float | None = None) -> None:
@@ -3207,6 +3284,8 @@ def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> st
         problem, _run = run_budget_problem(discord_id, run_game, delta, now)
         if problem:
             return problem
+        if day_game_points(discord_id, now) + delta > DAILY_GAME_CAP:
+            return f"That's the most points games can pay in a day ({DAILY_GAME_CAP:,}). Come back tomorrow."
     history = _recent(_client_earns.get(discord_id, []), now, 6 * 3600)
     if reason == "Pinball":
         if delta != 10:
@@ -3316,6 +3395,7 @@ async def http_points(request: web.Request) -> web.Response:
         _problem, run = run_budget_problem(discord_id, run_game, 0, time.time())
         if run is not None:
             run["paid"] += delta
+        _day_earns.setdefault(discord_id, []).append((time.time(), delta))
     if kind in {"earn","spend"}:
         for game_id, needle in GAME_ROLE_REASONS.items():
             expected = "spend" if game_id in {"slots","roulette"} else "earn"

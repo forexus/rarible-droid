@@ -732,12 +732,14 @@ function asSharedRaffle(raw: unknown, mine: string): Raffle | null {
     status: row.status === "drawn" ? "drawn" : "open",
     entries,
     nextTicket: entries.reduce((max, entry) => Math.max(max, entry.ticket), 0) + 1,
+    commitment: /^[0-9a-f]{64}$/.test(String(row.commitment || "")) ? String(row.commitment) : undefined,
     draw: winning
       ? {
           winningTicket: winning,
           winnerId: String(draw?.winner_discord_id || "") === mine ? "me" : String(draw?.winner_discord_id || "") || null,
           winnerDiscordId: String(draw?.winner_discord_id || ""),
           shuffleHash: String(draw?.shuffle_hash || ""),
+          seed: /^[0-9a-f]{64}$/.test(String(draw?.seed || "")) ? String(draw?.seed) : undefined,
           index: Number(draw?.index) || 0,
           orderLength: Number(draw?.pool) || entries.length,
           sample: [],
