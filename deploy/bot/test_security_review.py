@@ -787,6 +787,27 @@ class L2_RaffleFairness(unittest.TestCase):
         digest = hmac_mod.new(bytes.fromhex(seed), f"r1|{','.join(map(str, tickets))}".encode(), hashlib.sha256).hexdigest()
         self.assertEqual(tickets[int(digest, 16) % len(tickets)], after["draw"]["winning_ticket"], "the winner cannot be recomputed from the seed")
 
+    def test_l2_proof_survives_a_later_secret_change(self) -> None:
+        import hashlib
+        import hmac as hmac_mod
+
+        db = self._db()
+        with fake_db(db):
+            commitment = next(r for r in bot.shared_raffles() if r["id"] == "r1")["commitment"]
+            bot.settle_raffle(db, "r1")
+            winner = db.tables["raffles"][0]["winner_id"]
+            # months later the secrets are rotated
+            with mock.patch.multiple(bot, RAFFLE_SECRET="rotated-raffle-secret", VERIFY_SECRET="rotated-verify-secret", create=True):
+                after = next(r for r in bot.shared_raffles() if r["id"] == "r1")
+                bot.settle_raffle(db, "r1", again=True)
+                redrawn = db.tables["raffles"][0]["winner_id"]
+        seed = after["draw"].get("seed", "")
+        self.assertEqual(hashlib.sha256(seed.encode()).hexdigest(), commitment, "after a secret change the shown seed no longer matches the hash shown during the sale")
+        tickets = sorted(e["ticket"] for e in after["entries"])
+        digest = hmac_mod.new(bytes.fromhex(seed), f"r1|{','.join(map(str, tickets))}".encode(), hashlib.sha256).hexdigest()
+        self.assertEqual(tickets[int(digest, 16) % len(tickets)], after["draw"]["winning_ticket"])
+        self.assertEqual(redrawn, winner, "a redraw after a secret change picked a different winner")
+
 
 class L3_DeadCode(unittest.TestCase):
     """Fix: delete /v1/games/slots and /v1/games/roulette (finishDiscordLogin is in the website tests)."""

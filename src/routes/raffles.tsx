@@ -54,7 +54,7 @@ function RafflesPage() {
       <p className="text-xs font-semibold uppercase tracking-widest text-volt">Three machines</p>
       <h1 className="mt-2 font-wordmark text-4xl sm:text-5xl">Floor raffle</h1>
       <p className="mt-2 max-w-xl text-sm text-mute">
-        One hundred points locks one ticket. Press to enter. Press again before the clock dies to add more. When it hits zero the tickets are shuffled, then one number is drawn.
+        One hundred points locks one ticket. Press to enter. Press again before the clock dies to add more. When it hits zero one ticket wins, picked by a seed whose hash each machine shows now. After the draw the seed is shown too, so anyone can check the winner.
       </p>
       <NeedLink>
         <div className="mt-6 grid items-stretch gap-4 md:grid-cols-3">
