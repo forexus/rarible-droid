@@ -118,3 +118,13 @@ class StaffIdentityTest(unittest.TestCase):
             self.assertTrue(bot.staff_by_identity("42", "anyone"))
         finally:
             bot.STAFF_DISCORD_IDS = saved
+
+
+class RaffleWalletTest(unittest.TestCase):
+    def test_public_list_hides_wallets(self) -> None:
+        rows = [{"id": "r1", "entries": [{"ticket": 1, "discord_id": "1", "name": "A", "wallet_evm": "0xabc", "wallet_sol": "So1", "disqualified": False}]}]
+        public = bot.without_wallets(rows)
+        self.assertNotIn("wallet_evm", public[0]["entries"][0])
+        self.assertNotIn("wallet_sol", public[0]["entries"][0])
+        self.assertEqual(public[0]["entries"][0]["name"], "A")
+        self.assertEqual(rows[0]["entries"][0]["wallet_evm"], "0xabc")   # staff copy untouched

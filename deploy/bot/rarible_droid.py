@@ -2232,9 +2232,19 @@ async def shared_read(key: str, ttl: float, compute) -> Any:
         return value
 
 
+def without_wallets(raffles: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The raffle list everyone sees: entrants' wallet addresses stay with staff."""
+    out = []
+    for raffle in raffles:
+        copy = dict(raffle)
+        copy["entries"] = [{k: v for k, v in entry.items() if k not in {"wallet_evm", "wallet_sol"}} for entry in raffle.get("entries", [])]
+        out.append(copy)
+    return out
+
+
 def fresh_raffles() -> list[dict[str, Any]]:
     _shared_reads.pop("raffles", None)
-    return shared_raffles()
+    return without_wallets(shared_raffles())
 
 
 async def http_leaderboard(_: web.Request) -> web.Response:
@@ -2935,10 +2945,20 @@ def _insert_shared_raffle(body: dict[str, Any]) -> dict[str, Any]:
 
 async def http_raffles_list(_: web.Request) -> web.Response:
     try:
-        return web.json_response({"ok": True, "raffles": await shared_read("raffles", 5, shared_raffles)})
+        return web.json_response({"ok": True, "raffles": without_wallets(await shared_read("raffles", 5, shared_raffles))})
     except Exception as exc:
         print(f"raffles: {exc}")
         return web.json_response({"ok": False, "error": "The raffles could not be read.", "raffles": []}, status=500)
+
+
+async def http_raffles_staff(request: web.Request) -> web.Response:
+    """The full raffle list, with entrants' wallets, for staff paying out a prize."""
+    body, problem = await _dg_signed(request)
+    if problem is not None:
+        return problem
+    if not await staff_request(str(body.get("discord_id")), body):
+        return web.json_response({"ok": False, "error": "Only staff can see entrants' wallets."}, status=403)
+    return web.json_response({"ok": True, "raffles": await shared_read("raffles", 5, shared_raffles)})
 
 
 async def http_raffles_save(request: web.Request) -> web.Response:
@@ -5143,6 +5163,7 @@ async def start_http() -> None:
     app.router.add_post("/v1/dg/rooms/list", http_dg_rooms_list)
     app.router.add_post("/v1/dg/rooms/set", http_dg_rooms_set)
     app.router.add_post("/v1/handoff/new", http_handoff_new)
+    app.router.add_post("/v1/raffles/staff", http_raffles_staff)
     app.router.add_post("/v1/handoff/take", http_handoff_take)
     app.router.add_post("/v1/rooms", http_room)
     app.router.add_post("/v1/stage/open", http_stage_open)

@@ -760,7 +760,11 @@ function takeShared(body: Record<string, unknown>, mine: string) {
 
 export async function syncSharedRaffles(): Promise<{ ok: boolean; note: string }> {
   const who = signer();
-  const res = await askBot("GET", "/v1/raffles");
+  // Entrants' wallets are only sent to staff (the admin page pays out prizes with them).
+  const staff = who && useFloor.getState().members.find((m) => m.id === "me")?.isAdmin
+    ? await askBot("POST", "/v1/raffles/staff", whoBody(who)).catch(() => null)
+    : null;
+  const res = staff && staff.ok && staff.body.ok !== false ? staff : await askBot("GET", "/v1/raffles");
   if (!res) return { ok: false, note: "The bot did not answer." };
   if (!res.ok || res.body.ok === false) return { ok: false, note: text(res.body.error) || "The raffles could not be read." };
   takeShared(res.body, who?.discordId || "");

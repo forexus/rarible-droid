@@ -14,6 +14,7 @@ const ROUTES = new Set([
   "POST /v1/roles/check",
   "POST /v1/raffles/open",
   "GET /v1/raffles",
+  "POST /v1/raffles/staff",
   "POST /v1/raffles/save",
   "POST /v1/raffles/buy",
   "POST /v1/raffles/draw",
