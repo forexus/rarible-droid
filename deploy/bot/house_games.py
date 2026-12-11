@@ -176,15 +176,16 @@ def _hole_strength(hole: list[dict[str, int]]) -> float:
 
 
 def bot_choice(hole: list[dict[str, int]], cells: list[dict[str, int]], open_count: int, facing: bool) -> str:
+    # Tuned by simulation (test_house_edge.py): bots that fold too easily let "always bet" win.
     made = best_line(hole, cells, open_count)
+    strength = _hole_strength(hole)
     if made:
         weak = made["name"] == "High card"
         if facing:
-            return "fold" if weak else "call"
+            return "call" if not weak or strength >= 14 else "fold"
         return "check" if weak else "bet"
-    strength = _hole_strength(hole)
     if facing:
-        return "call" if strength >= 24 else "fold"
+        return "call" if strength >= 18 else "fold"
     return "bet" if strength >= 36 else "check"
 
 

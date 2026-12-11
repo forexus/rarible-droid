@@ -2,7 +2,7 @@ import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useEffect, useState } from "react";
 import { Panel } from "@/components/bits";
 import { DISCORD_SERVER, Shell, useReady } from "@/components/shell";
-import { pullAccount } from "@/lib/floor-api";
+import { pullAccount, redeemWalletHandoff } from "@/lib/floor-api";
 import { useFloor } from "@/lib/store";
 
 export const Route = createFileRoute("/verify")({ component: VerifyPage });
@@ -19,40 +19,62 @@ function VerifyPage() {
     if (!ready) return;
     const q = new URLSearchParams(window.location.search);
     const fragment = new URLSearchParams(window.location.hash.slice(1));
+    const handoff = fragment.get("h") ?? "";
+    if (handoff) {
+      // Opened from a wallet app: swap the one-time code for the login, then carry on as usual.
+      window.history.replaceState(window.history.state, "", "/verify");
+      void redeemWalletHandoff(handoff).then((login) => {
+        if (!login) {
+          setWaiting(false);
+          return;
+        }
+        const next = new URLSearchParams({ d: login.d, u: login.u, t: login.t, s: login.s });
+        for (const key of ["wallet", "back"]) {
+          const value = fragment.get(key);
+          if (value) next.set(key, value);
+        }
+        finish(next);
+      });
+      return;
+    }
     if (fragment.has("d")) {
-      for (const key of ["d", "u", "t", "s", "wallet"]) {
+      for (const key of ["d", "u", "t", "s", "wallet", "back"]) {
         const value = fragment.get(key);
         if (value !== null) q.set(key, value);
       }
     }
-    const id = q.get("d") ?? "";
-    if (!/^\d{15,22}$/.test(id)) {
-      setWaiting(false);
-      return;
+    finish(q);
+
+    function finish(q: URLSearchParams) {
+      const id = q.get("d") ?? "";
+      if (!/^\d{15,22}$/.test(id)) {
+        setWaiting(false);
+        return;
+      }
+      const name = (q.get("u") || "collector").replace(/\s+/g, " ").trim().slice(0, 32) || "collector";
+      const wallet = q.get("wallet") ?? "";
+      // Remove verification credentials from the address bar before any API call.
+      window.history.replaceState(window.history.state, "", "/verify");
+      linkDiscord(id, name, false, null, q.get("t") ?? "", q.get("s") ?? "");
+      void pullAccount().then((account) => {
+        if (wallet) {
+          const back = q.get("back") === "profile" ? "/profile" : "/onboarding";
+          void navigate({ to: back, search: { wallet }, replace: true });
+          return;
+        }
+        if (account?.onboarded) {
+          void navigate({ to: "/play", replace: true });
+          return;
+        }
+        const state = useFloor.getState();
+        const me = state.members.find((member) => member.id === "me");
+        if (state.onboarded && (me?.walletEvm || me?.walletSol) && me.country) {
+          void navigate({ to: "/play", replace: true });
+          return;
+        }
+        void navigate({ to: "/onboarding", replace: true });
+      });
     }
-    const name = (q.get("u") || "collector").replace(/\s+/g, " ").trim().slice(0, 32) || "collector";
-    const wallet = q.get("wallet") ?? "";
-    // Remove verification credentials from the address bar before any API call.
-    window.history.replaceState(window.history.state, "", "/verify");
-    linkDiscord(id, name, false, null, q.get("t") ?? "", q.get("s") ?? "");
-    void pullAccount().then((account) => {
-      if (wallet) {
-        const back = q.get("back") === "profile" ? "/profile" : "/onboarding";
-        void navigate({ to: back, search: { wallet }, replace: true });
-        return;
-      }
-      if (account?.onboarded) {
-        void navigate({ to: "/play", replace: true });
-        return;
-      }
-      const state = useFloor.getState();
-      const me = state.members.find((member) => member.id === "me");
-      if (state.onboarded && (me?.walletEvm || me?.walletSol) && me.country) {
-        void navigate({ to: "/play", replace: true });
-        return;
-      }
-      void navigate({ to: "/onboarding", replace: true });
-    });
   }, [ready, linkDiscord, navigate]);
 
   return (

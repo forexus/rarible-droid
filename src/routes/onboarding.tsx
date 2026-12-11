@@ -10,6 +10,7 @@ import { pushJoin } from "@/lib/join";
 import { evmAddress, isEvmAddress, isSolAddress, solAddress } from "@/lib/wallets";
 import { connectWallet, discoverWallets, hasWalletProvider, WALLETS } from "@/lib/wallet-connect";
 import { isMobileBrowser, walletBrowseLink, walletIcon, walletTarget } from "@/lib/wallet-mobile";
+import { useWalletHandoff } from "@/lib/wallet-handoff";
 
 export const Route = createFileRoute("/onboarding")({
   validateSearch: (search: Record<string, unknown>): { wallet?: string } => ({ wallet: typeof search.wallet === "string" ? search.wallet : undefined }),
@@ -35,6 +36,7 @@ function OnboardPage() {
   const [mobile, setMobile] = useState(false);
   const [pending, setPending] = useState("");
   const connecting = useRef(false);
+  const takeHandoff = useWalletHandoff();
   const [handoff, setHandoff] = useState("");
   const [openLink, setOpenLink] = useState("");
   const [copyLink, setCopyLink] = useState("");
@@ -104,9 +106,7 @@ function OnboardPage() {
       const member = state.members.find((item) => item.id === "me");
       const target = walletTarget(window.location.origin, w.id, {
         discordId: state.discordLinked ? member?.discordId : undefined,
-        name: member?.name,
-        stamp: state.verifyT,
-        signature: state.verifyS,
+        handoff: takeHandoff(),
       });
       const link = walletBrowseLink(w.id, target);
       setCopyLink(target);

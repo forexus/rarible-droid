@@ -330,24 +330,28 @@ async function saleCards(key: string): Promise<TapeCard[]> {
   return bffSales();
 }
 
-let tapeCache: { at: number; payload: TapePayload } | null = null;
-let tapeFlight: Promise<TapePayload> | null = null;
+// One cache per key. With RARIBLE_API_KEY set on the server, a key sent from the browser is ignored,
+// so nobody can skip the cache and burn the server's key (a single 429 pauses the feed for hours).
+const tapeCache = new Map<string, { at: number; payload: TapePayload }>();
+const tapeFlight = new Map<string, Promise<TapePayload>>();
 
 export function loadFloorTape(clientKey: string): Promise<TapePayload> {
-  if (tapeCache && Date.now() - tapeCache.at < 40_000 && tapeCache.payload.sales === "live" && !clientKey) {
-    return Promise.resolve(tapeCache.payload);
-  }
-  if (tapeFlight && !clientKey) return tapeFlight;
-  const run = fetchFloorTape(clientKey).then((payload) => {
-    if (payload.sales === "live" && payload.cards.some((card) => card.kind === "sale")) tapeCache = { at: Date.now(), payload };
-    return payload;
-  });
-  if (!clientKey) {
-    tapeFlight = run.finally(() => {
-      tapeFlight = null;
+  const key = env("RARIBLE_API_KEY") ? "" : clientKey.trim().slice(0, 180);
+  const slot = key ? `client:${key}` : "server";
+  const cached = tapeCache.get(slot);
+  if (cached && Date.now() - cached.at < 40_000) return Promise.resolve(cached.payload);
+  const flying = tapeFlight.get(slot);
+  if (flying) return flying;
+  const run = fetchFloorTape(key)
+    .then((payload) => {
+      if (tapeCache.size > 8) tapeCache.clear();
+      tapeCache.set(slot, { at: Date.now(), payload });
+      return payload;
+    })
+    .finally(() => {
+      tapeFlight.delete(slot);
     });
-    return tapeFlight;
-  }
+  tapeFlight.set(slot, run);
   return run;
 }
 

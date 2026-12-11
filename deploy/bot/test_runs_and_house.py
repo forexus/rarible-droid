@@ -31,9 +31,21 @@ class RunTicketTest(unittest.TestCase):
         self.assertIsNone(problem)
 
     def test_no_total_cap_for_long_play(self) -> None:
+        # Ten hours of play that claims as it goes is never cut off.
         bot.start_run("1", "R-Stack", now=0.0)
-        problem, _ = bot.run_budget_problem("1", "R-Stack", 100_000, 10 * 3600.0)
+        for minute in range(1, 600):
+            problem, run = bot.run_budget_problem("1", "R-Stack", 200, minute * 60.0)
+            self.assertIsNone(problem)
+            run["paid"] += 200
+
+    def test_idle_hours_do_not_bank(self) -> None:
+        # A game left open for ten hours cannot cash in ten hours at once: only the last hour counts.
+        bot.start_run("1", "R-Stack", now=0.0)
+        rate = bot.RUN_RATES["R-Stack"]
+        problem, _ = bot.run_budget_problem("1", "R-Stack", rate * 3600, 10 * 3600.0)
         self.assertIsNone(problem)
+        problem, _ = bot.run_budget_problem("1", "R-Stack", rate * 3600 + 1, 10 * 3600.0)
+        self.assertIsNotNone(problem)
 
     def test_one_game_at_a_time(self) -> None:
         bot.start_run("1", "R-Stack", now=0.0)

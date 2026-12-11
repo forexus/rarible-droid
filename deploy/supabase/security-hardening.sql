@@ -41,6 +41,9 @@ alter table profiles add column if not exists sessions_revoked_before timestampt
 ------------------------------------------------------------------------------
 
 drop policy if exists profiles_read on profiles;
+-- Raffle tickets and role grants are read through the bot too.
+drop policy if exists tickets_read on raffle_tickets;
+drop policy if exists user_roles_read on user_roles;
 
 create or replace view leaderboard as
   select discord_id, username, avatar_url, country, points, weekly_points

@@ -127,6 +127,10 @@ The bot posts gacha pulls only, into `GACHA_CHANNEL_ID`. Marketplace sales stay 
 ## 7. Security settings
 
 - **Website environment:** set `BOT_API_TOKEN` (the same value as on Heroku) and `RARIBLE_API_KEY` in the site's settings. The site sends the token to the bot on every call.
+- **Staff accounts:** set `heroku config:set STAFF_DISCORD_IDS=<id>,<id>` with the Discord account IDs that must always be staff (the official @rarible account, for example). Until it is set, the username "rarible" still counts as staff; once it is set, only the IDs (plus the admin role, server owner and Discord administrators) do.
+- **Front proxies:** the site believes the visitor address from Cloudflare only when the request came through the host's proxy pool (64.63.31.0/24). If the IP log starts showing that range again for everyone, set `TRUSTED_PROXY_CIDRS` on the site to the new range.
+- **Request limit:** each visitor can make 8 bot requests a second (40 in a burst). The leaderboard, roles and raffle lists are shared for a few seconds and read off the main thread.
+- **Floor Rush:** removed. It had no page on the site and paid out with no stake.
 - **Duplicate-address rule:** off by default. Shared addresses (in-app browsers, mobile networks, households) are only written to the bot log as `shared address ...`. To let the bot pause the later accounts automatically again, run `heroku config:set DUPLICATE_IP_PAUSE=1`.
 - **Lock the bot to the website:** once the site has the token, run `heroku config:set BOT_REQUIRE_TOKEN=1`. The bot then refuses any `/v1` call that did not come through the website, so the duplicate-IP check cannot be dodged by calling Heroku directly.
 - **Wallets:** connecting a wallet now asks it to sign a free message (no transaction). Holder roles, gacha roles, OG roles, allowlists, and purchase rewards only use signed wallets. Members who saved a wallet before this change keep it unchanged: the first run of `security-hardening.sql` counts every wallet already saved as signed. Only new or changed wallets need a signature.

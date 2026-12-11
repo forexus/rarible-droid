@@ -24,6 +24,8 @@ const ROUTES = new Set([
   "POST /v1/runs/start",
   "POST /v1/dg/rooms/list",
   "POST /v1/dg/rooms/set",
+  "POST /v1/handoff/new",
+  "POST /v1/handoff/take",
   "POST /v1/games/reels",
   "POST /v1/games/table",
   "POST /v1/stage/open",

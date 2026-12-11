@@ -6,6 +6,7 @@ import { pushJoin } from "@/lib/join";
 import { useFloor } from "@/lib/store";
 import { connectWallet, discoverWallets, hasWalletProvider, WALLETS } from "@/lib/wallet-connect";
 import { isMobileBrowser, walletBrowseLink, walletIcon, walletTarget } from "@/lib/wallet-mobile";
+import { useWalletHandoff } from "@/lib/wallet-handoff";
 
 type Chain = "evm" | "solana";
 
@@ -19,6 +20,7 @@ export function WalletDialog({ chain, highlight, onClose }: { chain: Chain; high
   const [copyLink, setCopyLink] = useState("");
   const [mobile, setMobile] = useState(false);
   const connecting = useRef(false);
+  const takeHandoff = useWalletHandoff();
   const label = chain === "evm" ? "EVM" : "Solana";
 
   useEffect(() => {
@@ -38,9 +40,7 @@ export function WalletDialog({ chain, highlight, onClose }: { chain: Chain; high
       const member = state.members.find((item) => item.id === "me");
       const target = walletTarget(window.location.origin, wallet.id, {
         discordId: state.discordLinked ? member?.discordId : undefined,
-        name: member?.name,
-        stamp: state.verifyT,
-        signature: state.verifyS,
+        handoff: takeHandoff(),
         back: "profile",
       });
       const link = walletBrowseLink(wallet.id, target);

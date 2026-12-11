@@ -42,6 +42,15 @@ except Exception as exc:
 TOKEN = os.environ.get("DISCORD_TOKEN", "")
 GUILD_ID = os.environ.get("DISCORD_GUILD_ID", "")
 ADMIN_ROLE_ID = os.environ.get("ADMIN_ROLE_ID", "")
+# Discord account IDs that are always staff (the official @rarible account, for example).
+# Once this is set, the username "rarible" no longer makes an account staff: usernames can change hands.
+STAFF_DISCORD_IDS = {part.strip() for part in os.environ.get("STAFF_DISCORD_IDS", "").split(",") if part.strip().isdigit()}
+
+
+def staff_by_identity(discord_id: str, username: str) -> bool:
+    if STAFF_DISCORD_IDS:
+        return str(discord_id) in STAFF_DISCORD_IDS
+    return str(username or "").lstrip("@").lower() == "rarible"
 SUPABASE_URL = os.environ.get("SUPABASE_URL", "").rstrip("/")
 SUPABASE_KEY = os.environ.get("SUPABASE_SERVICE_ROLE", "")
 VERIFY_SECRET = os.environ.get("VERIFY_SECRET", "")
@@ -271,7 +280,12 @@ def supabase():
         return sb
     from supabase import create_client
 
-    sb = create_client(SUPABASE_URL, SUPABASE_KEY)
+    try:
+        from supabase import ClientOptions
+
+        sb = create_client(SUPABASE_URL, SUPABASE_KEY, options=ClientOptions(postgrest_client_timeout=8))
+    except Exception:
+        sb = create_client(SUPABASE_URL, SUPABASE_KEY)
     return sb
 
 
@@ -296,8 +310,7 @@ def ensure_profile(user: discord.abc.User) -> None:
 
 
 def is_staff(interaction: discord.Interaction) -> bool:
-    handle = str(getattr(interaction.user, "name", "") or "").lstrip("@").lower()
-    if handle == "rarible":
+    if staff_by_identity(str(interaction.user.id), str(getattr(interaction.user, "name", "") or "")):
         return True
     if not isinstance(interaction.user, discord.Member):
         return False
@@ -556,6 +569,11 @@ async def raffle_draw_cmd(interaction: discord.Interaction, raffle_id: str) -> N
     if sb_client is None:
         await interaction.response.send_message("Supabase is not configured.", ephemeral=True)
         return
+    current = sb_client.table("raffles").select("status").eq("id", raffle_id).limit(1).execute().data or []
+    if current and current[0].get("status") == "drawn":
+        # A winner is final here. A deliberate redraw is a separate, visible staff action on the site.
+        await interaction.response.send_message("That raffle already has a winner.", ephemeral=True)
+        return
     tickets = sb_client.table("raffle_tickets").select("ticket,discord_id").eq("raffle_id", raffle_id).execute().data or []
     if not tickets:
         await interaction.response.send_message("No tickets.", ephemeral=True)
@@ -590,62 +608,6 @@ async def health(_: web.Request) -> web.Response:
     return web.json_response({"ok": True, "supabase": bool(SUPABASE_URL and SUPABASE_KEY)})
 
 
-async def http_slots(request: web.Request) -> web.Response:
-    if not authorized(request):
-        return web.json_response({"error": "unauthorized"}, status=401)
-    body = await request.json()
-    discord_id = str(body.get("discord_id") or "")
-    bet = int(body.get("bet") or 0)
-    if not discord_id.isdigit() or bet not in (5, 10, 25, 50):
-        return web.json_response({"error": "bad request"}, status=400)
-    try:
-        award(discord_id, -bet, "Slots bet", "spend")
-    except Exception:
-        return web.json_response({"error": "insufficient"}, status=400)
-    result = spin_slots(bet)
-    if result["total"] > 0:
-        award(discord_id, int(result["total"]), "Slots win", "earn")
-    await check_recorded_game_roles(discord_id, "slots")
-    return web.json_response(result)
-
-
-async def http_roulette(request: web.Request) -> web.Response:
-    if not authorized(request):
-        return web.json_response({"error": "unauthorized"}, status=401)
-    body = await request.json()
-    discord_id = str(body.get("discord_id") or "")
-    bets = body.get("bets") or []
-    if not discord_id.isdigit() or not isinstance(bets, list) or len(bets) > 40:
-        return web.json_response({"error": "bad request"}, status=400)
-    stake = 0
-    clean = []
-    for bet in bets:
-        amount = int(bet.get("amount") or 0)
-        kind = str(bet.get("kind") or "")
-        if amount < 1 or amount > 500:
-            return web.json_response({"error": "bad stake"}, status=400)
-        stake += amount
-        clean.append((kind, amount))
-    try:
-        award(discord_id, -stake, "Roulette stake", "spend")
-    except Exception:
-        return web.json_response({"error": "insufficient"}, status=400)
-    number = WHEEL[randbelow(len(WHEEL))]
-    win = 0
-    back = 0
-    for kind, amount in clean:
-        hit, mult = roulette_hit(kind, number)
-        if hit:
-            back += amount
-            win += amount * (mult - 1)
-    if back:
-        award(discord_id, back, "Roulette stake", "refund")
-    if win:
-        award(discord_id, win, "Roulette win", "earn")
-    await check_recorded_game_roles(discord_id, "roulette")
-    return web.json_response({"number": number, "returned": back, "won": win})
-
-
 def roulette_hit(kind: str, number: int) -> tuple[bool, int]:
     if kind.startswith("n:"):
         return (number == int(kind[2:]), 36)
@@ -666,6 +628,24 @@ def roulette_hit(kind: str, number: int) -> tuple[bool, int]:
 PROFILE_COLUMNS = "points,weekly_points,wallet,wallet_evm,wallet_sol,country,username,banned_until"
 PROOF_COLUMNS = "wallet_evm_proved_at,wallet_sol_proved_at,sessions_revoked_before"
 _proof_columns_ready = True
+
+
+_name_cache: dict[str, tuple[float, str]] = {}
+
+
+def known_name(discord_id: str) -> str:
+    """The member's name as the bot saved it at /verify. Names sent by the browser are not signed,
+    so they are never trusted for anything other members see."""
+    now = time.time()
+    hit = _name_cache.get(discord_id)
+    if hit and now - hit[0] < 300:
+        return hit[1]
+    try:
+        name = clean_name(str(profile_row(discord_id).get("username") or "")) or "collector"
+    except Exception:
+        name = "collector"
+    _name_cache[discord_id] = (now, name)
+    return name
 
 
 def profile_row(discord_id: str) -> dict[str, Any]:
@@ -1563,7 +1543,7 @@ def account_is_staff(discord_id: str, owner_id: str, member_roles: set[str], adm
         return True
     if member_roles & admin_roles:
         return True
-    return str(username or "").lstrip("@").lower() == "rarible"
+    return staff_by_identity(discord_id, username)
 
 
 _guild_marks: tuple[float, str, set[str]] | None = None
@@ -1638,10 +1618,31 @@ def game_play_count(discord_id: str, game_id: str) -> int:
     needle = GAME_ROLE_REASONS.get(game_id)
     if not needle: return 0
     kind = 'spend' if game_id in {'slots','roulette'} else 'earn'
+    if kind == 'spend':
+        # every spin costs real points, so each one is a play
+        if db is None:
+            return sum(1 for r in MEM.data.get('ledger',[]) if str(r.get('discord_id'))==discord_id and r.get('kind')==kind and needle.lower() in str(r.get('reason','')).lower())
+        response = db.table('point_ledger').select('id',count='exact').eq('discord_id',discord_id).eq('kind',kind).ilike('reason','%'+needle+'%').limit(1).execute()
+        return int(response.count or 0)
+    # A free claim could be split into hundreds of 1-point claims, so earnings count as plays by
+    # time: at most one play per two minutes of claims.
     if db is None:
-        return sum(1 for r in MEM.data.get('ledger',[]) if str(r.get('discord_id'))==discord_id and r.get('kind')==kind and needle.lower() in str(r.get('reason','')).lower())
-    response = db.table('point_ledger').select('id',count='exact').eq('discord_id',discord_id).eq('kind',kind).ilike('reason','%'+needle+'%').limit(1).execute()
-    return int(response.count or 0)
+        stamps = [r.get('created_at') or r.get('at') or 0 for r in MEM.data.get('ledger',[]) if str(r.get('discord_id'))==discord_id and r.get('kind')==kind and needle.lower() in str(r.get('reason','')).lower()]
+    else:
+        rows = db.table('point_ledger').select('created_at').eq('discord_id',discord_id).eq('kind',kind).ilike('reason','%'+needle+'%').order('created_at',desc=True).limit(2000).execute().data or []
+        stamps = [row.get('created_at') for row in rows]
+    return play_slots(stamps)
+
+
+def play_slots(stamps: list[Any], width: float = 120.0) -> int:
+    """How many separate two-minute stretches the claims fall in."""
+    seconds = sorted(stamp_of(stamp) for stamp in stamps if stamp)
+    count, last = 0, None
+    for at in seconds:
+        if last is None or at - last >= width:
+            count += 1
+            last = at
+    return count
 
 async def grant_game_roles(discord_id: str, game_id: str, plays: int) -> list[str]:
     notices = []
@@ -1747,7 +1748,8 @@ def clamp_int(value: Any, low: int, high: int, default: int) -> int:
 
 
 async def http_roles_list(_: web.Request) -> web.Response:
-    return web.json_response({"roles": [public_role(row) for row in load_roles()]})
+    roles = await shared_read("roles", 10, lambda: [public_role(row) for row in load_roles()])
+    return web.json_response({"roles": roles})
 
 
 async def http_access(request: web.Request) -> web.Response:
@@ -1761,7 +1763,7 @@ async def http_access(request: web.Request) -> web.Response:
     staff = await member_is_staff(discord_id)
     if staff:
         await release_automatic_pause(discord_id)
-    username = " ".join(str(body.get("username") or "").split())[:32]
+    username = ""   # the bot saves the name at /verify; the browser's copy is not signed
     client = supabase()
     row: dict[str, Any] = {}
     ledger: list[dict[str, Any]] = []
@@ -1814,6 +1816,7 @@ async def http_access(request: web.Request) -> web.Response:
 
 
 async def http_roles_save(request: web.Request) -> web.Response:
+    _shared_reads.pop("roles", None)
     try:
         body = await request.json()
     except Exception:
@@ -1838,6 +1841,7 @@ async def http_roles_save(request: web.Request) -> web.Response:
 
 
 async def http_roles_delete(request: web.Request) -> web.Response:
+    _shared_reads.pop("roles", None)
     try:
         body = await request.json()
     except Exception:
@@ -2137,9 +2141,35 @@ def board_rows() -> list[dict[str, Any]]:
     return board
 
 
+_shared_reads: dict[str, tuple[float, Any]] = {}
+_shared_locks: dict[str, asyncio.Lock] = {}
+
+
+async def shared_read(key: str, ttl: float, compute) -> Any:
+    """Public lists everyone asks for: computed in a worker thread, so the database never blocks
+    the bot (and its Discord connection), and reused by every caller for a few seconds."""
+    hit = _shared_reads.get(key)
+    if hit and time.time() - hit[0] < ttl:
+        return hit[1]
+    lock = _shared_locks.setdefault(key, asyncio.Lock())
+    async with lock:
+        hit = _shared_reads.get(key)
+        if hit and time.time() - hit[0] < ttl:
+            return hit[1]
+        value = await asyncio.to_thread(compute)
+        _shared_reads[key] = (time.time(), value)
+        return value
+
+
+def fresh_raffles() -> list[dict[str, Any]]:
+    _shared_reads.pop("raffles", None)
+    return shared_raffles()
+
+
 async def http_leaderboard(_: web.Request) -> web.Response:
     try:
-        return web.json_response({"ok": True, "rows": board_rows(), "week": week_key()})
+        rows = await shared_read("board", 5, board_rows)
+        return web.json_response({"ok": True, "rows": rows, "week": week_key()})
     except Exception as exc:
         print(f"board: {exc}")
         return web.json_response({"ok": False, "error": "The board could not be read.", "rows": []}, status=500)
@@ -2830,7 +2860,7 @@ def _insert_shared_raffle(body: dict[str, Any]) -> dict[str, Any]:
 
 async def http_raffles_list(_: web.Request) -> web.Response:
     try:
-        return web.json_response({"ok": True, "raffles": shared_raffles()})
+        return web.json_response({"ok": True, "raffles": await shared_read("raffles", 5, shared_raffles)})
     except Exception as exc:
         print(f"raffles: {exc}")
         return web.json_response({"ok": False, "error": "The raffles could not be read.", "raffles": []}, status=500)
@@ -2853,7 +2883,7 @@ async def http_raffles_save(request: web.Request) -> web.Response:
     except Exception as exc:
         print(f"raffle save: {exc}")
         return web.json_response({"ok": False, "error": "The raffle could not be saved for everyone."}, status=500)
-    return web.json_response({"ok": True, "raffles": shared_raffles()})
+    return web.json_response({"ok": True, "raffles": fresh_raffles()})
 
 
 def drop_open_tickets(discord_id: str) -> int:
@@ -2929,8 +2959,6 @@ async def http_raffles_buy(request: web.Request) -> web.Response:
     room = cap - len(mine)
     if count < 1 or count > room:
         return web.json_response({"ok": False, "error": f"{cap} tickets is the limit on this raffle." if room < 1 else f"You can lock {room} more."}, status=400)
-    username = " ".join(str(body.get("username") or "").split())[:80] or "collector"
-    client.table("profiles").upsert({"discord_id": discord_id, "username": username}, on_conflict="discord_id").execute()
     try:
         points = award(discord_id, -(count * 100), f"Raffle ticket · {found[0].get('title')}", "spend")
     except Exception:
@@ -2938,7 +2966,7 @@ async def http_raffles_buy(request: web.Request) -> web.Response:
     existing = client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).execute().data or []
     start = max([int(row.get("ticket") or 0) for row in existing], default=0) + 1
     client.table("raffle_tickets").insert([{"raffle_id": raffle_id, "ticket": start + i, "discord_id": discord_id} for i in range(count)]).execute()
-    return web.json_response({"ok": True, "points": points, "raffles": shared_raffles()})
+    return web.json_response({"ok": True, "points": points, "raffles": fresh_raffles()})
 
 
 async def http_raffles_draw(request: web.Request) -> web.Response:
@@ -2973,7 +3001,7 @@ async def http_raffles_draw(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": notes["paused"]}, status=400)
     if result == "missing":
         return web.json_response({"ok": False, "error": notes["missing"]}, status=404)
-    return web.json_response({"ok": True, "note": notes.get(result, "Drawn."), "raffles": shared_raffles()})
+    return web.json_response({"ok": True, "note": notes.get(result, "Drawn."), "raffles": fresh_raffles()})
 
 
 async def http_raffles_remove(request: web.Request) -> web.Response:
@@ -2992,7 +3020,7 @@ async def http_raffles_remove(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "Supabase is not configured."}, status=400)
     found = client.table("raffles").select("id,title,status").eq("id", raffle_id).limit(1).execute().data or []
     if not found:
-        return web.json_response({"ok": True, "raffles": shared_raffles()})
+        return web.json_response({"ok": True, "raffles": fresh_raffles()})
     if found[0].get("status") == "open":
         tickets = client.table("raffle_tickets").select("discord_id").eq("raffle_id", raffle_id).execute().data or []
         counts: dict[str, int] = {}
@@ -3006,7 +3034,7 @@ async def http_raffles_remove(request: web.Request) -> web.Response:
             except Exception as exc:
                 print(f"raffle refund: {exc}")
     client.table("raffles").delete().eq("id", raffle_id).execute()
-    return web.json_response({"ok": True, "note": "Removed.", "raffles": shared_raffles()})
+    return web.json_response({"ok": True, "note": "Removed.", "raffles": fresh_raffles()})
 
 
 _board_message_id: int | None = None
@@ -3096,6 +3124,9 @@ RUN_RATES = {
     "Bust-A-Bot": 6, "Orbit Rush": 6, "R-Snakes": 2, "Mint Rush+": 2, "R-Hunt": 2,
 }
 RUN_GRACE = 90  # seconds a queued claim may still settle against the run you just left
+# Unclaimed allowance stops growing after this long. A real run claims as it ends, so this only
+# stops a game left open for hours from banking a day of points to cash in later.
+RUN_BANK = 3600
 _runs: dict[str, dict[str, Any]] = {}
 
 
@@ -3121,7 +3152,10 @@ def run_budget_problem(discord_id: str, game: str, delta: int, now: float) -> tu
     if run is None:
         return "Open the game again to keep earning points.", None
     until = run.get("ended", now)
-    if run["paid"] + delta > RUN_RATES[game] * max(0.0, until - run["started"]):
+    rate = RUN_RATES[game]
+    if rate * max(0.0, until - run["started"]) - run["paid"] > rate * RUN_BANK:
+        run["started"] = until - RUN_BANK - run["paid"] / rate   # forget the idle hours
+    if run["paid"] + delta > rate * max(0.0, until - run["started"]):
         return "Points arrive as fast as the game can really pay them. Keep playing.", None
     return None, run
 
@@ -3307,6 +3341,54 @@ async def http_run_start(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "game": game})
 
 
+# ---- Wallet app handoff ---------------------------------------------------------------
+# Opening the site inside a wallet app (Phantom, Solflare, Backpack, OKX) sends the whole link
+# through the wallet company's servers. The link carries this one-time code instead of the
+# 7-day login: it works once, for ten minutes, and is useless after the wallet browser uses it.
+HANDOFF_TTL = 600
+_handoffs: dict[str, dict[str, Any]] = {}
+
+
+def handoff_new(discord_id: str, stamp: str, digest: str, now: float | None = None) -> str:
+    now = time.time() if now is None else now
+    for code in [code for code, row in _handoffs.items() if now - row["at"] > HANDOFF_TTL]:
+        _handoffs.pop(code, None)
+    mine = [code for code, row in _handoffs.items() if row["d"] == discord_id]
+    for code in mine[:-2]:   # keep at most three open codes per member
+        _handoffs.pop(code, None)
+    code = secrets.token_urlsafe(24)
+    _handoffs[code] = {"d": discord_id, "t": stamp, "s": digest, "at": now}
+    return code
+
+
+def handoff_take(code: str, now: float | None = None) -> dict[str, Any] | None:
+    now = time.time() if now is None else now
+    row = _handoffs.pop(str(code or ""), None)
+    if not row or now - row["at"] > HANDOFF_TTL:
+        return None
+    return row
+
+
+async def http_handoff_new(request: web.Request) -> web.Response:
+    body, problem = await _dg_signed(request)
+    if problem is not None:
+        return problem
+    code = handoff_new(str(body.get("discord_id")), str(body.get("t")), str(body.get("s")))
+    return web.json_response({"ok": True, "code": code, "ttl": HANDOFF_TTL})
+
+
+async def http_handoff_take(request: web.Request) -> web.Response:
+    try:
+        body = await request.json()
+    except Exception:
+        return web.json_response({"ok": False, "error": "Bad request."}, status=400)
+    row = handoff_take(str((body or {}).get("code") or "")) if isinstance(body, dict) else None
+    if row is None or not signature_ok(row["d"], row["t"], row["s"]):
+        return web.json_response({"ok": False, "error": "That link was already used or has expired. Open the wallet again from the site."}, status=410)
+    name = clean_name(str(profile_row(row["d"]).get("username") or "")) or "collector"
+    return web.json_response({"ok": True, "d": row["d"], "t": row["t"], "s": row["s"], "u": name})
+
+
 # ---- Dump Guys: open multiplayer rooms -------------------------------------------------
 # A host who leaves the room "open to everyone" re-announces it every few seconds; an entry that is
 # not refreshed disappears by itself. Kept in memory only: it is a waiting list, not a record.
@@ -3371,7 +3453,7 @@ async def http_dg_rooms_set(request: web.Request) -> web.Response:
         players = int(body.get("players") or 1)
     except (TypeError, ValueError):
         players = 1
-    done = dg_room_set(str(body.get("discord_id")), str(body.get("code") or ""), players, str(body.get("username") or ""), body.get("open") is True)
+    done = dg_room_set(str(body.get("discord_id")), str(body.get("code") or ""), players, await asyncio.to_thread(known_name, str(body.get("discord_id"))), body.get("open") is True)
     if not done:
         return web.json_response({"ok": False, "error": "That room code is not valid."}, status=400)
     return web.json_response({"ok": True})
@@ -3433,7 +3515,7 @@ async def http_room(request: web.Request) -> web.Response:
     if rooms.SETTLE is None:
         rooms.configure(award)
     try:
-        view = rooms.act(game, discord_id, str(body.get("username") or ""), action, body)
+        view = rooms.act(game, discord_id, await asyncio.to_thread(known_name, discord_id), action, body)
     except Exception as exc:
         print(f"rooms: {exc}")
         return web.json_response({"ok": False, "error": "The table stalled."}, status=500)
@@ -4598,6 +4680,32 @@ async def token_mw(request: web.Request, handler):
     return await handler(request)
 
 
+_buckets: dict[str, tuple[float, float]] = {}
+RATE_PER_SECOND = 8.0
+RATE_BURST = 40.0
+
+
+@web.middleware
+async def rate_mw(request: web.Request, handler):
+    """Each visitor gets a steady 8 requests a second (40 in a burst), so one flood can no longer
+    tie up the bot for everyone else."""
+    if not request.path.startswith("/v1/"):
+        return await handler(request)
+    # Key on the visitor, never on the website's own servers (that would throttle everyone together).
+    forwarded = str(request.headers.get("X-RD-Client-IP", "")).split(",")[0].strip()[:64]
+    who = request_ip(request) or (f"fwd:{forwarded}" if forwarded else "") or peer_ip(request) or "?"
+    now = time.monotonic()
+    level, last = _buckets.get(who, (RATE_BURST, now))
+    level = min(RATE_BURST, level + (now - last) * RATE_PER_SECOND)
+    if level < 1:
+        _buckets[who] = (level, now)
+        return web.json_response({"ok": False, "error": "Slow down a moment."}, status=429)
+    _buckets[who] = (level - 1, now)
+    if len(_buckets) > 20_000:
+        _buckets.clear()
+    return await handler(request)
+
+
 @web.middleware
 async def visit_mw(request: web.Request, handler):
     response = await handler(request)
@@ -4793,7 +4901,7 @@ async def http_ban_lift(request: web.Request) -> web.Response:
 
 
 async def start_http() -> None:
-    app = web.Application(client_max_size=16_384, middlewares=[token_mw, visit_mw])
+    app = web.Application(client_max_size=16_384, middlewares=[token_mw, rate_mw, visit_mw])
     app.router.add_get("/health", health)
     app.router.add_get("/v1/leaderboard", http_leaderboard)
     app.router.add_post("/v1/leaderboard/roll", http_leaderboard_roll)
@@ -4815,6 +4923,8 @@ async def start_http() -> None:
     app.router.add_post("/v1/runs/start", http_run_start)
     app.router.add_post("/v1/dg/rooms/list", http_dg_rooms_list)
     app.router.add_post("/v1/dg/rooms/set", http_dg_rooms_set)
+    app.router.add_post("/v1/handoff/new", http_handoff_new)
+    app.router.add_post("/v1/handoff/take", http_handoff_take)
     app.router.add_post("/v1/rooms", http_room)
     app.router.add_post("/v1/stage/open", http_stage_open)
     app.router.add_post("/v1/stage/claim", http_stage_claim)
@@ -4830,8 +4940,6 @@ async def start_http() -> None:
     hex_http.register(app, signature_ok, profile_row, supabase, grant_game_roles, award)
     import house_games
     house_games.register(app, signature_ok, award, profile_row, check_recorded_game_roles)
-    app.router.add_post("/v1/games/slots", http_slots)
-    app.router.add_post("/v1/games/roulette", http_roulette)
     import daily_fortune_http
     daily_fortune_http.register(app, signature_ok, profile_row, supabase)
     runner = web.AppRunner(app)

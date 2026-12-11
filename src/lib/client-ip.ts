@@ -72,17 +72,31 @@ function first(value: string | null): string {
   return parse(ip) ? ip : "";
 }
 
+// The proxy pool that sits between Cloudflare and the app on rarible-droid.grok.me (seen in the
+// IP log as 64.63.31.x). Override with TRUSTED_PROXY_CIDRS (comma separated) if the host changes it.
+const FRONT_PROXIES = ["64.63.31.0/24"];
+
+function frontProxies(): string[] {
+  const extra = (typeof process !== "undefined" ? process.env.TRUSTED_PROXY_CIDRS ?? "" : "")
+    .split(",")
+    .map((part) => part.trim())
+    .filter(Boolean);
+  return extra.length ? extra : FRONT_PROXIES;
+}
+
 /**
  * One address for the visitor, or "" when none can be found.
  *
- * The site is served through an edge proxy, so x-real-ip and x-forwarded-for hold the proxy's
- * address (a small pool shared by every visitor), not the visitor's. The edge puts the visitor's
- * own address in cf-connecting-ip, so that header is read first, as it was originally.
+ * On the normal address the request passes Cloudflare (which overwrites cf-connecting-ip with the
+ * visitor's real address) and then the host's proxy pool. cf-connecting-ip is believed only when
+ * the address the app saw is Cloudflare or that proxy pool. A request that reaches the app another
+ * way could carry any cf-connecting-ip it likes, so there the address the app saw is used instead.
  */
 export function trustedClientIp(header: (name: string) => string | null): string {
-  const visitor = first(header("cf-connecting-ip"));
-  if (visitor && !isCloudflare(visitor)) return visitor;
   const seen = first(header("x-real-ip")) || first(header("x-vercel-forwarded-for")) || first(header("x-forwarded-for"));
+  const viaFront = !!seen && (isCloudflare(seen) || frontProxies().some((cidr) => inCidr(seen, cidr)));
+  const visitor = first(header("cf-connecting-ip"));
+  if (viaFront && visitor && !isCloudflare(visitor)) return visitor;
   if (seen && isCloudflare(seen)) return "";
   return seen;
 }
