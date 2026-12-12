@@ -338,7 +338,11 @@ class Memory:
         if kind == "spend" and int(row["points"]) + delta < 0:
             raise ValueError("insufficient")
         row["points"] = int(row["points"]) + delta
-        if kind == "earn" and delta > 0:
+        if reason in CASINO_REASONS and kind in ("earn", "spend", "refund"):
+            before = int(row.get("weekly_casino_net") or 0)
+            row["weekly_casino_net"] = before + delta
+            row["weekly_points"] = int(row.get("weekly_points") or 0) + max(0, before + delta) - max(0, before)
+        elif kind == "earn" and delta > 0:
             row["weekly_points"] = int(row.get("weekly_points") or 0) + delta
         self.data["ledger"].append({"discord_id": discord_id, "delta": delta, "reason": reason, "kind": kind, "at": time.time()})
         self.save()
@@ -1962,19 +1966,29 @@ def past_week_keys(now: datetime | None = None, count: int = 25) -> list[str]:
     return [week_key(start - timedelta(weeks=i)) for i in range(1, count + 1)]
 
 
+# From this week on, casino games count as net winnings on the weekly board (wins + stakes back - bets,
+# only when above zero), the same as the daily limit. Finished weeks before it keep the old count.
+CASINO_NET_FROM_WEEK = "2026-W50"
+
+
+def weekly_part(row: dict[str, Any], key: str) -> tuple[str, int] | None:
+    """Which part of the weekly score a ledger row feeds: ("earn", n), ("casino", n) or None."""
+    kind = str(row.get("kind") or "")
+    delta = as_int(row.get("delta"))
+    if key >= CASINO_NET_FROM_WEEK and str(row.get("reason") or "") in CASINO_REASONS:
+        return ("casino", delta) if kind in ("earn", "spend", "refund") and delta else None
+    if kind == "earn" and delta > 0:
+        return ("earn", delta)
+    return None
+
+
 def winners_from_rows(rows: list[dict[str, Any]], now: datetime | None = None, count: int = 25) -> list[dict[str, Any]]:
-    """One winner per finished week. Only earns count, same as weekly_points. A tie goes to whoever got there first."""
+    """One winner per finished week, counted the same way as weekly_points. A tie goes to whoever got there first."""
     moment = now or datetime.now(timezone.utc)
     keys = past_week_keys(moment, count)
     allowed = set(keys)
-    totals: dict[str, dict[str, int]] = {key: {} for key in keys}
-    events: list[tuple[float, str, int, str]] = []
+    events: list[tuple[float, str, str, int, str]] = []
     for row in rows:
-        if str(row.get("kind") or "") != "earn":
-            continue
-        delta = as_int(row.get("delta"))
-        if delta <= 0:
-            continue
         at = stamp_of(row.get("created_at") or row.get("at"))
         if at <= 0:
             continue
@@ -1984,16 +1998,29 @@ def winners_from_rows(rows: list[dict[str, Any]], now: datetime | None = None, c
         discord_id = str(row.get("discord_id") or "")
         if not discord_id:
             continue
-        totals[key][discord_id] = totals[key].get(discord_id, 0) + delta
-        events.append((at, discord_id, delta, key))
+        part = weekly_part(row, key)
+        if part is None:
+            continue
+        events.append((at, discord_id, part[0], part[1], key))
     events.sort()
-    reached: dict[str, dict[str, float]] = {key: {} for key in keys}
-    running: dict[str, dict[str, int]] = {key: {} for key in keys}
-    best = {key: max(scores.values()) if scores else 0 for key, scores in totals.items()}
-    for at, discord_id, delta, key in events:
-        bucket = running[key]
+    earned: dict[str, dict[str, int]] = {key: {} for key in keys}
+    casino: dict[str, dict[str, int]] = {key: {} for key in keys}
+    score_log: list[tuple[float, str, str, int]] = []
+    for at, discord_id, part, delta, key in events:
+        bucket = earned[key] if part == "earn" else casino[key]
         bucket[discord_id] = bucket.get(discord_id, 0) + delta
-        if bucket[discord_id] >= best[key] and discord_id not in reached[key]:
+        score = earned[key].get(discord_id, 0) + max(0, casino[key].get(discord_id, 0))
+        score_log.append((at, discord_id, key, score))
+    totals: dict[str, dict[str, int]] = {key: {} for key in keys}
+    for key in keys:
+        for discord_id in set(earned[key]) | set(casino[key]):
+            score = earned[key].get(discord_id, 0) + max(0, casino[key].get(discord_id, 0))
+            if score > 0:
+                totals[key][discord_id] = score
+    best = {key: max(scores.values()) if scores else 0 for key, scores in totals.items()}
+    reached: dict[str, dict[str, float]] = {key: {} for key in keys}
+    for at, discord_id, key, score in score_log:
+        if best[key] and score >= best[key] and discord_id not in reached[key]:
             reached[key][discord_id] = at
     out: list[dict[str, Any]] = []
     for key in keys:
@@ -2022,6 +2049,13 @@ def winners_from_rows(rows: list[dict[str, Any]], now: datetime | None = None, c
     return out
 
 
+def _weekly_ledger_filter() -> str:
+    """Earns, plus casino bets, wins and stakes back from the week casino nets started."""
+    names = ",".join('"' + name + '"' for name in sorted(CASINO_REASONS))
+    since = week_start(CASINO_NET_FROM_WEEK).date().isoformat()
+    return f"kind.eq.earn,and(reason.in.({names}),created_at.gte.{since})"
+
+
 def ledger_earns_since(since_iso: str) -> list[dict[str, Any]]:
     client_db = supabase()
     if client_db is None:
@@ -2033,8 +2067,8 @@ def ledger_earns_since(since_iso: str) -> list[dict[str, Any]]:
         try:
             batch = (
                 client_db.table("point_ledger")
-                .select("discord_id,delta,kind,created_at")
-                .eq("kind", "earn")
+                .select("discord_id,delta,kind,reason,created_at")
+                .or_(_weekly_ledger_filter())
                 .gte("created_at", since_iso)
                 .order("created_at")
                 .range(start, start + 999)
@@ -2156,9 +2190,17 @@ def zero_weekly_points() -> None:
     if client_db is None:
         for row in MEM.data["profiles"].values():
             row["weekly_points"] = 0
+            row["weekly_casino_net"] = 0
         MEM.save()
         return
-    client_db.table("profiles").update({"weekly_points": 0}).neq("weekly_points", 0).execute()
+    try:
+        client_db.table("profiles").update({"weekly_points": 0, "weekly_casino_net": 0}).or_(
+            "weekly_points.neq.0,weekly_casino_net.neq.0"
+        ).execute()
+    except Exception as exc:
+        # weekly-casino-net.sql not run yet: clear the score the old way.
+        print(f"weekly reset: {exc}")
+        client_db.table("profiles").update({"weekly_points": 0}).neq("weekly_points", 0).execute()
 
 
 def roll_weekly() -> dict[str, Any]:

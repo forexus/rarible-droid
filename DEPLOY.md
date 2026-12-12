@@ -48,6 +48,7 @@ Heroku only gets the `deploy/bot` folder. The website goes live with Publish. Ne
 2. SQL Editor → New query → paste all of `deploy/supabase/schema.sql` → Run. Safe to run again if the tables already exist. The stage columns are at the bottom of that file.
    Then run `deploy/supabase/security-hardening.sql` the same way, **before** deploying the bot. It adds wallet proofs and sign-out, and stops the anon key from reading wallets.
    Then run `deploy/supabase/open-stakes.sql` and `deploy/supabase/game-boards.sql` the same way. The second one holds the per-game leaderboards (best scores and Dump Guys wins).
+   Then run `deploy/supabase/weekly-casino-net.sql`. It makes Blackjack, Roulette, Slots and Tic-Tac-Toe count on the weekly board as net winnings (wins minus bets), the same as the daily limit, and fixes the current week once.
 3. Project Settings → API.
    - Project URL → `SUPABASE_URL`
    - `service_role` key → `SUPABASE_SERVICE_ROLE` on Heroku only. Never put this in the website or in Admin → Security.
