@@ -1677,8 +1677,8 @@ async def member_is_staff(discord_id: str) -> bool:
 
 
 
-GAME_ROLE_IDS = {'klondike','freecell','tripeaks','snakes','bust-a-bot','orbit','mint-rush','slots','roulette','r-stack','r-ari','rariman','r-pool','r-snooker','solvable'}
-GAME_ROLE_REASONS = {'klondike':'Klondike','freecell':'FreeCell','tripeaks':'TriPeaks','snakes':'R-Snakes','bust-a-bot':'Bust','orbit':'Orbit','mint-rush':'Mint Rush','slots':'Slots','roulette':'Roulette','r-stack':'R-Stack','r-ari':'R-Ari','rariman':'Rariman','r-pool':'R-Pool','r-snooker':'R-Snooker','solvable':'Solvable'}
+GAME_ROLE_IDS = {'klondike','freecell','tripeaks','snakes','bust-a-bot','orbit','slots','roulette','r-stack','r-ari','rariman','r-pool','r-snooker','solvable'}
+GAME_ROLE_REASONS = {'klondike':'Klondike','freecell':'FreeCell','tripeaks':'TriPeaks','snakes':'R-Snakes','bust-a-bot':'Bust','orbit':'Orbit','slots':'Slots','roulette':'Roulette','r-stack':'R-Stack','r-ari':'R-Ari','rariman':'Rariman','r-pool':'R-Pool','r-snooker':'R-Snooker','solvable':'Solvable'}
 
 def game_play_count(discord_id: str, game_id: str) -> int:
     db = supabase()
@@ -3184,7 +3184,6 @@ _refill_at: dict[str, float] = {}
 _STAKE_GAMES = {
     "Bust-A-Bot": 600,
     "R-Snakes": 80,
-    "Mint Rush+": 80,
     "Orbit Rush": 500,
 }
 _EXACT_EARNS = {
@@ -3209,7 +3208,7 @@ RUN_RATES = {
     "R-Stack": 4, "Rariman": 4, "R-Ari": 4,
     "Dump Guys": 4, "Pinball": 6, "R-Pool": 2, "R-Snooker": 3, "Solvable": 2,
     "Klondike clear": 1, "FreeCell clear": 1.5, "TriPeaks clear": 2,
-    "Bust-A-Bot": 6, "Orbit Rush": 6, "R-Snakes": 2, "Mint Rush+": 2,
+    "Bust-A-Bot": 6, "Orbit Rush": 6, "R-Snakes": 2,
 }
 RUN_GRACE = 90  # seconds a queued claim may still settle against the run you just left
 # Unclaimed allowance stops growing after this long. A real run claims as it ends, so this only

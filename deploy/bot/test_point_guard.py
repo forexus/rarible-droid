@@ -42,9 +42,10 @@ class PointGuardTest(unittest.TestCase):
             self.assertIsNone(bot.client_point_gate("1", "earn", 20, "Rariman"))
 
     def test_removed_games_no_longer_pay(self) -> None:
-        for reason in ("Volt Dodge", "The Abyss", "R-Hunt", "R-Hunt +", "Hex & Match"):
+        for reason in ("Volt Dodge", "The Abyss", "R-Hunt", "R-Hunt +", "Hex & Match", "Mint Rush+", "Mint Rush+ +"):
             self.assertIsNotNone(bot.client_point_gate("4", "earn", 1, reason), reason)
         self.assertIsNotNone(bot.client_point_gate("4", "spend", -10, "R-Hunt"))
+        self.assertIsNotNone(bot.client_point_gate("4", "spend", -10, "Mint Rush+"))
 
     def test_dump_guys_keeps_paying(self) -> None:
         for _ in range(20):

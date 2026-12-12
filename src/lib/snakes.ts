@@ -1,5 +1,25 @@
 import * as THREE from "three";
 
+// Test hook for the automated control tests (was declared in the removed Mint Rush code).
+declare global {
+  interface Window {
+    __controlsTest?: {
+      getYaw: () => number;
+      getSpeed: () => number;
+      getX: () => number;
+      getRow: () => number;
+      setKeys: (codes: string[]) => void;
+      setSteer?: (v: number) => void;
+      getScore?: () => number;
+      getRocks?: () => number;
+      getLives?: () => number;
+      getWeapon?: () => string;
+      wipe?: () => void;
+      grant?: (kind: string) => void;
+    };
+  }
+}
+
 export type SnakesPhase = "idle" | "run" | "clear" | "dead";
 export type SnakesCam = "Chase" | "Top" | "Bumper";
 export type SnakesHud = {
