@@ -79,7 +79,7 @@ heroku config:set \
   RARIBLE_API_KEY="your-rarible-api-key"
 
 git init
-git add Procfile runtime.txt requirements.txt rarible_droid.py wallet_proof.py house_games.py hex_http.py hex_match.py daily_fortune_http.py rooms.py room_serve.py holdem.py
+git add Procfile runtime.txt requirements.txt rarible_droid.py wallet_proof.py house_games.py daily_fortune_http.py rooms.py room_serve.py holdem.py
 git commit -m "Rarible Droid bot"
 git push heroku HEAD:main
 heroku ps:scale web=1

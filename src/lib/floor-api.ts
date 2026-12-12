@@ -46,7 +46,7 @@ function asRule(raw: unknown): RoleRule {
       points: Number(rule.points) || 0,
     };
   }
-  if (type === "game_played") return { type: "game_played", game: String(rule.game || "hex-match"), min: Math.max(1, Number(rule.min) || 1) };
+  if (type === "game_played") return { type: "game_played", game: String(rule.game || "klondike"), min: Math.max(1, Number(rule.min) || 1) };
   if (type === "gacha") return { type: "gacha", min: Number(rule.min) || 1, points: Number(rule.points) || 0, days: Number(rule.days) || 0 };
   if (type === "og_verified") return { type: "og_verified", points: Number(rule.points) || 0 };
   if (type === "min_points") return { type: "min_points", min: Number(rule.min) || 1 };
@@ -565,9 +565,9 @@ export function useTablePresence(game: string) {
 
 /** Game names the bot uses for run tickets. Must match RUN_RATES in the bot. */
 export type RunGame =
-  | "R-Stack" | "Rariman" | "Volt Dodge" | "The Abyss" | "R-Ari" | "Dump Guys" | "Pinball"
+  | "R-Stack" | "Rariman" | "R-Ari" | "Dump Guys" | "Pinball"
   | "R-Pool" | "R-Snooker" | "Solvable" | "Klondike clear" | "FreeCell clear" | "TriPeaks clear"
-  | "Bust-A-Bot" | "Orbit Rush" | "R-Snakes" | "Mint Rush+" | "R-Hunt";
+  | "Bust-A-Bot" | "Orbit Rush" | "R-Snakes" | "Mint Rush+";
 
 /** Ask the bot for a run ticket. Points only count while the run for that game is open. */
 export async function startRun(game: RunGame) {
