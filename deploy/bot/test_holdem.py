@@ -568,5 +568,70 @@ class DailyLimit(unittest.TestCase):
             self.assertEqual(bot.day_game_points("9", __import__("time").time()), 0)
 
 
+
+class CasinoLimit(unittest.TestCase):
+    """Blackjack, Roulette, Slots and Tic-Tac-Toe winnings share the daily limit, counted net."""
+
+    def run_with(self, cap: int, arcade: int = 0):
+        from unittest import mock
+
+        import rarible_droid as bot
+        paid: list[tuple[str, int, str, str]] = []
+        patches = [mock.patch.object(bot, "DAILY_GAME_CAP", cap),
+                   mock.patch.dict(bot._day_earns, {"7": [(__import__("time").time(), arcade)] if arcade else []}),
+                   mock.patch.dict(bot._day_casino, {"7": []}),
+                   mock.patch.object(bot, "award", lambda pid, d, r, k: paid.append((pid, d, r, k)) or 0)]
+        for p in patches:
+            p.start()
+        self.addCleanup(lambda: [p.stop() for p in patches])
+        return bot, paid
+
+    def test_winning_back_your_own_bet_is_not_a_gain(self) -> None:
+        bot, paid = self.run_with(1000)
+        for _ in range(20):                                   # bet 100, get 100 back: net zero
+            bot.casino_award("7", -100, "Roulette stake", "spend")
+            bot.casino_award("7", 100, "Roulette stake", "refund")
+        self.assertEqual(bot.day_game_points("7", __import__("time").time()), 0)
+
+    def test_wins_stop_at_the_limit_and_then_bets_are_refused(self) -> None:
+        bot, paid = self.run_with(1000, arcade=900)
+        bot.casino_award("7", -100, "Blackjack bet", "spend")
+        bot.casino_award("7", 100, "Blackjack stake", "refund")
+        self.assertEqual(bot.casino_award("7", 400, "Blackjack win", "earn"), 100)   # only 100 was left
+        self.assertEqual(bot.day_game_points("7", __import__("time").time()), 1000)
+        with self.assertRaises(bot.DailyLimitReached):
+            bot.casino_award("7", -10, "Slots spin", "spend")
+        self.assertEqual(bot.casino_award("7", 50, "Slots win", "earn"), 0)
+        self.assertEqual(sum(d for _p, d, _r, _k in paid if _r.endswith("win")), 100)
+
+    def test_losses_can_be_won_back_but_no_more(self) -> None:
+        bot, paid = self.run_with(1000, arcade=1000)          # arcade games already at the limit
+        bot._day_casino["7"].append((__import__("time").time(), -300))   # 300 lost at the tables earlier today
+        self.assertEqual(bot.casino_award("7", 500, "Tic Tac Toe win", "earn"), 300)
+
+    def test_casino_wins_use_up_the_limit_for_arcade_games_and_poker(self) -> None:
+        bot, paid = self.run_with(1000)
+        bot.casino_award("7", -100, "Slots spin", "spend")
+        bot.casino_award("7", 1100, "Slots win", "earn")
+        self.assertIsNotNone(bot.client_point_gate("7", "earn", 20, "Rariman"))
+        self.assertEqual(bot.poker_hand_reward("7"), 0)
+
+    def test_other_payments_pass_straight_through(self) -> None:
+        bot, paid = self.run_with(0)
+        self.assertEqual(bot.casino_award("7", -10_000, "Poker buy-in", "spend"), -10_000)
+        self.assertEqual(paid[-1], ("7", -10_000, "Poker buy-in", "spend"))
+
+    def test_a_refused_roulette_bet_explains_why(self) -> None:
+        import rooms
+        bot, paid = self.run_with(0)
+        saved = (rooms.SETTLE, rooms.REWARD, rooms.CASINO, rooms.WHEEL)
+        self.addCleanup(lambda: setattr(rooms, "WHEEL", saved[3]) or rooms.configure(saved[0], saved[1], saved[2]))
+        rooms.configure(lambda *a: 0, None, bot.casino_award)
+        rooms.WHEEL = rooms.Roulette()
+        rooms.WHEEL.phase = "betting"
+        note = rooms.WHEEL.place("7", "Me", "red", 10, 1000)
+        self.assertIn("limit", str(note))
+
+
 if __name__ == "__main__":
     unittest.main()

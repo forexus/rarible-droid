@@ -12,23 +12,37 @@ SETTLE: Callable[[str, int, str, str], int] | None = None
 # REWARD(member) pays the fixed reward for a hand won at a droid table and returns what was paid
 # (0 once the member has reached the daily limit for games).
 REWARD: Callable[[str], int] | None = None
+# CASINO(member, delta, reason, kind) pays a Blackjack or Roulette bet or win inside the daily limit
+# and returns what was actually paid; it raises to refuse a bet once the member is at the limit.
+CASINO: Callable[[str, int, str, str], int] | None = None
 
 BOT_NAMES = ["Volt", "Droid"]
 BOT_SEATS = [1, 4, 2, 6, 0, 3, 5, 7]
 
 
-def configure(settle: Callable[[str, int, str, str], int], reward: Callable[[str], int] | None = None) -> None:
-    global SETTLE, REWARD
+def configure(settle: Callable[[str, int, str, str], int], reward: Callable[[str], int] | None = None,
+              casino: Callable[[str, int, str, str], int] | None = None) -> None:
+    global SETTLE, REWARD, CASINO
     SETTLE = settle
     if reward is not None:
         REWARD = reward
+    CASINO = casino
+
+
+def _refusal(exc: Exception, fallback: str) -> str:
+    """The member-facing reason a payment was refused (the daily limit says so itself)."""
+    return str(exc) if getattr(exc, "public", False) else fallback
 
 
 def _pay(pid: str, delta: int, reason: str, kind: str) -> None:
     global _LEDGER_SEQ
     if not pid or pid.startswith("bot:") or delta == 0:
         return
-    if SETTLE is not None:
+    if CASINO is not None and (reason.startswith("Blackjack") or reason.startswith("Roulette")):
+        delta = CASINO(pid, delta, reason, kind)
+        if delta == 0:
+            return
+    elif SETTLE is not None:
         SETTLE(pid, delta, reason, kind)
     _LEDGER_SEQ += 1
     LEDGER.append({"id": _LEDGER_SEQ, "pid": pid, "delta": delta, "reason": reason, "kind": kind})
@@ -231,8 +245,10 @@ class Blackjack:
             try:
                 _pay(seat["pid"], -amount, "Blackjack bet", "spend")
                 seat["bet"] = amount
-            except Exception:
+            except Exception as exc:
                 seat["bet"] = 0
+                if getattr(exc, "public", False):
+                    self.message = str(exc)
         if not any(s and not s["bot"] and s["bet"] > 0 for s in self.seats):
             self.message = "Nobody had the points for that chip."
             self.deadline = time.time() + 8
@@ -342,8 +358,8 @@ class Blackjack:
         extra = int(seat["bet"])
         try:
             _pay(pid, -extra, "Blackjack double", "spend")
-        except Exception:
-            return "Not enough to double."
+        except Exception as exc:
+            return _refusal(exc, "Not enough to double.")
         seat["bet"] += extra
         seat["cards"].append(self._draw())
         seat["done"] = True
@@ -601,8 +617,8 @@ class Roulette:
             return "Not enough points."
         try:
             _pay(pid, -amount, "Roulette stake", "spend")
-        except Exception:
-            return "Not enough points."
+        except Exception as exc:
+            return _refusal(exc, "Not enough points.")
         row = self.player(pid, name)
         row["bets"][spot] = int(row["bets"].get(spot, 0)) + amount
         row["chip"] = amount
@@ -629,8 +645,8 @@ class Roulette:
             return "No previous bet."
         try:
             _pay(pid, -total, "Roulette stake", "spend")
-        except Exception:
-            return "Not enough points."
+        except Exception as exc:
+            return _refusal(exc, "Not enough points.")
         for spot, amount in prev.items():
             row["bets"][spot] = int(row["bets"].get(spot, 0)) + int(amount)
         return None

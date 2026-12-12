@@ -423,7 +423,7 @@ class Droid(discord.Client):
         if self._reward_task is None:
             self._reward_task = asyncio.create_task(reward_loop())
         if rooms is not None and self._room_task is None:
-            rooms.configure(award, poker_hand_reward)
+            rooms.configure(award, poker_hand_reward, casino_award)
             self._room_task = asyncio.create_task(room_loop())
         if self._audience_task is None:
             self._audience_task = asyncio.create_task(resume_audience_draws())
@@ -3220,26 +3220,53 @@ _runs: dict[str, dict[str, Any]] = {}
 # RUN_RATES x 24 hours a day. Counted from the ledger, so a restart does not reset it.
 DAILY_GAME_CAP = int(os.environ.get("DAILY_GAME_POINTS_CAP", "") or 20_000)
 _day_earns: dict[str, list[tuple[float, int]]] = {}
+# Casino tables (Blackjack, Roulette, Slots, Tic-Tac-Toe) share the same daily limit, counted as
+# net winnings: everything paid back minus everything bet. Winning back your own bet is not a gain.
+CASINO_REASONS = {
+    "Blackjack bet", "Blackjack double", "Blackjack stake", "Blackjack win",
+    "Roulette stake", "Roulette leave", "Roulette win",
+    "Slots spin", "Slots win", "Tic Tac Toe", "Tic Tac Toe win",
+}
+CASINO_WINS = {"Blackjack win", "Roulette win", "Slots win", "Tic Tac Toe win"}
+_day_casino: dict[str, list[tuple[float, int]]] = {}
+
+
+class DailyLimitReached(Exception):
+    """A bet refused because the member has reached the daily limit. The message is shown to them."""
+    public = True
+
+
+def _ledger_day(discord_id: str, now: float) -> tuple[list[tuple[float, int]], list[tuple[float, int]]]:
+    """(timed-game earnings, signed casino movements) of the last 24 hours, read from the ledger."""
+    since = now - 86_400
+    client = supabase()
+    kinds = ("earn", "spend", "refund")
+    if client is None:
+        rows = [{"at": r.get("at"), "delta": r.get("delta"), "reason": r.get("reason"), "kind": r.get("kind")} for r in MEM.data.get("ledger", [])
+                if str(r.get("discord_id")) == discord_id and r.get("kind") in kinds]
+    else:
+        iso = datetime.fromtimestamp(since, timezone.utc).isoformat()
+        rows = client.table("point_ledger").select("created_at,delta,reason,kind").eq("discord_id", discord_id).in_("kind", list(kinds)).gte("created_at", iso).limit(5000).execute().data or []
+        rows = [{"at": r.get("created_at"), "delta": r.get("delta"), "reason": r.get("reason"), "kind": r.get("kind")} for r in rows]
+    arcade: list[tuple[float, int]] = []
+    casino: list[tuple[float, int]] = []
+    for r in rows:
+        at = stamp_of(r.get("at"))
+        if at <= since:
+            continue
+        reason = str(r.get("reason") or "")
+        if reason in CASINO_REASONS:
+            casino.append((at, int(r.get("delta") or 0)))
+        elif r.get("kind") == "earn":
+            game = (_stake_reason(reason) or (reason, False))[0]
+            if game in RUN_RATES or reason == POKER_HAND_REASON:
+                arcade.append((at, int(r.get("delta") or 0)))
+    return arcade, casino
 
 
 def _ledger_day_earns(discord_id: str, now: float) -> list[tuple[float, int]]:
     """Timed-game earnings of the last 24 hours, read once per member after the bot starts."""
-    since = now - 86_400
-    client = supabase()
-    if client is None:
-        rows = [{"at": r.get("at"), "delta": r.get("delta"), "reason": r.get("reason")} for r in MEM.data.get("ledger", [])
-                if str(r.get("discord_id")) == discord_id and r.get("kind") == "earn"]
-    else:
-        iso = datetime.fromtimestamp(since, timezone.utc).isoformat()
-        rows = client.table("point_ledger").select("created_at,delta,reason").eq("discord_id", discord_id).eq("kind", "earn").gte("created_at", iso).limit(5000).execute().data or []
-        rows = [{"at": r.get("created_at"), "delta": r.get("delta"), "reason": r.get("reason")} for r in rows]
-    out = []
-    for r in rows:
-        at = stamp_of(r.get("at"))
-        game = (_stake_reason(str(r.get("reason") or "")) or (str(r.get("reason") or ""), False))[0]
-        if at > since and (game in RUN_RATES or str(r.get("reason") or "") == POKER_HAND_REASON):
-            out.append((at, int(r.get("delta") or 0)))
-    return out
+    return _ledger_day(discord_id, now)[0]
 
 
 POKER_HAND_POINTS = 200
@@ -3268,13 +3295,43 @@ def poker_hand_reward(discord_id: str) -> int:
     return pay
 
 
-def day_game_points(discord_id: str, now: float) -> int:
-    rows = _day_earns.get(discord_id)
-    if rows is None:
-        rows = _ledger_day_earns(discord_id, now)
+def _day_rows(discord_id: str, now: float) -> tuple[list[tuple[float, int]], list[tuple[float, int]]]:
+    rows, casino = _day_earns.get(discord_id), _day_casino.get(discord_id)
+    if rows is None or casino is None:
+        loaded = _ledger_day(discord_id, now)
+        rows = loaded[0] if rows is None else rows
+        casino = loaded[1] if casino is None else casino
     rows = [row for row in rows if now - row[0] < 86_400]
-    _day_earns[discord_id] = rows
-    return sum(delta for _at, delta in rows)
+    casino = [row for row in casino if now - row[0] < 86_400]
+    _day_earns[discord_id], _day_casino[discord_id] = rows, casino
+    return rows, casino
+
+
+def day_game_points(discord_id: str, now: float) -> int:
+    """Points gained from games in the last 24 hours: timed games and poker hands, plus casino net
+    winnings when they are above zero. The Daily Fortune wheel is not counted: it comes on top."""
+    rows, casino = _day_rows(discord_id, now)
+    return sum(delta for _at, delta in rows) + max(0, sum(delta for _at, delta in casino))
+
+
+def casino_award(discord_id: str, delta: int, reason: str, kind: str) -> int:
+    """award() for the casino tables, inside the daily limit. Returns what was actually paid.
+    A bet is refused once the member is at the limit; a win pays only up to the limit."""
+    if reason not in CASINO_REASONS:
+        award(discord_id, delta, reason, kind)
+        return delta
+    now = time.time()
+    rows, casino = _day_rows(discord_id, now)
+    arcade, net = sum(d for _a, d in rows), sum(d for _a, d in casino)
+    if kind == "spend" and arcade + max(0, net) >= DAILY_GAME_CAP:
+        raise DailyLimitReached(f"You've reached today's limit of {DAILY_GAME_CAP:,} points from games. The tables open again for you within 24 hours.")
+    if reason in CASINO_WINS and delta > 0:
+        delta = max(0, min(delta, DAILY_GAME_CAP - arcade - net))
+        if delta == 0:
+            return 0
+    award(discord_id, delta, reason, kind)
+    _day_casino[discord_id].append((now, delta))
+    return delta
 
 
 def start_run(discord_id: str, game: str, now: float | None = None) -> None:
@@ -3663,7 +3720,7 @@ async def http_room(request: web.Request) -> web.Response:
     if rooms is None:
         return web.json_response({"ok": False, "error": "Tables run on the website."}, status=404)
     if rooms.SETTLE is None:
-        rooms.configure(award, poker_hand_reward)
+        rooms.configure(award, poker_hand_reward, casino_award)
     try:
         view = rooms.act(game, discord_id, await asyncio.to_thread(known_name, discord_id), action, body)
     except Exception as exc:
@@ -5195,7 +5252,7 @@ async def start_http() -> None:
     app.router.add_post("/v1/bans/lift", http_ban_lift)
     app.router.add_post("/v1/bans/set", http_ban_set)
     import house_games
-    house_games.register(app, signature_ok, award, profile_row, check_recorded_game_roles)
+    house_games.register(app, signature_ok, casino_award, profile_row, check_recorded_game_roles)
     import daily_fortune_http
     daily_fortune_http.register(app, signature_ok, profile_row, supabase)
     # Give back whatever the tables held when the bot last stopped, before anyone can sit down.

@@ -325,6 +325,12 @@ function OnboardPage() {
           <Panel className="space-y-3">
             <p className="text-sm">Any points you earn on Rarible Droid can only be used to play minigames, enter in raffles and compete on the leaderboard.</p>
             <p className="text-sm">There will be absolutely no Airdrop or Reward campaign involving these "Discord Points".</p>
+            <p className="text-sm">
+              <span className="font-semibold text-volt">Daily limit.</span> You can earn up to 20,000 Discord Points in any 24-hour period from games. This covers the arcade games, Poker against the droids, and net winnings at Blackjack, Roulette, Slots and Tic-Tac-Toe. The Daily Fortune wheel is separate and comes on top of this limit.
+            </p>
+            <p className="text-sm">
+              <span className="font-semibold text-volt">Fair play.</span> Any attempt to game the system, including scripts, bots, multiple accounts or exploiting errors, is not allowed. The Rarible Droid staff reserve the right to pause or ban any account involved, without prior notice.
+            </p>
           </Panel>
           <div className="flex flex-wrap gap-2">
             <Button variant="ghost" onClick={() => setStep(2)}>Back</Button>
