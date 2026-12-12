@@ -11,7 +11,7 @@ export const Route = createFileRoute("/play/poker")({ component: Page });
 // the bot server. This page is the messenger between the two: the game asks ("sit", "raise 400"),
 // the page signs the request as the member (roomSync) and hands the server's answer back.
 const GAME_SRC = `/games/droid-holdem/index.html?embed=1&v=${gameVersion.v}`;
-const ACTIONS = new Set(["state", "open", "sit", "leave", "rebuy", "fold", "check", "call", "raise"]);
+const ACTIONS = new Set(["state", "list", "open", "sit", "leave", "rebuy", "fold", "check", "call", "raise"]);
 
 function Game() {
   const frame = useRef<HTMLIFrameElement>(null);
@@ -59,6 +59,8 @@ function Game() {
         if (body.table === "droids") input.table = "droids";
         if (typeof body.code === "string" && /^[A-Za-z0-9]{1,8}$/.test(body.code)) input.code = body.code.toUpperCase();
         if (typeof body.amount === "number" && Number.isSafeInteger(body.amount)) input.amount = body.amount;
+        if (body.mode === "chips") input.mode = "chips";
+        if (body.bots === true) input.bots = true;
         const id = data.id;
         void roomSync(input).then(
           (view) => frameWindow.postMessage({ channel: "droid-holdem-room-view", id, view }, window.location.origin),
@@ -70,7 +72,7 @@ function Game() {
     return () => window.removeEventListener("message", receive);
   }, []);
 
-  // Invite links hand their table code to the game: #p=CODE is a points table, #r=RCODE a chips table.
+  // Invite links hand their table code to the game: #p=CODE is a table on the server, #r=RCODE an older Playroom link.
   useEffect(() => {
     const hash = window.location.hash;
     if (/^#(p=[A-Za-z0-9]{6}|r=[A-Za-z0-9]{2,12})$/.test(hash) && frame.current) frame.current.src = GAME_SRC + hash;

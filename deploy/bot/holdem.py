@@ -11,6 +11,9 @@ There are two kinds of table:
           the table always equal the points paid in: the table moves points between its players
           and can never create any. Payouts are booked as refunds, so they do not count toward
           the weekly leaderboard (two accounts passing a pot back and forth gain nothing).
+  chips   Members play each other for free play chips; nothing is paid in or out. Whoever opens
+          the table may have droids fill the empty chairs. A member who arrives while every chair
+          is taken by a droid waits for the hand to end and then takes a droid's chair.
   droids  One member against seven house droids, with free play chips. Chips are worth nothing.
           Winning a hand pays a fixed reward through `reward`, which applies the daily limit for
           games. Taking only the blinds does not count as a win.
@@ -164,9 +167,12 @@ class Seat:
 
 class Holdem:
     def __init__(self, mode: str = "points", pay: Callable[[str, int, str, str], None] | None = None, reward: Callable[[str], int] | None = None,
-                 sb: int = 50, bb: int = 100, buy: int = 10_000, deck: Callable[[], list[int]] = new_deck, clock: Callable[[], float] = time.time) -> None:
+                 sb: int = 50, bb: int = 100, buy: int = 10_000, deck: Callable[[], list[int]] = new_deck, clock: Callable[[], float] = time.time, bots: bool = False) -> None:
         self.mode = mode
-        self.free = mode == "droids"       # play chips: nothing is paid in or out for them
+        self.free = mode != "points"       # play chips: nothing is paid in or out for them
+        self.fill = mode == "droids" or (mode == "chips" and bots)   # droids sit in the empty chairs
+        self.host_name = ""
+        self.queue: dict[str, list[Any]] = {}   # members waiting for a droid's chair: pid -> [name, last seen]
         self.pay = pay or (lambda pid, delta, reason, kind: None)
         self.reward = reward
         self.sb, self.bb, self.buy = sb, bb, buy
@@ -234,13 +240,25 @@ class Holdem:
 
     # ----- seating and points -----
     def balance_bots(self) -> None:
-        """Droids fill every empty chair of a droid table. A points table never has any."""
+        """Droids fill the empty chairs of a table that wants them. A points table never has any.
+        Members waiting in the queue take a droid's chair first."""
         if self.live():
             return
-        if not self.free:
+        if not self.fill:
             for i in self.bots():
                 self.seats[i] = None
             return
+        for pid, (name, _seen) in list(self.queue.items()) if self.free else []:   # only free tables ever queue
+            del self.queue[pid]
+            if self.find(pid) >= 0:
+                continue
+            i = next((n for n, s in enumerate(self.seats) if not s), -1)
+            if i < 0:
+                i = next(iter(self.bots()), -1)
+                if i < 0:
+                    break
+                self.seats[i] = None
+            self._seat(pid, name, i)
         for i in BOT_SEATS:
             if not self.seats[i] and self.humans():
                 used_n = [s.name for s in self.seats if s]
@@ -258,6 +276,14 @@ class Holdem:
             return None
         if not (0 <= index < SEATS) or self.seats[index]:
             index = next((i for i, s in enumerate(self.seats) if not s), -1)
+            if index < 0 and self.bots():
+                if self.live():
+                    # every chair is taken, some by droids: this member gets one after the hand
+                    if pid not in self.queue and len(self.queue) < SEATS:
+                        self.queue[pid] = [(name or "Player")[:24], self.clock()]
+                    return None
+                index = self.bots()[-1]
+                self.seats[index] = None
             if index < 0:
                 return "The table is full."
         if not self.free:
@@ -265,6 +291,12 @@ class Holdem:
                 self.pay(pid, -self.buy, "Poker buy-in", "spend")
             except Exception:
                 return f"You need {self.buy:,} points to sit at this table."
+        self._seat(pid, name, index)
+        self.balance_bots()
+        self._arm_next(3.0)
+        return None
+
+    def _seat(self, pid: str, name: str, index: int) -> None:
         used = [s.col for s in self.seats if s]
         seat = Seat(pid, name, False, next((c for c in COLORS if c not in used), COLORS[index]))
         seat.stack = self.buy
@@ -272,9 +304,6 @@ class Holdem:
         seat.seen = self.clock()
         self.seats[index] = seat
         self.emit("sit", s=index)
-        self.balance_bots()
-        self._arm_next(3.0)
-        return None
 
     def rebuy(self, pid: str) -> str | None:
         i = self.find(pid)
@@ -315,6 +344,7 @@ class Holdem:
             return False   # the points service did not answer: the chips stay on the seat and are paid on a retry
 
     def leave(self, pid: str) -> str | None:
+        self.queue.pop(pid, None)
         i = self.find(pid)
         if i < 0:
             return None
@@ -629,6 +659,8 @@ class Holdem:
                 self.seats[i] = None
             elif not s.bot and s.stack <= 0 and not s.bust_at:
                 s.bust_at = now
+        if self.queue:
+            self.balance_bots()   # members waiting for a chair get a droid's now
         res = self.result or {"pots": [], "showdown": False}
         self.next_at = now + ((6.5 + 1.8 * max(0, len(res["pots"]) - 1)) if res["showdown"] else 3.2)
 
@@ -675,6 +707,8 @@ class Holdem:
                     elif s.stack == 0 and s.invested == 0:
                         self.seats[self.seats.index(s)] = None
                         self.balance_bots()
+        for pid in [p for p, (_n, seen) in self.queue.items() if now - seen > QUIET]:
+            del self.queue[pid]
         if not self.live():
             if self.next_at and now >= self.next_at:
                 if self.start_hand():
@@ -720,6 +754,8 @@ class Holdem:
                 s.missed = missed   # an automatic move is not the player coming back
 
     def touch(self, pid: str) -> None:
+        if pid in self.queue:
+            self.queue[pid][1] = self.clock()
         i = self.find(pid)
         if i >= 0:
             self.seats[i].seen = self.clock()
@@ -750,7 +786,18 @@ class Holdem:
             "curBet": self.cur_bet, "L": self.legal() if self.to_act >= 0 else None,
             "seats": seats, "ev": self.events[-14:], "result": self.result,
             "you": you, "my": list(mine.cards) if mine and mine.in_hand and mine.cards else None,
+            "queued": pid in self.queue, "droids": self.fill,
         }
+
+    def listing(self) -> dict[str, Any] | None:
+        """How this table appears in the list of open tables, or None when nobody can join it."""
+        humans = self.humans()
+        if self.mode == "droids" or not humans or len(humans) >= SEATS:
+            return None
+        if not self.fill and all(self.seats):
+            return None
+        return {"code": self.code, "mode": self.mode, "host": self.host_name or humans[0].name, "players": len(humans),
+                "max": SEATS, "droids": self.fill, "buy": 0 if self.free else self.buy, "blinds": f"{self.sb}/{self.bb}"}
 
     def held(self) -> dict[str, int]:
         """Points to give back if the bot stops right now: every player's chips, plus what they
