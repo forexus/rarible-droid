@@ -34,7 +34,6 @@ import { Route as PlayIndexRouteImport } from './routes/play/index'
 import { Route as PlayBlackjackRouteImport } from './routes/play/blackjack'
 import { Route as PlayBustABotRouteImport } from './routes/play/bust-a-bot'
 import { Route as PlayDailyFortuneRouteImport } from './routes/play/daily-fortune'
-import { Route as PlayDroidHoldemRouteImport } from './routes/play/droid-holdem'
 import { Route as PlayDumpGuysRouteImport } from './routes/play/dump-guys'
 import { Route as PlayFreecellRouteImport } from './routes/play/freecell'
 import { Route as PlayHexMatchRouteImport } from './routes/play/hex-match'
@@ -183,11 +182,6 @@ const PlayDailyFortuneRoute = PlayDailyFortuneRouteImport.update({
   path: '/play/daily-fortune',
   getParentRoute: () => rootRouteImport,
 } as any)
-const PlayDroidHoldemRoute = PlayDroidHoldemRouteImport.update({
-  id: '/play/droid-holdem',
-  path: '/play/droid-holdem',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const PlayDumpGuysRoute = PlayDumpGuysRouteImport.update({
   id: '/play/dump-guys',
   path: '/play/dump-guys',
@@ -323,7 +317,6 @@ export interface FileRoutesByFullPath {
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
-  '/play/droid-holdem': typeof PlayDroidHoldemRoute
   '/play/dump-guys': typeof PlayDumpGuysRoute
   '/play/freecell': typeof PlayFreecellRoute
   '/play/hex-match': typeof PlayHexMatchRoute
@@ -372,7 +365,6 @@ export interface FileRoutesByTo {
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
-  '/play/droid-holdem': typeof PlayDroidHoldemRoute
   '/play/dump-guys': typeof PlayDumpGuysRoute
   '/play/freecell': typeof PlayFreecellRoute
   '/play/hex-match': typeof PlayHexMatchRoute
@@ -423,7 +415,6 @@ export interface FileRoutesById {
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
-  '/play/droid-holdem': typeof PlayDroidHoldemRoute
   '/play/dump-guys': typeof PlayDumpGuysRoute
   '/play/freecell': typeof PlayFreecellRoute
   '/play/hex-match': typeof PlayHexMatchRoute
@@ -475,7 +466,6 @@ export interface FileRouteTypes {
     | '/play/blackjack'
     | '/play/bust-a-bot'
     | '/play/daily-fortune'
-    | '/play/droid-holdem'
     | '/play/dump-guys'
     | '/play/freecell'
     | '/play/hex-match'
@@ -524,7 +514,6 @@ export interface FileRouteTypes {
     | '/play/blackjack'
     | '/play/bust-a-bot'
     | '/play/daily-fortune'
-    | '/play/droid-holdem'
     | '/play/dump-guys'
     | '/play/freecell'
     | '/play/hex-match'
@@ -574,7 +563,6 @@ export interface FileRouteTypes {
     | '/play/blackjack'
     | '/play/bust-a-bot'
     | '/play/daily-fortune'
-    | '/play/droid-holdem'
     | '/play/dump-guys'
     | '/play/freecell'
     | '/play/hex-match'
@@ -613,7 +601,6 @@ export interface RootRouteChildren {
   PlayBlackjackRoute: typeof PlayBlackjackRoute
   PlayBustABotRoute: typeof PlayBustABotRoute
   PlayDailyFortuneRoute: typeof PlayDailyFortuneRoute
-  PlayDroidHoldemRoute: typeof PlayDroidHoldemRoute
   PlayDumpGuysRoute: typeof PlayDumpGuysRoute
   PlayFreecellRoute: typeof PlayFreecellRoute
   PlayHexMatchRoute: typeof PlayHexMatchRoute
@@ -814,13 +801,6 @@ declare module '@tanstack/react-router' {
       path: '/play/daily-fortune'
       fullPath: '/play/daily-fortune'
       preLoaderRoute: typeof PlayDailyFortuneRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/play/droid-holdem': {
-      id: '/play/droid-holdem'
-      path: '/play/droid-holdem'
-      fullPath: '/play/droid-holdem'
-      preLoaderRoute: typeof PlayDroidHoldemRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/play/dump-guys': {
@@ -1028,7 +1008,6 @@ const rootRouteChildren: RootRouteChildren = {
   PlayBlackjackRoute: PlayBlackjackRoute,
   PlayBustABotRoute: PlayBustABotRoute,
   PlayDailyFortuneRoute: PlayDailyFortuneRoute,
-  PlayDroidHoldemRoute: PlayDroidHoldemRoute,
   PlayDumpGuysRoute: PlayDumpGuysRoute,
   PlayFreecellRoute: PlayFreecellRoute,
   PlayHexMatchRoute: PlayHexMatchRoute,

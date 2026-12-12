@@ -23,6 +23,9 @@ canvas#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: bl
 .logo span { color: var(--volt); display: block; text-shadow: 0 6px 0 #a89f00, 0 0 40px #fbf00066; }
 .tag { max-width: 380px; color: #dbe4ff; font-size: 16px; margin: 0 0 22px; }
 .menuBtns { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; } .menuBtns .btn { min-width: 270px; text-align: left; }
+.btn small { display: block; font: 600 11px system-ui; letter-spacing: .02em; text-transform: none; opacity: .8; margin-top: 3px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 4px 0 8px; } .seg button { font: 800 13px var(--display); letter-spacing: .04em; text-transform: uppercase; padding: .8em .4em; border-radius: 12px; border: 2px solid var(--line); background: #05060a; color: #dbe4ff; cursor: pointer; } .seg button.on { border-color: var(--volt); background: var(--volt); color: #0b1230; } .seg button:disabled { opacity: .4; cursor: not-allowed; }
+.card p.note { font-size: 13px; color: var(--dim); min-height: 2.6em; margin: 0 0 4px; }
 .badge { display: inline-block; margin-top: 18px; font: 700 11px system-ui; letter-spacing: .12em; color: #0b1230; background: var(--cyan); padding: 4px 9px; border-radius: 99px; }
 .card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(440px, calc(100% - 28px)); max-height: calc(100% - 28px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 22px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 20px 60px #000a; }
 .card h2 { font: 900 24px var(--display); margin: 0 0 12px; letter-spacing: .04em; } .card p { color: #dbe4ff; margin: 0 0 12px; }
@@ -87,16 +90,18 @@ canvas#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: bl
     <h1 class="logo">DROID<span>HOLD'EM</span></h1>
     <p class="tag">No-limit Texas Hold'em at a table built for droids. Eight seats, real rules, play against the house droids or your friends.</p>
     <div class="menuBtns">
-      <button class="btn go" id="bSolo">Play vs droids ▸</button>
+      <button class="btn go" id="bSolo">Play vs droids ▸<small id="soloSub" hidden>Win a hand, earn 200 Discord points</small></button>
       <button class="btn cy" id="bOnline">Play online ▸</button>
       <button class="btn" id="bHow">How to play</button>
     </div>
-    <div><span class="badge">TEST TABLE · PLAY CHIPS ONLY</span></div>
+    <div><span class="badge">NO-LIMIT TEXAS HOLD'EM · 8 SEATS</span></div>
   </div>
   <div id="online" class="ui" hidden><div class="card">
     <h2>Play online</h2>
     <p>Open a table and send the invite link, or join a friend's table with its code.</p>
-    <label><input type="checkbox" id="oBots" checked> Fill empty seats with droids</label>
+    <div class="seg" role="group" aria-label="What the table is played for"><button id="mChips" class="on">Play with chips</button><button id="mPoints">Discord points</button></div>
+    <p id="oNote" class="note"></p>
+    <label id="oBotsRow"><input type="checkbox" id="oBots" checked> Fill empty seats with droids</label>
     <div class="row"><button class="btn go" id="oCreate">Open a table</button></div>
     <div class="row"><input type="text" id="oCode" maxlength="8" placeholder="CODE" aria-label="Table code"><button class="btn cy" id="oJoin">Join</button></div>
     <div class="row"><button class="btn" id="oBack">Back</button></div>
@@ -110,7 +115,8 @@ canvas#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: bl
       <li>On your turn: <b>fold</b>, <b>check</b> or <b>call</b>, or <b>bet / raise</b> any amount up to all your chips.</li>
       <li>You have <b>25 seconds</b> a turn. The ring round your cards counts down.</li>
       <li>Hands, best first: royal flush, straight flush, four of a kind, full house, flush, straight, three of a kind, two pair, pair, high card.</li>
-      <li>Everyone starts with <b>10,000</b> play chips. Blinds are 50 / 100. Out of chips? You are topped up next hand.</li>
+      <li><b>Play vs droids</b> and chips tables use free play chips. On Rarible Droid, a hand won against the droids pays 200 Discord points (taking only the blinds does not count).</li>
+      <li><b>Discord points</b> tables cost 10,000 points to sit. Your chips are paid back to you as points when you leave.</li>
     </ul>
     <div class="row"><button class="btn go" id="hBack">Got it</button></div>
   </div></div>

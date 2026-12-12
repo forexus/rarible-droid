@@ -179,8 +179,9 @@ export class Table {
   collect() {
     const ids = this.inHandSeats();
     const bets = ids.map((i) => this.seats[i].bet).sort((a, b) => b - a);
-    if (bets.length > 1 && bets[0] > bets[1]) {
-      const i = ids.find((j) => this.seats[j].bet === bets[0]), p = this.seats[i], back = bets[0] - bets[1];
+    const top = ids.find((j) => this.seats[j].bet === bets[0]);
+    if (bets.length > 1 && bets[0] > bets[1] && !this.seats[top].folded) {   // a player who bet and then left gets nothing back
+      const i = top, p = this.seats[i], back = bets[0] - bets[1];
       p.bet -= back; p.put -= back; p.stack += back; if (p.stack > 0) p.allin = false;
       this.emit('back', { s: i, a: back });
     }
@@ -220,6 +221,7 @@ export class Table {
     // chips put in above the highest live level by players who folded belong to the last pot
     const extra = ids.reduce((s, i) => s + Math.max(0, this.seats[i].put - prev), 0);
     if (extra && out.length) out[out.length - 1].amt += extra;
+    else if (extra) out.push({ amt: extra, seats: this.live() });   // everyone who paid has folded or left
     return out;
   }
   finish(showdown) {

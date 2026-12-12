@@ -6,7 +6,7 @@
 //
 // Hole cards: the host seals each player's two cards with a key only that player can derive
 // (ECDH P-256 -> AES-GCM), so other players at the table cannot read them from the shared state.
-export const GAME_ID = 'kxjdVb3SD7PxwS6P5JPi';
+export const GAME_ID = '4z9FrcOZjla8ConV1dMp';   // the Playroom project for chips tables
 export const MAX_PLAYERS = 8;
 const subtle = globalThis.crypto && globalThis.crypto.subtle;
 const b64 = (buf) => btoa(String.fromCharCode(...new Uint8Array(buf)));
