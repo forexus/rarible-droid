@@ -335,6 +335,15 @@ export class Scene3D {
     this.baseTgt = p ? V(0.1, 0.72, 0) : V(0, 0.95, 0.1);
     const hHalf = (p ? 21 : 31) * Math.PI / 180;
     this.baseFov = Math.min(p ? 68 : 62, Math.max(p ? 50 : 36, 2 * Math.atan(Math.tan(hHalf) / asp) * 180 / Math.PI));
+    // Close-ups (the "Table cards" and "My cards" buttons): the camera comes down over the shared
+    // cards, or behind your own two cards.
+    const board = this.boardPos(2), hand = this.at(this.mySeat >= 0 ? this.mySeat : 0, p ? 0.5 : 0.455, 0.83);
+    const fit = (half) => 2 * Math.atan(Math.tan(half * Math.PI / 180) / asp) * 180 / Math.PI;
+    this.views = {
+      // a tall phone screen is narrow, so there the camera stands further back to fit all five cards
+      board: { pos: board.clone().add(V(m.n.x * (p ? 1.05 : 0.5), p ? 1.5 : 0.72, m.n.z * (p ? 1.05 : 0.5))), tgt: board.clone().add(V(-m.n.x * 0.04, 0.0, -m.n.z * 0.04)), fov: p ? 66 : Math.max(24, fit(32)) },
+      hand: { pos: hand.clone().add(V(m.n.x * (p ? 0.74 : 0.44), p ? 0.62 : 0.36, m.n.z * (p ? 0.74 : 0.44))), tgt: hand.clone().add(V(-m.n.x * 0.02, p ? -0.06 : -0.02, -m.n.z * 0.02)), fov: p ? 62 : Math.max(22, fit(27)) },
+    };
     const k = p ? 0.1 : 0;   // leave room at the bottom for the action buttons
     this.camera.setViewOffset(this.w, this.h * (1 + k), 0, this.h * k, this.w, this.h);
   }
@@ -504,9 +513,10 @@ export class Scene3D {
     // camera: slow orbit on the menu, a breathing seat view at the table
     let pos, tgt, fov;
     if (this.mode === 'menu') { const a = t * 0.11; pos = V(Math.cos(a) * 3.5, 1.75 + Math.sin(t * 0.2) * 0.2, Math.sin(a) * 3.5); tgt = V(0, 0.8, 0); fov = this.camera.aspect < 1 ? 62 : 42; }
+    else if (this.close && this.views && this.views[this.close]) { const c = this.views[this.close]; pos = c.pos.clone().add(V(Math.sin(t * 0.31) * 0.004, Math.sin(t * 0.23) * 0.003, 0)); tgt = c.tgt; fov = c.fov - this.punch * 2; }
     else { pos = this.basePos.clone().add(V(Math.sin(t * 0.31) * 0.035, Math.sin(t * 0.23) * 0.02, 0)); tgt = this.baseTgt; fov = this.baseFov - this.punch * 4; }
     if (this.mode === 'film' && this.filmCam) { const c = this.filmCam; pos = c.pos; tgt = c.tgt; fov = c.fov - this.punch * 3; }
-    const k = this.mode === 'film' ? 1 : 1 - Math.exp(-dt * (this.mode === 'menu' ? 1.2 : 2.6));
+    const k = this.mode === 'film' ? 1 : 1 - Math.exp(-dt * (this.mode === 'menu' ? 1.2 : this.close ? 5 : 3.2));
     this.camPos.lerp(pos, k); this.camTgt.lerp(tgt, k);
     cam.position.copy(this.camPos); if (this.shake > 0.01) cam.position.add(V((Math.random() - 0.5), (Math.random() - 0.5), 0).multiplyScalar(0.05 * this.shake));
     cam.fov += (fov - cam.fov) * k; cam.lookAt(this.camTgt); cam.updateProjectionMatrix();

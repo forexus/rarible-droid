@@ -96,6 +96,7 @@ function takeView(v) {
 
 function toMenu() {
   clearInterval(S.pollT);
+  setClose(null);
   if (S.host) { S.host.stop(); S.host = null; }
   if (S.net) { try { S.net.leave(); } catch (e) {} S.net = null; }
   S.pub = null; scene.mode = 'menu'; scene.mySeat = -2; scene.setView(-1); scene.sync(demoPub(), null, true); scene.active = -1;
@@ -198,13 +199,14 @@ function hud() {
     const tag = winners.has(i) ? 'win' : s.out ? 'out' : (!s.inHand && pub.street !== 'idle' ? '' : s.last);
     p.tag.hidden = !tag; p.tag.className = 'tagx ' + tag; p.tag.textContent = tag === 'win' ? 'Winner' : tag === 'out' ? 'Away' : TAGS[tag] || '';
     const hn = done && res && res.hands && res.hands[i]; p.hn.hidden = !hn; if (hn) p.hn.textContent = hn;
-    p.el.classList.toggle('act', pub.toAct === i); p.el.classList.toggle('out', s.folded || !s.inHand || s.out); p.el.classList.toggle('winner', winners.has(i));
+    p.el.classList.toggle('mine', i === S.mySeat); p.el.classList.toggle('act', pub.toAct === i); p.el.classList.toggle('out', s.folded || !s.inHand || s.out); p.el.classList.toggle('winner', winners.has(i));
     p.bar.hidden = pub.toAct !== i;
     bets[i].hidden = !(s.bet > 0); if (s.bet > 0) bets[i].textContent = fmt(s.bet);
   }
   const total = done ? 0 : pub.pot + pub.seats.reduce((a, s) => a + (s ? s.bet : 0), 0);
   $('potL').hidden = !total; $('potL').textContent = 'POT ' + fmt(total);
   const code = S.online && S.net ? S.net.roomCode() : '';
+  $('vHand').disabled = !(S.mySeat >= 0); if (scene.close === 'hand' && !(S.mySeat >= 0)) setClose(null);
   const stakes = pub.server ? (pub.mode === 'droids' ? ' · <b style="color:var(--volt)">WIN A HAND: +200 PTS</b>' : ` · Buy-in ${fmt(pub.buy)} pts`) : ' · Play chips';
   $('info').innerHTML = `<b>BLINDS ${pub.sb}/${pub.bb}</b> · Hand ${pub.hand || '-'}${stakes}` + (code ? ` · <span class="code" id="copy">Table ${String(code).replace(/[<>&]/g, '')} ⧉</span>` : '');
   if (code) $('copy').onclick = async () => { const link = inviteLink(); try { await navigator.clipboard.writeText(link); toast('Invite link copied'); } catch (e) { window.prompt('Copy this invite link', link); } };
@@ -300,6 +302,22 @@ $('oJoin').onclick = () => {
 $('bHow').onclick = () => { unlock(); play('ui'); show('menu', false); show('how'); };
 $('hBack').onclick = () => { play('ui'); show('how', false); show('menu'); };
 $('iLeave').onclick = () => { play('ui'); toMenu(); };
+// Close-ups: "Table cards" brings the camera down over the shared cards, "My cards" behind your
+// own hand. Pressing the lit button again goes back to the whole table. Keys: T, M, Esc.
+function setClose(view) {
+  if (view === 'hand' && !(S.mySeat >= 0)) view = null;
+  scene.close = view || null;
+  for (const [id, v] of [['vBoard', 'board'], ['vHand', 'hand']]) { $(id).classList.toggle('on', scene.close === v); $(id).setAttribute('aria-pressed', String(scene.close === v)); }
+  $('hud').classList.toggle('close-up', !!scene.close);
+}
+$('vBoard').onclick = () => { play('ui'); setClose(scene.close === 'board' ? null : 'board'); };
+$('vHand').onclick = () => { play('ui'); setClose(scene.close === 'hand' ? null : 'hand'); };
+addEventListener('keydown', (e) => {
+  if (!S.net || /INPUT|TEXTAREA/.test((document.activeElement && document.activeElement.tagName) || '')) return;
+  if (e.key === 't' || e.key === 'T') setClose(scene.close === 'board' ? null : 'board');
+  else if (e.key === 'm' || e.key === 'M') setClose(scene.close === 'hand' ? null : 'hand');
+  else if (e.key === 'Escape') setClose(null);
+});
 const icons = () => { $('iMusic').classList.toggle('off', !audio.musicOn); $('iSfx').classList.toggle('off', !audio.on); };
 $('iMusic').onclick = () => { unlock(); setMusic(!audio.musicOn); icons(); };
 $('iSfx').onclick = () => { unlock(); setSfx(!audio.on); icons(); play('ui'); };

@@ -61,6 +61,10 @@ canvas#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: bl
 #raiseRow input { flex: 1; min-width: 60px; accent-color: var(--volt); height: 30px; }
 #acts { width: min(560px, 100%); display: grid; grid-template-columns: 1fr 1.25fr 1.4fr; gap: 8px; } #acts .btn { padding: .95em .3em; font-size: clamp(12px, 3.4vw, 15px); white-space: nowrap; }
 #wait { font: 700 13px system-ui; color: var(--dim); padding: 6px 14px; }
+#views { position: absolute; right: max(10px, env(safe-area-inset-right)); top: calc(max(10px, env(safe-area-inset-top)) + 52px); display: flex; flex-direction: column; gap: 6px; }
+.view { font: 800 11px var(--display); letter-spacing: .08em; text-transform: uppercase; padding: 9px 12px; min-width: 112px; border-radius: 11px; border: 1px solid var(--line); background: #0b1230d0; color: #fff; cursor: pointer; backdrop-filter: blur(8px); }
+.view.on { background: var(--volt); border-color: var(--volt); color: #0b1230; } .view:disabled { opacity: .35; cursor: default; }
+.close-up .plate, .close-up #plates .amt { opacity: 0; }   /* nothing in front of the cards during a close-up */
 #toast { position: absolute; left: 50%; bottom: 190px; transform: translateX(-50%); background: #0b1230f0; border: 1px solid var(--cyan); color: #fff; border-radius: 99px; padding: 7px 16px; font-weight: 600; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 92%; text-align: center; } #toast.show { opacity: 1; }
 #load { position: absolute; inset: 0; display: grid; place-items: center; background: var(--ink); font: 800 14px var(--display); letter-spacing: .4em; color: var(--volt); z-index: 9; transition: opacity .5s; }
 @media (max-width: 640px) { .menuBtns .btn { min-width: 0; width: 100%; } #menu { background: linear-gradient(0deg, #05060af5 0%, #05060ab8 60%, #05060a66 100%); justify-content: flex-end; padding-bottom: 34px; } .tag { font-size: 14px; margin-bottom: 14px; } .plate .nm { max-width: 70px; font-size: 11px; } .plate .av { width: 28px; height: 28px; } .plate { padding: 3px 8px 3px 3px; gap: 5px; } .plate .st { font-size: 12px; } }
@@ -77,6 +81,7 @@ canvas#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: bl
       <div id="info"></div>
       <div class="icons"><button class="icon" id="iMusic" aria-label="Music">♪</button><button class="icon" id="iSfx" aria-label="Sound effects">🔊</button><button class="icon" id="iLeave" aria-label="Leave table">✕</button></div>
     </div>
+    <div id="views" role="group" aria-label="Close-up"><button class="view" id="vBoard" aria-pressed="false">Table cards</button><button class="view" id="vHand" aria-pressed="false">My cards</button></div>
     <div id="bar">
       <div id="mine" hidden></div>
       <div id="wait" hidden></div>
