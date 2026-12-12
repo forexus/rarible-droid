@@ -43,6 +43,44 @@ class WeeklyWinnerTest(unittest.TestCase):
         self.assertEqual(winners[0]["points"], 20)
         self.assertEqual(winners[0]["tied"], 1)
 
+    def test_casino_counts_as_net_from_w50(self) -> None:
+        now = datetime(2026, 12, 15, 12, tzinfo=timezone.utc)
+        day = lambda d, h=12: datetime(2026, 12, d, h, tzinfo=timezone.utc).timestamp()
+        rows = [
+            # W50: big gross roulette wins but only +300 net
+            {"discord_id": "gambler", "delta": -1000, "kind": "spend", "reason": "Roulette stake", "at": day(8, 10)},
+            {"discord_id": "gambler", "delta": 1200, "kind": "earn", "reason": "Roulette win", "at": day(8, 11)},
+            {"discord_id": "gambler", "delta": 100, "kind": "refund", "reason": "Roulette stake", "at": day(8, 11)},
+            {"discord_id": "gambler", "delta": 50, "kind": "earn", "reason": "Pinball", "at": day(8, 12)},
+            {"discord_id": "player", "delta": 400, "kind": "earn", "reason": "Pinball", "at": day(9)},
+            # a casino loser keeps his game points, never goes below them
+            {"discord_id": "loser", "delta": -900, "kind": "spend", "reason": "Slots spin", "at": day(9)},
+            {"discord_id": "loser", "delta": 200, "kind": "earn", "reason": "Rariman", "at": day(9)},
+            # W49 keeps the old rule: gross wins
+            {"discord_id": "old", "delta": -1000, "kind": "spend", "reason": "Roulette stake", "at": day(1)},
+            {"discord_id": "old", "delta": 3000, "kind": "earn", "reason": "Roulette win", "at": day(1)},
+        ]
+        winners = {row["week"]: row for row in bot.winners_from_rows(rows, now, 2)}
+        self.assertEqual(winners["2026-W50"]["discord_id"], "player")
+        self.assertEqual(winners["2026-W50"]["points"], 400)
+        self.assertEqual(winners["2026-W49"]["points"], 3000)
+
+    def test_memory_award_uses_casino_net(self) -> None:
+        mem = bot.Memory.__new__(bot.Memory)
+        mem.data = {"profiles": {}, "ledger": []}
+        mem.save = lambda: None
+        mem.profile("5")["points"] = 10_000
+        mem.award("5", -1000, "Roulette stake", "spend")
+        mem.award("5", 700, "Roulette win", "earn")
+        self.assertEqual(mem.data["profiles"]["5"]["weekly_points"], 0)
+        mem.award("5", 500, "Roulette win", "earn")
+        mem.award("5", 100, "Roulette stake", "refund")
+        self.assertEqual(mem.data["profiles"]["5"]["weekly_points"], 300)
+        mem.award("5", -200, "Roulette stake", "spend")
+        mem.award("5", 40, "Pinball", "earn")
+        self.assertEqual(mem.data["profiles"]["5"]["weekly_points"], 140)
+        self.assertEqual(mem.data["profiles"]["5"]["weekly_casino_net"], 100)
+
 
 if __name__ == "__main__":
     unittest.main()

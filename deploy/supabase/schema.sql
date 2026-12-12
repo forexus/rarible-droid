@@ -140,7 +140,23 @@ create or replace view leaderboard as
   select discord_id, username, avatar_url, country, points, weekly_points
   from profiles;
 
-create or replace function award_points(p_discord text, p_delta integer, p_reason text, p_kind text)
+-- Casino games count toward the weekly score as net winnings (see weekly-casino-net.sql).
+alter table profiles add column if not exists weekly_casino_net integer not null default 0;
+
+create or replace function public.is_casino_reason(p_reason text)
+returns boolean
+language sql
+immutable
+set search_path = public
+as $$
+  select p_reason = any (array[
+    'Blackjack bet', 'Blackjack double', 'Blackjack stake', 'Blackjack win',
+    'Roulette stake', 'Roulette leave', 'Roulette win',
+    'Slots spin', 'Slots win', 'Tic Tac Toe', 'Tic Tac Toe win'
+  ]);
+$$;
+
+create or replace function public.award_points(p_discord text, p_delta integer, p_reason text, p_kind text)
 returns integer
 language plpgsql
 security definer
@@ -149,11 +165,14 @@ as $$
 declare
   bal integer;
   paused timestamptz;
+  net_before integer;
+  casino boolean := is_casino_reason(p_reason) and p_kind in ('earn', 'spend', 'refund');
 begin
   if p_kind not in ('earn', 'spend', 'refund', 'admin') then
     raise exception 'bad kind';
   end if;
-  select points, banned_until into bal, paused from profiles where discord_id = p_discord for update;
+  select points, banned_until, weekly_casino_net into bal, paused, net_before
+    from profiles where discord_id = p_discord for update;
   if bal is null then
     raise exception 'unknown profile';
   end if;
@@ -165,13 +184,19 @@ begin
   end if;
   update profiles
     set points = points + p_delta,
-        weekly_points = weekly_points + case when p_kind = 'earn' and p_delta > 0 then p_delta else 0 end
+        weekly_casino_net = weekly_casino_net + case when casino then p_delta else 0 end,
+        weekly_points = weekly_points + case
+          when casino then greatest(0, net_before + p_delta) - greatest(0, net_before)
+          when p_kind = 'earn' and p_delta > 0 then p_delta
+          else 0
+        end
     where discord_id = p_discord
     returning points into bal;
   insert into point_ledger (discord_id, delta, reason, kind) values (p_discord, p_delta, p_reason, p_kind);
   return bal;
 end;
 $$;
+
 
 revoke all on function award_points(text, integer, text, text) from public, anon, authenticated;
 
