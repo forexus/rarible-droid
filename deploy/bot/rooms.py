@@ -6,27 +6,36 @@ import secrets
 import time
 from typing import Any, Callable
 
+from blackjack21 import Blackjack21
 from holdem import Holdem
 
 SETTLE: Callable[[str, int, str, str], int] | None = None
 # REWARD(member) pays the fixed reward for a hand won at a droid table and returns what was paid
 # (0 once the member has reached the daily limit for games).
 REWARD: Callable[[str], int] | None = None
-# CASINO(member, delta, reason, kind) pays a Blackjack or Roulette bet or win inside the daily limit
-# and returns what was actually paid; it raises to refuse a bet once the member is at the limit.
-CASINO: Callable[[str, int, str, str], int] | None = None
+# CASINO(member, delta, reason, kind, settle) pays a Blackjack or Roulette bet or win inside the
+# daily limit and returns what was actually paid; it raises to refuse a bet once the member is at
+# the limit. settle=True books a loss that has already happened, which is never refused.
+CASINO: Callable[..., int] | None = None
+# BJ_REWARD(member) pays the fixed reward for a round won at a solo blackjack table (0 at the limit).
+BJ_REWARD: Callable[[str], int] | None = None
+# LIMIT_LEFT(member) is how many more points the member can gain from games today.
+LIMIT_LEFT: Callable[[str], int] | None = None
 
 BOT_NAMES = ["Volt", "Droid"]
 BOT_SEATS = [1, 4, 2, 6, 0, 3, 5, 7]
 
 
 def configure(settle: Callable[[str, int, str, str], int], reward: Callable[[str], int] | None = None,
-              casino: Callable[[str, int, str, str], int] | None = None) -> None:
-    global SETTLE, REWARD, CASINO
+              casino: Callable[..., int] | None = None, bj_reward: Callable[[str], int] | None = None,
+              limit_left: Callable[[str], int] | None = None) -> None:
+    global SETTLE, REWARD, CASINO, BJ_REWARD, LIMIT_LEFT
     SETTLE = settle
     if reward is not None:
         REWARD = reward
     CASINO = casino
+    BJ_REWARD = bj_reward
+    LIMIT_LEFT = limit_left
 
 
 def _refusal(exc: Exception, fallback: str) -> str:
@@ -39,7 +48,8 @@ def _pay(pid: str, delta: int, reason: str, kind: str) -> None:
     if not pid or pid.startswith("bot:") or delta == 0:
         return
     if CASINO is not None and (reason.startswith("Blackjack") or reason.startswith("Roulette")):
-        delta = CASINO(pid, delta, reason, kind)
+        # "Blackjack bet" is the loss of a whole visit, booked when the member leaves the table
+        delta = CASINO(pid, delta, reason, kind, reason == "Blackjack bet")
         if delta == 0:
             return
     elif SETTLE is not None:
@@ -76,428 +86,11 @@ def _apply_face(table: Any, pid: str, body: dict[str, Any]) -> None:
     if index < 0:
         return
     seat = table.seats[index]
-    if isinstance(table, Holdem):
+    if isinstance(table, (Holdem, Blackjack21)):
         if seat and not seat.bot:
             avatar = str(body.get("avatar") or "").strip()
             seat.avatar = avatar if (avatar.startswith("https://") and len(avatar) <= 500 and " " not in avatar and '"' not in avatar) else ""
         return
-    if not seat or seat.get("bot"):
-        return
-    avatar = str(body.get("avatar") or "").strip()
-    if not (avatar.startswith("https://") and len(avatar) <= 500 and " " not in avatar):
-        avatar = ""
-    country = str(body.get("country") or "").strip().upper()
-    if len(country) != 2 or not country.isalpha():
-        country = ""
-    seat["avatar"] = avatar
-    seat["country"] = country
-
-
-def _face(seat: dict[str, Any]) -> dict[str, str]:
-    if seat.get("bot"):
-        return {"avatar": "", "country": ""}
-    return {"avatar": str(seat.get("avatar") or ""), "country": str(seat.get("country") or "")}
-
-
-def _bj_score(cards: list[list[int]]) -> int:
-    total = 0
-    aces = 0
-    for card in cards:
-        if card[0] == 1:
-            aces += 1
-            total += 11
-        else:
-            total += min(10, card[0])
-    while total > 21 and aces:
-        total -= 10
-        aces -= 1
-    return total
-
-
-def _bj_natural(cards: list[list[int]]) -> bool:
-    return len(cards) == 2 and _bj_score(cards) == 21
-
-
-class Blackjack:
-    def __init__(self) -> None:
-        self.seats: list[dict[str, Any] | None] = [None] * 8
-        self.dealer: list[list[int]] = []
-        self.shoe = _card() * 4
-        self.phase = "wait"
-        self.turn = -1
-        self.hide = True
-        self.message = "Sit a seat. Everyone at this table sees the same hand."
-        self.deadline = 0.0
-
-    def find(self, pid: str) -> int:
-        return next((i for i, s in enumerate(self.seats) if s and s["pid"] == pid), -1)
-
-    def humans(self) -> list[dict[str, Any]]:
-        return [s for s in self.seats if s and not s["bot"]]
-
-    def bots(self) -> list[int]:
-        return [i for i, s in enumerate(self.seats) if s and s["bot"]]
-
-    def balance_bots(self) -> None:
-        if self.phase == "play":
-            return
-        while len(self.bots()) > 2:
-            self.seats[self.bots()[-1]] = None
-        if all(self.seats) and self.bots():
-            for i in self.bots():
-                self.seats[i] = None
-        if not self.humans():
-            while len(self.bots()) < 2:
-                seat = next((i for i in BOT_SEATS if not self.seats[i]), None)
-                if seat is None:
-                    break
-                self.seats[seat] = {"pid": f"bot:{len(self.bots())}", "name": BOT_NAMES[len(self.bots()) % 2], "bot": True, "bet": 0, "cards": [], "done": False, "result": "", "chip": 10, "seen": time.time()}
-        if not self.humans():
-            self.phase = "wait"
-            self.deadline = 0
-
-    def sit(self, pid: str, name: str, index: int) -> str | None:
-        if self.find(pid) >= 0:
-            return None
-        if index < 0 or index > 7 or self.seats[index]:
-            return "That seat is taken."
-        self.seats[index] = {
-            "pid": pid,
-            "name": name[:24] or "Player",
-            "bot": False,
-            "bet": 0,
-            "cards": [],
-            "done": False,
-            "result": "",
-            "chip": 10,
-            "seen": time.time(),
-        }
-        if self.phase != "play":
-            self.phase = "bet"
-            self.message = "Pick a chip. The clock deals for the whole table."
-            self.deadline = time.time() + 8
-        self.balance_bots()
-        return None
-
-    def leave(self, pid: str) -> str | None:
-        i = self.find(pid)
-        if i < 0:
-            return None
-        seat = self.seats[i]
-        # Leaving mid-hand forfeits the bet: a refund here would let a player keep only the wins.
-        was = self.turn == i
-        self.seats[i] = None
-        if not self.humans():
-            self._empty()
-            return None
-        if self.phase == "play" and was:
-            self._advance()
-        elif self.phase != "play":
-            self.balance_bots()
-        return None
-
-    def _empty(self) -> None:
-        self.seats = [None] * 8
-        self.dealer = []
-        self.hide = True
-        self.phase = "wait"
-        self.turn = -1
-        self.deadline = 0
-        self.message = "Seat open."
-        self.balance_bots()
-
-    def chip(self, pid: str, amount: int) -> str | None:
-        i = self.find(pid)
-        if i < 0 or amount not in {10, 25, 50, 100}:
-            return "Sit down first."
-        if self.phase == "play":
-            return None
-        self.seats[i]["chip"] = amount
-        self.seats[i]["seen"] = time.time()
-        return None
-
-    def _draw(self) -> list[int]:
-        if len(self.shoe) < 20:
-            self.shoe.extend(_card() * 4)
-        return self.shoe.pop()
-
-    def deal(self) -> None:
-        for seat in list(self.seats):
-            if seat and not seat["bot"] and (seat.get("leave") or seat.get("gone")):
-                self.leave(seat["pid"])
-        if not self.humans():
-            return
-        self.dealer = []
-        for seat in self.seats:
-            if not seat:
-                continue
-            seat["cards"] = []
-            seat["done"] = False
-            seat["result"] = ""
-            seat["bet"] = 0
-            if seat["bot"]:
-                seat["bet"] = 10
-                continue
-            amount = int(seat["chip"])
-            if int(seat.get("points") or 0) < amount:
-                seat["bet"] = 0
-                continue
-            try:
-                _pay(seat["pid"], -amount, "Blackjack bet", "spend")
-                seat["bet"] = amount
-            except Exception as exc:
-                seat["bet"] = 0
-                if getattr(exc, "public", False):
-                    self.message = str(exc)
-        if not any(s and not s["bot"] and s["bet"] > 0 for s in self.seats):
-            self.message = "Nobody had the points for that chip."
-            self.deadline = time.time() + 8
-            return
-        for _ in range(2):
-            for seat in self.seats:
-                if seat and seat["bet"] > 0:
-                    seat["cards"].append(self._draw())
-            self.dealer.append(self._draw())
-        self.hide = True
-        self.phase = "play"
-        for seat in self.seats:
-            if seat and _bj_natural(seat["cards"]):
-                seat["done"] = True
-        up = self.dealer[0]
-        if up and (up[0] == 1 or up[0] >= 10) and _bj_natural(self.dealer):
-            self.finish()
-            return
-        self.turn = self._next(-1)
-        if self.turn < 0:
-            self.finish()
-            return
-        seat = self.seats[self.turn]
-        self.message = "Your hand." if seat and not seat["bot"] else f"{seat['name']} to act."
-        self.deadline = time.time() + (0.7 if seat and seat["bot"] else 15)
-
-    def _next(self, start: int) -> int:
-        for k in range(1, 9):
-            i = (start + k) % 8
-            seat = self.seats[i]
-            if seat and seat["cards"] and not seat["done"]:
-                return i
-        return -1
-
-    def _outcome(self, cards: list[list[int]]) -> str:
-        pv = _bj_score(cards)
-        dv = _bj_score(self.dealer)
-        if pv > 21:
-            return "Bust"
-        if _bj_natural(cards) and _bj_natural(self.dealer):
-            return "Push"
-        if _bj_natural(cards):
-            return "Blackjack"
-        if dv > 21 or pv > dv:
-            return "Win"
-        if pv == dv:
-            return "Push"
-        return "Lose"
-
-    def finish(self) -> None:
-        live = any(s and s["cards"] and _bj_score(s["cards"]) <= 21 and not _bj_natural(s["cards"]) for s in self.seats)
-        if live and not _bj_natural(self.dealer):
-            while _bj_score(self.dealer) < 17:
-                self.dealer.append(self._draw())
-        self.hide = False
-        for seat in self.seats:
-            if not seat or not seat["cards"]:
-                continue
-            seat["done"] = True
-            seat["result"] = self._outcome(seat["cards"])
-            if seat["bot"] or seat["bet"] <= 0:
-                continue
-            back = win = 0
-            if seat["result"] == "Blackjack":
-                back, win = seat["bet"], seat["bet"] * 3 // 2
-            elif seat["result"] == "Win":
-                back = win = seat["bet"]
-            elif seat["result"] == "Push":
-                back = seat["bet"]
-            if back:
-                _pay(seat["pid"], back, "Blackjack stake", "refund")
-            if win:
-                _pay(seat["pid"], win, "Blackjack win", "earn")
-        you = next((s for s in self.humans() if s["cards"]), None)
-        self.phase = "done"
-        self.turn = -1
-        self.message = f"{you['result']}." if you else "Round over."
-        self.deadline = time.time() + 6
-
-    def hit(self, pid: str) -> str | None:
-        seat = self.seats[self.turn] if 0 <= self.turn < 8 else None
-        if self.phase != "play" or not seat or seat["pid"] != pid:
-            return "Not your turn."
-        seat["cards"].append(self._draw())
-        if _bj_score(seat["cards"]) >= 21:
-            seat["done"] = True
-            if _bj_score(seat["cards"]) > 21:
-                seat["result"] = "Bust"
-            self._advance()
-        else:
-            self.message = "Your hand."
-            self.deadline = time.time() + 15
-        return None
-
-    def stand(self, pid: str) -> str | None:
-        seat = self.seats[self.turn] if 0 <= self.turn < 8 else None
-        if self.phase != "play" or not seat or seat["pid"] != pid:
-            return "Not your turn."
-        seat["done"] = True
-        self._advance()
-        return None
-
-    def double(self, pid: str) -> str | None:
-        seat = self.seats[self.turn] if 0 <= self.turn < 8 else None
-        if self.phase != "play" or not seat or seat["pid"] != pid or len(seat["cards"]) != 2:
-            return "Doubling is only on your first two cards."
-        extra = int(seat["bet"])
-        try:
-            _pay(pid, -extra, "Blackjack double", "spend")
-        except Exception as exc:
-            return _refusal(exc, "Not enough to double.")
-        seat["bet"] += extra
-        seat["cards"].append(self._draw())
-        seat["done"] = True
-        self._advance()
-        return None
-
-    def _advance(self) -> None:
-        nxt = self._next(self.turn)
-        if nxt < 0:
-            self.finish()
-            return
-        self.turn = nxt
-        seat = self.seats[nxt]
-        bot = bool(seat) and (seat.get("bot") or str(seat.get("pid", "")).startswith("bot:"))
-        self.message = "Your hand." if seat and not bot else f"{seat['name'] if seat else 'House'} to act."
-        self.deadline = time.time() + (0.4 if bot else 15)
-
-    def _bot(self) -> None:
-        seat = self.seats[self.turn] if 0 <= self.turn < 8 else None
-        if not seat or not (seat.get("bot") or str(seat.get("pid", "")).startswith("bot:")):
-            return
-        if _bj_score(seat["cards"]) < 17:
-            self.hit(seat["pid"])
-        else:
-            self.stand(seat["pid"])
-
-    def tick(self, now: float) -> None:
-        for seat in list(self.seats):
-            if not seat or seat["bot"]:
-                continue
-            quiet = now - seat["seen"]
-            if self.phase in {"play", "done"}:
-                if seat.get("gone") or quiet > 12:
-                    seat["leave"] = True
-            elif seat.get("leave") or seat.get("gone") or quiet > 12:
-                self.leave(seat["pid"])
-        if self.phase == "wait":
-            return
-        if self.phase == "play":
-            seat = self.seats[self.turn] if 0 <= self.turn < 8 else None
-            bot = bool(seat) and (seat.get("bot") or str(seat.get("pid", "")).startswith("bot:"))
-            if bot and (not self.deadline or self.deadline - now > 1):
-                self.deadline = now + 0.4
-        if not self.deadline:
-            self.deadline = now + (4 if self.phase == "done" else 6)
-            return
-        if now < self.deadline:
-            return
-        self.deadline = 0
-        if self.phase == "bet":
-            self.deal()
-        elif self.phase == "play":
-            seat = self.seats[self.turn] if 0 <= self.turn < 8 else None
-            if seat and seat["bot"]:
-                self._bot()
-            elif seat:
-                self.stand(seat["pid"])
-        elif self.phase == "done":
-            for seat in list(self.seats):
-                if seat and seat.get("leave") and not seat["bot"]:
-                    self.leave(seat["pid"])
-            if not self.humans():
-                if self.phase != "wait":
-                    self._empty()
-                return
-            self.phase = "bet"
-            self.dealer = []
-            self.hide = True
-            self.message = "Next hand. The clock deals."
-            for seat in self.seats:
-                if not seat:
-                    continue
-                seat["cards"] = []
-                seat["result"] = ""
-                seat["bet"] = 0
-                seat["done"] = False
-            self.balance_bots()
-            self.deadline = now + 5 if self.humans() else 0
-
-    def touch(self, pid: str, points: int | None = None) -> None:
-        i = self.find(pid)
-        if i >= 0 and self.seats[i]:
-            self.seats[i]["seen"] = time.time()
-            if not self.seats[i].get("gone"):
-                self.seats[i]["leave"] = False
-            if points is not None:
-                self.seats[i]["points"] = points
-
-    def presence(self, pid: str, here: bool) -> None:
-        i = self.find(pid)
-        seat = self.seats[i] if i >= 0 else None
-        if not seat or seat.get("bot"):
-            return
-        seat["gone"] = not here
-        seat["leave"] = not here
-        seat["seen"] = time.time()
-        if not here and self.phase not in {"play", "done"}:
-            self.leave(pid)
-
-    def view(self, pid: str) -> dict[str, Any]:
-        self.touch(pid)
-        seats = []
-        for seat in self.seats:
-            if not seat:
-                seats.append(None)
-                continue
-            seats.append(
-                {
-                    "name": seat["name"],
-                    "you": seat["pid"] == pid,
-                    "bot": seat["bot"],
-                    "bet": seat["bet"],
-                    "chip": seat["chip"],
-                    "cards": [{"r": c[0], "s": c[1]} for c in seat["cards"]],
-                    "done": seat["done"],
-                    "result": seat["result"],
-                    **_face(seat),
-                }
-            )
-        you = next((s for s in seats if s and s["you"]), None)
-        dealer = []
-        for i, card in enumerate(self.dealer):
-            if self.hide and i == 1:
-                dealer.append(None)
-            else:
-                dealer.append({"r": card[0], "s": card[1]})
-        left = max(0, int(self.deadline - time.time())) if self.deadline else None
-        return {
-            "ok": True,
-            "seats": seats,
-            "dealer": dealer,
-            "phase": self.phase,
-            "turn": self.turn,
-            "hide": self.hide,
-            "message": self.message,
-            "chip": you["chip"] if you else 10,
-            "left": left,
-        }
 
 
 EURO = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23, 10, 5, 24, 16, 33, 1, 20, 14, 31, 9, 22, 18, 29, 7, 28, 12, 35, 3, 26]
@@ -874,20 +467,117 @@ def _sweep() -> None:
     for pid in [p for p, t in DROID_TABLES.items() if not t.humans()]:
         del DROID_TABLES[pid]
         DROID_LEFT[pid] = time.time()
+    for code in [c for c, t in BJ_TABLES.items() if not t.humans() and not any(s and not s.bot for s in t.seats)]:
+        del BJ_TABLES[code]
+    for pid in [p for p, t in BJ_SOLO.items() if not t.humans()]:
+        del BJ_SOLO[pid]
+        BJ_LEFT[pid] = time.time()
+    if len(BJ_LEFT) > 5000:
+        cutoff = time.time() - DROID_RESEAT_WAIT
+        for pid in [p for p, at in BJ_LEFT.items() if at < cutoff]:
+            del BJ_LEFT[pid]
     if len(DROID_LEFT) > 5000:
         cutoff = time.time() - DROID_RESEAT_WAIT
         for pid in [p for p, at in DROID_LEFT.items() if at < cutoff]:
             del DROID_LEFT[pid]
 
 
-BLACKJACK = Blackjack()
+# ----- blackjack -----
+# The same three kinds of table as poker: points and chips tables are opened by a member, get a
+# code and are listed; a solo table is one member against the dealer and pays a reward per round won.
+BJ_TABLES: dict[str, Blackjack21] = {}
+BJ_SOLO: dict[str, Blackjack21] = {}
+BJ_LEFT: dict[str, float] = {}
+
+
+def _bj_reward(pid: str) -> int:
+    global _LEDGER_SEQ
+    paid = int(BJ_REWARD(pid) or 0) if BJ_REWARD is not None else 0
+    if paid > 0:
+        _LEDGER_SEQ += 1
+        LEDGER.append({"id": _LEDGER_SEQ, "pid": pid, "delta": paid, "reason": "Blackjack hand win", "kind": "earn"})
+    return paid
+
+
+def _limit_left(pid: str) -> int:
+    return int(LIMIT_LEFT(pid)) if LIMIT_LEFT is not None else 1
+
+
+def _bj_seated_at(pid: str) -> Blackjack21 | None:
+    return next((t for t in BJ_TABLES.values() if t.find(pid) >= 0), None)
+
+
+def open_bj_tables() -> list[dict[str, Any]]:
+    rows = [row for t in BJ_TABLES.values() if (row := t.listing())]
+    return sorted(rows, key=lambda r: (-r["players"], r["code"]))[:30]
+
+
+def _blackjack(pid: str, label: str, action: str, body: dict[str, Any]) -> dict[str, Any]:
+    if action == "list":
+        mine = _bj_seated_at(pid)
+        return {"ok": True, "tables": open_bj_tables(), "seatedAt": mine.code if mine else ""}
+    kind = str(body.get("table") or "")
+    code = "".join(ch for ch in str(body.get("code") or "").upper() if ch in CODE_ALPHABET)[:CODE_LENGTH]
+    empty = {"server": True, "game": "blackjack", "closed": True, "seats": [None] * 5, "you": -1}
+    if kind == "solo":
+        table = BJ_SOLO.get(pid)
+        if action == "sit" and table is None:
+            table = BJ_SOLO[pid] = Blackjack21("solo", reward=_bj_reward)
+            table.sit(pid, label, 2)
+            since = time.time() - BJ_LEFT.get(pid, 0.0)
+            if since < DROID_RESEAT_WAIT:   # leaving and sitting straight back down must not be a way to swap bad cards
+                table.hold_until = table.clock() + (DROID_RESEAT_WAIT - since)
+        if table is None:
+            return {"ok": True, "mode": "solo", **empty}
+    else:
+        table = _bj_seated_at(pid) if action in {"open", "state"} and not code else BJ_TABLES.get(code)
+        if action == "open":
+            if table is None:
+                if len(BJ_TABLES) >= MAX_TABLES:
+                    return {"ok": False, "error": "Too many tables are open right now. Try again in a few minutes."}
+                if body.get("mode") == "chips":
+                    table = Blackjack21("chips", bots=body.get("bots") is True)
+                else:
+                    table = Blackjack21("points", pay=lambda p, delta, reason, k: _pay(p, delta, reason, k), limit=_limit_left)
+                table.host_name = label
+                while not table.code or table.code in BJ_TABLES or table.code in TABLES:
+                    table.code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
+                BJ_TABLES[table.code] = table
+            action = "sit"
+        if table is None:
+            return {"ok": False, "mode": "points", **empty, "error": "That table is closed. Check the code, or open a new table." if code else ""}
+        if action == "sit" and (other := _bj_seated_at(pid)) is not None and other is not table:
+            return {"ok": False, "error": f"You are already seated at table {other.code}. Leave it first."}
+    table.touch(pid)
+    note: str | None = None
+    if action == "sit":
+        note = table.sit(pid, label, _int(body.get("seat"), -1))
+    elif action == "leave":
+        note = table.leave(pid)
+    elif action == "rebuy":
+        note = table.rebuy(pid)
+    elif action == "bet":
+        note = table.bet(pid, body.get("amount"))
+    elif action == "insure":
+        note = table.insure(pid, body.get("yes"))
+    elif action in {"hit", "stand", "double", "split", "surrender"}:
+        note = table.act(pid, action)
+    _apply_face(table, pid, body)
+    view = table.view(pid)
+    _sweep()
+    if note:
+        view["ok"] = False
+        view["error"] = note
+    return view
+
+
 WHEEL = Roulette()
 
 
 def held() -> dict[tuple[str, str], int]:
     """Points the tables hold for each member right now, which a restart would otherwise lose:
-    chips at a poker points table (plus what is in the pot of a hand in play), an unsettled
-    blackjack bet, and roulette chips on the current spin."""
+    chips at a poker or blackjack points table (plus the bets of a hand in play), and roulette
+    chips on the current spin."""
     out: dict[tuple[str, str], int] = {}
 
     def add(pid: str, game: str, amount: int) -> None:
@@ -897,13 +587,12 @@ def held() -> dict[tuple[str, str], int]:
     for table in TABLES.values():
         for pid, amount in table.held().items():
             add(pid, "Poker", amount)
-    for seat in BLACKJACK.seats:
-        if seat and not seat["bot"] and not seat.get("result"):
-            add(seat["pid"], "Blackjack", int(seat.get("bet") or 0))
+    for bj in BJ_TABLES.values():
+        for pid, amount in bj.held().items():
+            add(pid, "Blackjack", amount)
     for pid, row in WHEEL.players.items():
         add(pid, "Roulette", sum(int(v or 0) for v in row.get("bets", {}).values()))
     return out
-BLACKJACK.balance_bots()
 
 
 def tick(now: float | None = None) -> None:
@@ -911,10 +600,9 @@ def tick(now: float | None = None) -> None:
     moment = now if now is not None else time.time()
     dt = min(2.0, max(0.05, moment - _LAST_TICK)) if _LAST_TICK else 0.25
     _LAST_TICK = moment
-    for table in list(TABLES.values()) + list(DROID_TABLES.values()):
+    for table in list(TABLES.values()) + list(DROID_TABLES.values()) + list(BJ_TABLES.values()) + list(BJ_SOLO.values()):
         table.tick(moment)
     _sweep()
-    BLACKJACK.tick(moment)
     WHEEL.tick(moment)
 
 
@@ -944,30 +632,7 @@ def act(game: str, pid: str, name: str, action: str, body: dict[str, Any]) -> di
     if game == "poker":
         return _stamp(_with_ledger(_poker(pid, label, action, body), pid))
     if game == "blackjack":
-        BLACKJACK.touch(pid, int(body.get("points") or 0))
-        note = None
-        if action == "sit":
-            note = BLACKJACK.sit(pid, label, int(body.get("seat") or 0))
-        elif action == "leave":
-            note = BLACKJACK.leave(pid)
-        elif action == "away":
-            BLACKJACK.presence(pid, False)
-        elif action == "here":
-            BLACKJACK.presence(pid, True)
-        elif action == "chip":
-            note = BLACKJACK.chip(pid, int(body.get("amount") or 0))
-        elif action == "hit":
-            note = BLACKJACK.hit(pid)
-        elif action == "stand":
-            note = BLACKJACK.stand(pid)
-        elif action == "double":
-            note = BLACKJACK.double(pid)
-        _apply_face(BLACKJACK, pid, body)
-        view = _with_ledger(BLACKJACK.view(pid), pid)
-        if note:
-            view["ok"] = False
-            view["error"] = note
-        return _stamp(view)
+        return _stamp(_with_ledger(_blackjack(pid, label, action, body), pid))
     if game == "roulette":
         note = None
         if action == "bet":

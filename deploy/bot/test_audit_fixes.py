@@ -40,13 +40,18 @@ class TableLeaveTest(unittest.TestCase):
     def tearDown(self) -> None:
         rooms.configure(None)
 
-    def test_blackjack_leave_mid_hand_keeps_bet_lost(self) -> None:
-        table = rooms.Blackjack()
-        table.sit("42", "Me", 0)
-        seat = table.seats[0]
-        seat["bet"] = 50
-        table.phase = "play"
+    def test_blackjack_leave_mid_hand_keeps_bet_on_the_table(self) -> None:
+        table = rooms.Blackjack21("points", pay=lambda pid, delta, reason, kind: self.paid.append((pid, delta, reason, kind)))
+        table.sit("42", "Me", 2)
+        table.bet("42", 50)
+        now = table.clock()
+        for step in range(40):
+            table.touch("42")
+            table.tick(now + step * 0.25)
+            if table.phase in ("play", "insure"):
+                break
         table.leave("42")
+        # walking away does not take the bet back: the hand stands and is settled with the rest
         self.assertFalse([row for row in self.paid if row[3] == "refund"])
 
     def test_poker_leave_mid_hand_forfeits_pot_share(self) -> None:

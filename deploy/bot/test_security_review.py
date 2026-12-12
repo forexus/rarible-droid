@@ -390,29 +390,48 @@ class C3_PokerLeave(_Tables):
         self.assertLessEqual(self.back("42"), 9600, f"leaving mid-hand paid back {self.back('42')}, stack without bets is 9600")
 
 
+def _bj_in_play(pid: str, bet: int = 50):
+    """A points blackjack table with `pid` seated and a hand in play that is waiting for them."""
+    import blackjack21
+    for _attempt in range(200):
+        table = rooms.Blackjack21("points", pay=lambda p, delta, reason, kind: rooms._pay(p, delta, reason, kind))
+        table.sit(pid, "Me", 2)
+        table.bet(pid, bet)
+        now = table.clock()
+        for step in range(60):
+            table.touch(pid)
+            table.tick(now + step * 0.25)
+            if table.phase == "insure":
+                table.insure(pid, False)
+            if table.phase == "play":
+                break
+        if table.phase == "play" and table.turn == (2, 0) and table.legal()["double"]:
+            return table
+        table.close()
+    raise AssertionError("could not reach a playable blackjack hand")
+
+
 class C4_BlackjackLeave(_Tables):
-    """Verified fixed when: a test deals, doubles, leaves, and gets no refund."""
+    """Verified fixed when: a test deals, doubles, leaves, and gets nothing back for walking away:
+    the doubled hand stays on the table and is settled like any other."""
 
     def test_c4_deal_double_leave_gives_no_refund(self) -> None:
-        for _attempt in range(200):            # deal until the hand needs our decision on two cards
-            self.paid.clear()
-            table = rooms.Blackjack()
-            table.balance_bots()                 # like the live table: house bots seated before anyone joins
-            table.sit("42", "Me", 0)
-            seat = table.seats[table.find("42")]
-            seat["points"], seat["chip"] = 1000, 50
-            table.deal()
-            if table.phase == "play" and table.turn == table.find("42") and len(seat["cards"]) == 2:
-                break
-        else:
-            self.fail("could not reach a playable hand")
-        self.assertIn(("42", -50, "Blackjack bet", "spend"), self.paid)
-        self.assertIsNone(table.double("42"))
-        self.assertIn(("42", -50, "Blackjack double", "spend"), self.paid)
-        self.assertEqual(table.phase, "play", "setup error: the hand must still be in play when the player leaves")
+        table = _bj_in_play("42", 50)
+        self.assertIn(("42", -10_000, "Blackjack buy-in", "spend"), self.paid)
+        self.assertIsNone(table.act("42", "double"))
+        seat = next(s for s in table.seats if s and s.pid == "42")
+        self.assertEqual(seat.hands[0].bet, 100)
+        before = list(self.paid)
         table.leave("42")
-        refunds = [row for row in self.paid if row[0] == "42" and row[3] == "refund"]
-        self.assertEqual(refunds, [], f"leaving after a double refunded {refunds}")
+        self.assertEqual(self.paid, before, "leaving with a hand in play paid something at once")
+        now = table.clock()
+        for step in range(200):
+            table.tick(now + step * 0.25)
+        result = seat.net                                  # what the doubled hand won or lost
+        self.assertIn(result, (-100, 0, 100))
+        self.assertEqual(self.back("42"), 10_000 + max(0, result) if result >= 0 else 10_000)
+        booked = sum(row[1] for row in self.paid if row[0] == "42")
+        self.assertEqual(booked, result, f"the visit moved {booked} points, the hand's result was {result}")
 
 
 class C5_FloorRush(_Tables):
@@ -460,20 +479,23 @@ class C6_RestartLosesStakes(unittest.TestCase):
     every player's balance is back to where it was before they sat down."""
 
     def setUp(self) -> None:
-        self.saved = (dict(rooms.TABLES), rooms.BLACKJACK, rooms.WHEEL, dict(hg.OPEN_TABLES) if hasattr(hg, "OPEN_TABLES") else None)
+        self.saved = (dict(rooms.TABLES), dict(rooms.BJ_TABLES), rooms.WHEEL, dict(hg.OPEN_TABLES) if hasattr(hg, "OPEN_TABLES") else None)
+        rooms.BJ_TABLES.clear()
         rooms.TABLES.clear()
         rooms.TABLES["TEST"] = rooms.Poker()
-        rooms.BLACKJACK, rooms.WHEEL = rooms.Blackjack(), rooms.Roulette()
+        rooms.WHEEL = rooms.Roulette()
 
     def tearDown(self) -> None:
         rooms.TABLES.clear()
         rooms.TABLES.update(self.saved[0])
-        rooms.BLACKJACK, rooms.WHEEL = self.saved[1], self.saved[2]
+        rooms.BJ_TABLES.clear()
+        rooms.BJ_TABLES.update(self.saved[1])
+        rooms.WHEEL = self.saved[2]
         rooms.configure(None)
 
     def test_c6_shutdown_then_restart_restores_every_balance(self) -> None:
         db = FakeSupabase()
-        start = {"101": 20_000, "102": 1000, "103": 1000}
+        start = {"101": 20_000, "102": 20_000, "103": 1000}
         db.balances.update(start)
         with fake_db(db):
             rooms.configure(bot.award)
@@ -483,18 +505,10 @@ class C6_RestartLosesStakes(unittest.TestCase):
             seat = poker.seats[poker.find("101")]
             seat.stack, seat.put, seat.in_hand = 9600, 400, True
             poker.street = "flop"
-            # blackjack: sit and get dealt with a 50 bet (redeal a natural, which settles at once)
-            for _attempt in range(100):
-                db.balances["102"] = start["102"]
-                rooms.BLACKJACK = rooms.Blackjack()
-                rooms.BLACKJACK.balance_bots()
-                rooms.BLACKJACK.sit("102", "B", 0)
-                bj = rooms.BLACKJACK.seats[rooms.BLACKJACK.find("102")]
-                bj["points"], bj["chip"] = 1000, 50
-                rooms.BLACKJACK.deal()
-                if not bj.get("result") and rooms.BLACKJACK.phase == "play":
-                    break
-            self.assertFalse(bj.get("result"), "setup error: blackjack hand settled during the deal")
+            # blackjack: buy in, bet 50 and double it, so 100 of the chips are on a hand in play
+            rooms.BJ_TABLES["BJTEST"] = blackjack = _bj_in_play("102", 50)
+            self.assertIsNone(blackjack.act("102", "double"))
+            db.balances["102"] = start["102"] - 10_000
             # roulette: 25 on red
             self.assertIsNone(rooms.WHEEL.place("103", "R", "red", 25, 1000))
             during = dict(db.balances)
@@ -508,7 +522,8 @@ class C6_RestartLosesStakes(unittest.TestCase):
                 run(handler())
             # --- the process dies: every in-memory table is gone ---
             rooms.TABLES.clear()
-            rooms.BLACKJACK, rooms.WHEEL = rooms.Blackjack(), rooms.Roulette()
+            rooms.BJ_TABLES.clear()
+            rooms.WHEEL = rooms.Roulette()
             # --- the bot starts again ---
             bot.refund_left_stakes()
         self.assertEqual(db.balances, start, f"after restart: {db.balances}, before sitting: {start}")
