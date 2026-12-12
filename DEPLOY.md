@@ -47,6 +47,7 @@ Heroku only gets the `deploy/bot` folder. The website goes live with Publish. Ne
 1. Open the project for johan@impossible.finance.
 2. SQL Editor → New query → paste all of `deploy/supabase/schema.sql` → Run. Safe to run again if the tables already exist. The stage columns are at the bottom of that file.
    Then run `deploy/supabase/security-hardening.sql` the same way, **before** deploying the bot. It adds wallet proofs and sign-out, and stops the anon key from reading wallets.
+   Then run `deploy/supabase/open-stakes.sql` and `deploy/supabase/game-boards.sql` the same way. The second one holds the per-game leaderboards (best scores and Dump Guys wins).
 3. Project Settings → API.
    - Project URL → `SUPABASE_URL`
    - `service_role` key → `SUPABASE_SERVICE_ROLE` on Heroku only. Never put this in the website or in Admin → Security.
@@ -79,7 +80,7 @@ heroku config:set \
   RARIBLE_API_KEY="your-rarible-api-key"
 
 git init
-git add Procfile runtime.txt requirements.txt rarible_droid.py wallet_proof.py house_games.py daily_fortune_http.py rooms.py room_serve.py holdem.py
+git add Procfile runtime.txt requirements.txt rarible_droid.py wallet_proof.py house_games.py daily_fortune_http.py rooms.py room_serve.py holdem.py game_boards.py
 git commit -m "Rarible Droid bot"
 git push heroku HEAD:main
 heroku ps:scale web=1

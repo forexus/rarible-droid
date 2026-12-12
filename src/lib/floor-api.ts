@@ -576,6 +576,56 @@ export async function startRun(game: RunGame) {
   await askBot("POST", "/v1/runs/start", { ...whoBody(who), game }).catch(() => null);
 }
 
+// ---- Per-game boards ----
+export const BOARD_GAMES = [
+  { key: "solvable", label: "Solvable" },
+  { key: "dump-guys", label: "Dump Guys" },
+  { key: "rariman", label: "Rariman" },
+  { key: "r-stack", label: "R-Stack" },
+  { key: "r-snakes", label: "R-Snakes" },
+  { key: "pinball", label: "Pinball" },
+  { key: "bust-a-bot", label: "Bust-A-Bot" },
+] as const;
+export type BoardGame = (typeof BOARD_GAMES)[number]["key"];
+export type GameBoardRow = { discord_id: string; username: string; avatar_url: string; country: string | null; best: number; wins: number; plays: number };
+
+/** A game ended (the player died or finished): send its final score, or for Dump Guys a win.
+ * The bot keeps the member's best. Nothing is sent without a member link or in practice mode. */
+export async function postGameScore(game: BoardGame, score: number, opts: { win?: boolean } = {}): Promise<{ ok: boolean; newBest: boolean }> {
+  const who = signer();
+  if (!who) return { ok: false, newBest: false };
+  if (game !== "dump-guys" && !(Number.isSafeInteger(score) && score > 0)) return { ok: false, newBest: false };
+  const body: Record<string, unknown> = { ...whoBody(who), game };
+  if (game === "dump-guys") body.win = opts.win === true;
+  else body.score = score;
+  const res = await askBot("POST", "/v1/scores", body).catch(() => null);
+  return { ok: !!res?.ok && res.body.ok !== false, newBest: res?.body.newBest === true };
+}
+
+export async function loadGameBoard(game: BoardGame): Promise<{ ok: boolean; note: string; rows: GameBoardRow[] }> {
+  const res = await askBot("POST", "/v1/game-board", { game }).catch(() => null);
+  if (!res?.ok || res.body.ok === false || !Array.isArray(res.body.rows)) return { ok: false, note: text(res?.body.error) || "The board could not be loaded.", rows: [] };
+  const rows = (res.body.rows as Record<string, unknown>[]).map((r) => ({
+    discord_id: text(r.discord_id),
+    username: text(r.username) || "collector",
+    avatar_url: text(r.avatar_url),
+    country: typeof r.country === "string" ? r.country : null,
+    best: Number(r.best) || 0,
+    wins: Number(r.wins) || 0,
+    plays: Number(r.plays) || 0,
+  }));
+  return { ok: true, note: "", rows };
+}
+
+/** Staff: remove a member's records for one game (or "all"). */
+export async function resetGameScores(target: string, game: BoardGame | "all"): Promise<{ ok: boolean; note: string }> {
+  const who = signer();
+  if (!who) return { ok: false, note: "Open your /verify link again." };
+  const res = await askBot("POST", "/v1/scores/reset", { ...whoBody(who), target, game }).catch(() => null);
+  if (!res?.ok || res.body.ok === false) return { ok: false, note: text(res?.body.error) || "The scores were not removed." };
+  return { ok: true, note: "Scores removed." };
+}
+
 export type OpenRoom = { code: string; host: string; players: number; max: number };
 
 /** Dump Guys: the multiplayer rooms that are open to everyone right now. null means the list could not be read. */

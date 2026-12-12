@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { NeedLink, Shell, usePractice } from "@/components/shell";
 import { PinballControls } from "@/components/pinball-controls";
 import { useFloor } from "@/lib/store";
-import { useGameRun } from "@/lib/floor-api";
+import { useGameRun, postGameScore } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/pinball")({ component: Page });
 
@@ -52,7 +52,10 @@ function Game() {
       if (!frameWindow || event.source !== frameWindow) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
-      if (data.channel === "pinball-run-end") credit(data);
+      if (data.channel === "pinball-run-end") {
+        credit(data);
+        if (!practiceRef.current) void postGameScore("pinball", Math.floor(Number(data.score)));
+      }
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);
