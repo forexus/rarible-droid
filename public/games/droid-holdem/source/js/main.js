@@ -207,7 +207,7 @@ function hud() {
   $('potL').hidden = !total; $('potL').textContent = 'POT ' + fmt(total);
   const code = S.online && S.net ? S.net.roomCode() : '';
   $('vHand').disabled = !(S.mySeat >= 0); if (scene.close === 'hand' && !(S.mySeat >= 0)) setClose(null);
-  const stakes = pub.server ? (pub.mode === 'droids' ? ' · <b style="color:var(--volt)">WIN A HAND: +200 PTS</b>' : ` · Buy-in ${fmt(pub.buy)} pts`) : ' · Play chips';
+  const stakes = pub.server ? (pub.mode === 'droids' ? ' · <b style="color:var(--volt)">WIN A HAND: +200 PTS</b>' : pub.mode === 'points' ? ` · Buy-in ${fmt(pub.buy)} pts` : ' · Play chips') : ' · Play chips';
   $('info').innerHTML = `<b>BLINDS ${pub.sb}/${pub.bb}</b> · Hand ${pub.hand || '-'}${stakes}` + (code ? ` · <span class="code" id="copy">Table ${String(code).replace(/[<>&]/g, '')} ⧉</span>` : '');
   if (code) $('copy').onclick = async () => { const link = inviteLink(); try { await navigator.clipboard.writeText(link); toast('Invite link copied'); } catch (e) { window.prompt('Copy this invite link', link); } };
   // my hand, in words
@@ -218,16 +218,17 @@ function hud() {
   const myTurn = me && pub.toAct === S.mySeat && pub.L && !S.sent;
   show('acts', !!myTurn); show('clock', !!(me && pub.toAct === S.mySeat)); show('raiseRow', !!(myTurn && pub.L.raise && pub.L.minTo < pub.L.maxTo));
   let wait = '';
-  const points = pub.server && pub.mode === 'points';
-  if (!me) wait = pub.seats.every(Boolean) ? 'The table is full. You are watching.' : points ? 'You are watching this table.' : 'Taking a seat...';
+  const points = pub.server && pub.mode === 'points', shared = pub.server && pub.mode !== 'droids';
+  if (!me) wait = pub.queued ? 'You get a seat as soon as this hand ends.' : pub.seats.every(Boolean) && !pub.droids ? 'The table is full. You are watching.' : shared ? 'You are watching this table.' : 'Taking a seat...';
   else if (me.out) wait = '';
   else if (pub.street === 'idle') wait = pub.seats.filter(Boolean).length < 2 ? 'Waiting for another player. Share the table code to invite friends.' : 'Next hand is starting...';
   else if (!me.inHand) wait = 'You join in the next hand.';
   else if (me.folded && !done) wait = 'You folded. Next hand soon.';
   $('wait').textContent = wait; show('wait', !!wait && !myTurn);
   // a points table: take a seat, or buy in again once the chips are gone
-  const offer = points && !S.sent ? (!me && !pub.seats.every(Boolean) ? 'sit' : me && me.stack === 0 && (!me.inHand || done || pub.street === 'idle') ? 'rebuy' : '') : '';
-  if (offer) { show('acts'); show('raiseRow', false); $('aFold').hidden = $('aCall').hidden = true; $('aRaise').disabled = false; $('aRaise').textContent = (offer === 'sit' ? 'Take a seat · ' : 'Buy in again · ') + fmt(pub.buy) + ' pts'; $('aRaise').dataset.mode = offer; return; }
+  const canSit = !me && !pub.queued && (!pub.seats.every(Boolean) || pub.droids);
+  const offer = shared && !S.sent ? (canSit ? 'sit' : points && me && me.stack === 0 && (!me.inHand || done || pub.street === 'idle') ? 'rebuy' : '') : '';
+  if (offer) { show('acts'); show('raiseRow', false); $('aFold').hidden = $('aCall').hidden = true; $('aRaise').disabled = false; $('aRaise').textContent = (offer === 'sit' ? 'Take a seat' : 'Buy in again') + (points ? ' · ' + fmt(pub.buy) + ' pts' : ''); $('aRaise').dataset.mode = offer; return; }
   if (me && me.out && !pub.server) { show('acts'); $('aFold').hidden = $('aCall').hidden = true; $('aRaise').textContent = "I'm back"; $('aRaise').dataset.mode = 'back'; return; }
   $('aFold').hidden = $('aCall').hidden = false;
   if (myTurn) {
@@ -272,8 +273,43 @@ addEventListener('keydown', (e) => {
 
 // ---------- menus ----------
 $('bSolo').onclick = () => (S.bridge ? startServer('sit', { table: 'droids' }) : start('solo'));
-$('bOnline').onclick = () => { unlock(); play('ui'); show('menu', false); show('online'); $('oMsg').textContent = ''; pickStake(stake); };
-$('oBack').onclick = () => { play('ui'); show('online', false); show('menu'); };
+$('bOnline').onclick = () => { unlock(); play('ui'); show('menu', false); show('online'); $('oMsg').textContent = ''; pickStake(stake); listTables(); };
+$('oBack').onclick = () => { play('ui'); show('online', false); show('menu'); clearInterval(S.listT); };
+// The list of open tables (on Rarible Droid, where every table runs on the server).
+function listTables() {
+  clearInterval(S.listT);
+  $('oList').hidden = !S.bridge; if (!S.bridge) return;
+  S.listSig = null;
+  const load = async () => {
+    if ($('online').hidden || S.net) { clearInterval(S.listT); return; }
+    const v = await ask('list');
+    if ($('online').hidden || S.net) return;
+    renderTables(v && v.ok ? v.tables : null, v && v.seatedAt);
+  };
+  load(); S.listT = setInterval(load, 4000);
+}
+function renderTables(rows, seatedAt) {
+  const box = $('oRows');
+  const good = Array.isArray(rows) ? rows.filter((r) => r && /^[A-Z0-9]{6}$/.test(String(r.code))).slice(0, 30) : null;
+  const sig = JSON.stringify([good, seatedAt]);
+  if (sig === S.listSig) return;   // unchanged: leave the buttons alone so a tap is never lost
+  S.listSig = sig; box.textContent = '';
+  const note = (text) => { const d = document.createElement('div'); d.className = 'none'; d.textContent = text; box.appendChild(d); };
+  if (!good) { note('The list could not be loaded. You can still open a table or join with a code.'); return; }
+  if (!good.length) { note('No open tables right now. Open one and others can join.'); return; }
+  for (const r of good) {
+    const row = document.createElement('div'); row.className = 'trow';
+    const who = document.createElement('div'); who.className = 'who';
+    const nm = document.createElement('b'); nm.textContent = String(r.host || 'Player').slice(0, 18) + "'s table";
+    const sub = document.createElement('span');
+    sub.textContent = (r.mode === 'points' ? `Discord points · buy-in ${fmt(r.buy)}` : 'Play chips' + (r.droids ? ' · droids' : '')) + ` · ${Math.max(1, r.players | 0)}/${r.max | 0 || 8} players`;
+    who.append(nm, sub);
+    const j = document.createElement('button'); j.className = 'btn small ' + (r.mode === 'points' ? 'go' : 'cy');
+    j.textContent = r.code === seatedAt ? 'Back' : 'Join';
+    j.onclick = () => { play('ui'); clearInterval(S.listT); startServer('sit', { code: String(r.code) }); };
+    row.append(who, j); box.appendChild(row);
+  }
+}
 // Whoever opens a table chooses what it is played for.
 let stake = 'chips';
 function pickStake(kind) {
@@ -290,13 +326,15 @@ $('mPoints').onclick = () => { play('ui'); pickStake('points'); };
 const playroomKind = () => (Q.get('mp') === 'local' ? 'local' : 'online');
 $('oCreate').onclick = () => {
   if (stake === 'points') { startServer('open', {}); return; }
+  // on Rarible Droid chips tables run on the server too, so nobody's tab has to stay open for the game to go on
+  if (S.bridge) { startServer('open', { mode: 'chips', bots: $('oBots').checked }); return; }
   $('oMsg').textContent = 'Opening a table...'; start(playroomKind(), { bots: $('oBots').checked, room: Q.get('room') });
 };
 $('oJoin').onclick = () => {
   const code = $('oCode').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
   if (code.length < 3) { $('oMsg').textContent = 'Type the table code first.'; return; }
-  // points tables have six-character codes and live on the server; chips tables are Playroom rooms
-  if (code.length === 6 && S.bridge) { startServer('sit', { code }); return; }
+  // on Rarible Droid every table lives on the server; elsewhere chips tables are Playroom rooms
+  if (S.bridge) { startServer('sit', { code }); return; }
   $('oMsg').textContent = 'Joining...'; start(playroomKind(), { code, room: Q.get('room') });
 };
 $('bHow').onclick = () => { unlock(); play('ui'); show('menu', false); show('how'); };
@@ -411,6 +449,9 @@ function filmKit() {
   };
 }
 window.DroidHoldem.film = null;
+
+setInterval(() => { try { poll(); } catch (e) {} }, 400);   // keeps a background tab in step (animation frames pause there)
+document.addEventListener('visibilitychange', () => { if (!document.hidden) { S.pubKey = ''; try { poll(); } catch (e) {} } });
 
 (async () => {
   await scene.init();

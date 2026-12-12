@@ -478,6 +478,77 @@ class Tables(unittest.TestCase):
         self.assertEqual(self.rooms.held(), {("1", "Poker"): 10_000, ("2", "Poker"): 10_000})
 
 
+class ChipsTables(unittest.TestCase):
+    """Members playing each other for free chips: nothing is ever paid in or out."""
+
+    def setUp(self) -> None:
+        import rooms
+        self.rooms = rooms
+        self.bank = Bank(**{"1": 50_000, "2": 50_000, "3": 0})
+        self.saved = (rooms.SETTLE, rooms.REWARD, dict(rooms.TABLES), dict(rooms.DROID_TABLES))
+        rooms.TABLES.clear(); rooms.DROID_TABLES.clear()
+        rooms.configure(lambda pid, d, r, k: self.bank.pay(pid, d, r, k) or 0, lambda pid: 200)
+
+    def tearDown(self) -> None:
+        r = self.rooms
+        r.SETTLE, r.REWARD = self.saved[0], self.saved[1]
+        r.TABLES.clear(); r.TABLES.update(self.saved[2]); r.DROID_TABLES.clear(); r.DROID_TABLES.update(self.saved[3])
+
+    def act(self, pid: str, action: str, **body):
+        return self.rooms.act("poker", pid, "N" + pid, action, body)
+
+    def test_open_join_play_leave_costs_nothing(self) -> None:
+        v = self.act("1", "open", mode="chips")
+        self.assertEqual((v["mode"], v["you"], v["buy"]), ("chips", 0, 10_000))
+        code = v["code"]
+        self.assertEqual(self.act("3", "sit", code=code)["you"], 1)          # no points needed
+        t = self.rooms.TABLES[code]
+        self.assertEqual(t.bots(), [])
+        t.start_hand()
+        play_out(t)
+        self.act("1", "leave", code=code); self.act("3", "leave", code=code)
+        self.assertEqual(self.bank.rows, [])
+        self.assertEqual(self.rooms.held(), {})
+
+    def test_droids_fill_and_give_their_chair_to_a_member(self) -> None:
+        code = self.act("1", "open", mode="chips", bots=True)["code"]
+        t = self.rooms.TABLES[code]
+        self.assertEqual(len(t.bots()), 7)
+        self.assertEqual(self.act("2", "sit", code=code)["you"] >= 0, True)   # between hands: takes a droid's chair
+        self.assertEqual(len(t.bots()), 6)
+        t.start_hand()
+        v = self.act("3", "sit", code=code)                                  # mid-hand and full: waits
+        self.assertTrue(v["ok"] and v["queued"] and v["you"] == -1)
+        play_out(t)
+        v = self.act("3", "state", code=code)
+        self.assertGreaterEqual(v["you"], 0)
+        self.assertEqual(len(t.bots()), 5)
+        self.assertEqual(self.bank.rows, [])
+
+    def test_the_open_list(self) -> None:
+        a = self.act("1", "open", mode="chips", bots=True)["code"]
+        b = self.act("2", "open")["code"]
+        self.act("3", "sit", table="droids")                                 # private: never listed
+        rows = self.act("3", "list")["tables"]
+        self.assertEqual({r["code"] for r in rows}, {a, b})
+        by = {r["code"]: r for r in rows}
+        self.assertEqual((by[a]["mode"], by[a]["host"], by[a]["players"], by[a]["droids"]), ("chips", "N1", 1, True))
+        self.assertEqual((by[b]["mode"], by[b]["buy"]), ("points", 10_000))
+        for r in rows:
+            self.assertEqual(set(r), {"code", "mode", "host", "players", "max", "droids", "buy", "blinds"})
+        self.assertEqual(self.act("1", "list")["seatedAt"], a)
+        self.act("2", "leave", code=b)
+        self.assertEqual([r["code"] for r in self.act("3", "list")["tables"]], [a])
+
+    def test_mode_and_droid_flag_only_take_exact_values(self) -> None:
+        for body in ({"mode": "CHIPS"}, {"mode": ["chips"]}, {"mode": "droids"}, {"mode": 1}):
+            v = self.act("1", "open", **body)
+            self.assertEqual(v["mode"], "points")
+            self.act("1", "leave", code=v["code"])
+        v = self.act("2", "open", mode="chips", bots="yes")
+        self.assertFalse(v["droids"])
+
+
 class DailyLimit(unittest.TestCase):
     """The 200 points for a hand share the daily limit for games."""
 

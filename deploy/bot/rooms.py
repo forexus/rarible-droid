@@ -789,10 +789,19 @@ def _droid_table() -> Holdem:
 
 
 def _seated_at(pid: str) -> Holdem | None:
-    return next((t for t in TABLES.values() if t.find(pid) >= 0), None)
+    return next((t for t in TABLES.values() if t.find(pid) >= 0 or pid in t.queue), None)
+
+
+def open_tables() -> list[dict[str, Any]]:
+    """Tables a member can join, busiest first (droid tables are private and never listed)."""
+    rows = [row for t in TABLES.values() if (row := t.listing())]
+    return sorted(rows, key=lambda r: (-r["players"], r["code"]))[:30]
 
 
 def _poker(pid: str, label: str, action: str, body: dict[str, Any]) -> dict[str, Any]:
+    if action == "list":
+        mine = _seated_at(pid)
+        return {"ok": True, "tables": open_tables(), "seatedAt": mine.code if mine else ""}
     kind = str(body.get("table") or "")
     code = "".join(ch for ch in str(body.get("code") or "").upper() if ch in CODE_ALPHABET)[:CODE_LENGTH]
     note: str | None = None
@@ -812,7 +821,8 @@ def _poker(pid: str, label: str, action: str, body: dict[str, Any]) -> dict[str,
             if table is None:
                 if len(TABLES) >= MAX_TABLES:
                     return {"ok": False, "error": "Too many tables are open right now. Try again in a few minutes."}
-                table = Poker()
+                table = Poker() if body.get("mode") != "chips" else Holdem("chips", bots=body.get("bots") is True)
+                table.host_name = label
                 while not table.code or table.code in TABLES:
                     table.code = "".join(secrets.choice(CODE_ALPHABET) for _ in range(CODE_LENGTH))
                 TABLES[table.code] = table
@@ -843,7 +853,7 @@ def _poker(pid: str, label: str, action: str, body: dict[str, Any]) -> dict[str,
 
 def _sweep() -> None:
     """Close tables nobody sits at any more."""
-    for code in [c for c, t in TABLES.items() if not t.humans()]:
+    for code in [c for c, t in TABLES.items() if not t.humans() and not t.queue]:
         del TABLES[code]
     for pid in [p for p, t in DROID_TABLES.items() if not t.humans()]:
         del DROID_TABLES[pid]
