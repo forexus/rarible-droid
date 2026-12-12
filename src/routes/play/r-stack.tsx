@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { RStackControls } from "@/components/r-stack-controls";
 import { NeedLink, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
-import { useGameRun } from "@/lib/floor-api";
+import { useGameRun, postGameScore } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/r-stack")({ component: Page });
 
@@ -48,6 +48,7 @@ function Game() {
       if (!data || typeof data !== "object") return;
       if (data.channel === "r-stack-status" && typeof data.active === "boolean" && typeof data.paused === "boolean") setStatus({ active: data.active, paused: data.paused });
       if (data.channel === "r-stack-score" || data.channel === "r-stack-run-end") credit(data);
+      if (data.channel === "r-stack-run-end" && !practiceRef.current) void postGameScore("r-stack", Math.floor(Number(data.score)));
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);

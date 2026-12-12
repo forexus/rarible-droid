@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { RarimanControls } from "@/components/rariman-controls";
 import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
-import { useGameRun } from "@/lib/floor-api";
+import { useGameRun, postGameScore } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/rariman")({ component: Page });
 
@@ -59,6 +59,7 @@ function Game() {
         setStatus({ active: data.active, paused: data.paused, camera: typeof data.camera === "string" ? data.camera : "arcade" });
       }
       if (data.channel === "rariman-score" || data.channel === "rariman-run-end") credit(data);
+      if (data.channel === "rariman-run-end" && data.reason === "over" && !practiceRef.current) void postGameScore("rariman", Math.floor(Number(data.score)));
     }
     window.addEventListener("message", receive);
     return () => window.removeEventListener("message", receive);

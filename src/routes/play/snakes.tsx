@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { useFloor } from "@/lib/store";
-import { useGameRun } from "@/lib/floor-api";
+import { useGameRun, postGameScore } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/snakes")({ component: Page });
 
@@ -96,6 +96,7 @@ function Cabinet() {
       if (data.event === "gameover") {
         const finished = !data.won || Number(data.level) >= 6;
         if (finished) payout(Number(data.score) || 0);
+        if (finished && !practiceRef.current) void postGameScore("r-snakes", Math.floor(Number(data.score)));
       }
     }
     window.addEventListener("message", onMessage);

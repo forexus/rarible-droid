@@ -5,7 +5,7 @@ import { toast } from "sonner";
 import gameVersion from "../../../public/games/dump-guys/version.json";
 import { NeedLink, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
-import { dumpGuysRoomSet, dumpGuysRooms, useGameRun } from "@/lib/floor-api";
+import { dumpGuysRoomSet, dumpGuysRooms, useGameRun, postGameScore } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/dump-guys")({ component: Page });
 
@@ -88,7 +88,10 @@ function Game() {
       if (!frameWindow || event.source !== frameWindow) return;
       const data = event.data;
       if (!data || typeof data !== "object") return;
-      if (data.channel === "dump-guys-run-end") credit(data);
+      if (data.channel === "dump-guys-run-end") {
+        credit(data);
+        if (data.crowned === true && !practiceRef.current) void postGameScore("dump-guys", 0, { win: true });
+      }
       if (data.channel === "dump-guys-status") {
         // tell the game this page draws the phone buttons, so it can hide its own
         frameWindow.postMessage({ channel: "dump-guys-control", command: "site-controls" }, window.location.origin);

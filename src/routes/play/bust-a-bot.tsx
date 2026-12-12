@@ -4,7 +4,7 @@ import { toast } from "sonner";
 import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { useFloor } from "@/lib/store";
-import { useGameRun } from "@/lib/floor-api";
+import { useGameRun, postGameScore } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/bust-a-bot")({ component: Page });
 
@@ -106,6 +106,7 @@ function Cabinet() {
       if (data.event === "gameover") {
         const continuing = data.won === true && data.mode === "arcade" && Number(data.level) < 12;
         payout(Number(data.score) || 0, !continuing);
+        if (!continuing && !practiceRef.current) void postGameScore("bust-a-bot", Math.floor(Number(data.score)));
       }
     }
     window.addEventListener("message", onMessage);

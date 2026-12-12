@@ -3,7 +3,7 @@ import { useEffect, useRef } from "react";
 import { toast } from "sonner";
 import { NeedLink, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
-import { useGameRun } from "@/lib/floor-api";
+import { useGameRun, postGameScore } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/solvable")({ component: Page });
 
@@ -53,6 +53,7 @@ function Game() {
         award(LEVEL, () => paidLevels.current.delete(level));
         return;
       }
+      if (data.event === "game_over") void postGameScore("solvable", Math.floor(Number(data.score)));
       if (data.event === "game_over" && data.win === true && !cleared.current) {
         cleared.current = true;
         award(CLEAR, () => {
