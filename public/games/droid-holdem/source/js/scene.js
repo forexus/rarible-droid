@@ -33,32 +33,127 @@ function suitPath(g, s, x, y, r) {
   else { g.arc(x, y - r * 0.45, r * 0.42, 0, 7); g.moveTo(x - r * 0.05, y + r * 0.2); g.arc(x - r * 0.47, y + r * 0.2, r * 0.42, 0, 7); g.moveTo(x + r * 0.89, y + r * 0.2); g.arc(x + r * 0.47, y + r * 0.2, r * 0.42, 0, 7); g.moveTo(x + r * 0.1, y + r * 0.1); g.lineTo(x + r * 0.3, y + r); g.lineTo(x - r * 0.3, y + r); g.lineTo(x - r * 0.1, y + r * 0.1); }
   g.fill();
 }
+// The Rarible "R", traced from the logo, drawn into a box of the given width with its top-left at (x, y).
+function logoR(g, x, y, w) {
+  const k = w / 833, P = (px, py) => [x + (px - 383) * k, y + (py - 453) * k];
+  const outer = [[383, 453], [1059, 453], [1185, 578], [1185, 784], [1091, 879], [1216, 1146], [1005, 1146], [896, 909], [593, 909], [593, 1146], [383, 1146]];
+  const hole = [[593, 612], [941, 612], [980, 652], [980, 710], [941, 749], [593, 749]];
+  g.beginPath();
+  for (const poly of [outer, hole]) { poly.forEach((p, i) => { const [a, b] = P(p[0], p[1]); if (i) g.lineTo(a, b); else g.moveTo(a, b); }); g.closePath(); }
+  g.fill('evenodd');
+}
+function roundRect(g, x, y, w, h, r) { g.beginPath(); g.moveTo(x + r, y); g.arcTo(x + w, y, x + w, y + h, r); g.arcTo(x + w, y + h, x, y + h, r); g.arcTo(x, y + h, x, y, r); g.arcTo(x, y, x + w, y, r); g.closePath(); }
+// the logo tile: a volt rounded square with the black R
+function logoTile(g, cx, cy, size, bg = '#f8ff00', fg = '#0b0b0b') {
+  g.fillStyle = bg; roundRect(g, cx - size / 2, cy - size / 2, size, size, size * 0.22); g.fill();
+  g.fillStyle = fg; const w = size * 0.52; logoR(g, cx - w / 2, cy - w * 0.832 / 2, w);
+}
+const CW = 256, CH = 358;
+const PIPS = {   // [column (0 left, 1 centre, 2 right), height 0..1]
+  2: [[1, 0], [1, 1]], 3: [[1, 0], [1, 0.5], [1, 1]], 4: [[0, 0], [2, 0], [0, 1], [2, 1]], 5: [[0, 0], [2, 0], [1, 0.5], [0, 1], [2, 1]],
+  6: [[0, 0], [2, 0], [0, 0.5], [2, 0.5], [0, 1], [2, 1]], 7: [[0, 0], [2, 0], [1, 0.25], [0, 0.5], [2, 0.5], [0, 1], [2, 1]],
+  8: [[0, 0], [2, 0], [1, 0.25], [0, 0.5], [2, 0.5], [1, 0.75], [0, 1], [2, 1]],
+  9: [[0, 0], [2, 0], [0, 1 / 3], [2, 1 / 3], [1, 0.5], [0, 2 / 3], [2, 2 / 3], [0, 1], [2, 1]],
+  10: [[0, 0], [2, 0], [1, 1 / 6], [0, 1 / 3], [2, 1 / 3], [0, 2 / 3], [2, 2 / 3], [1, 5 / 6], [0, 1], [2, 1]],
+};
+// The top half of a court card: a king, queen or jack drawn in the classic flat style (the bottom
+// half is the same picture turned round, as on real cards).
+function courtHalf(g, rank, s, col) {
+  const cx = CW / 2, red = s === 1 || s === 2;
+  const RED = '#d3122a', GOLD = '#f2c230', BLUE = '#1e4fb0', INK = '#0b0b0b', SKIN = '#f7dcc0', HAIR = rank === 11 ? '#e8e2d2' : GOLD;
+  const main = red ? RED : BLUE, second = red ? BLUE : RED;
+  g.lineJoin = 'round'; g.lineCap = 'round'; g.strokeStyle = INK; g.lineWidth = 2;
+  const poly = (pts, fill) => { g.beginPath(); pts.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.closePath(); g.fillStyle = fill; g.fill(); g.stroke(); };
+  const oval = (x, y, rx, ry, fill, stroke = true) => { g.beginPath(); g.ellipse(x, y, rx, ry, 0, 0, 7); g.fillStyle = fill; g.fill(); if (stroke) g.stroke(); };
+  // what they hold, behind the shoulder
+  if (rank === 11) { g.lineWidth = 5; g.strokeStyle = INK; g.beginPath(); g.moveTo(176, 58); g.lineTo(176, 176); g.stroke(); g.lineWidth = 2.6; g.strokeStyle = '#dfe5ee'; g.beginPath(); g.moveTo(176, 59); g.lineTo(176, 150); g.stroke(); g.strokeStyle = INK; g.lineWidth = 2; poly([[166, 150], [186, 150], [186, 156], [166, 156]], GOLD); }
+  else if (rank === 10) { g.strokeStyle = '#1c8a3c'; g.lineWidth = 3; g.beginPath(); g.moveTo(176, 176); g.quadraticCurveTo(180, 130, 174, 98); g.stroke(); g.strokeStyle = INK; g.lineWidth = 1.6; for (let k = 0; k < 5; k++) { const a = k * 1.257; oval(174 + Math.cos(a) * 7, 92 + Math.sin(a) * 7, 5.5, 5.5, red ? RED : '#ffffff'); } oval(174, 92, 4, 4, GOLD); g.lineWidth = 2; }
+  else { g.lineWidth = 5; g.strokeStyle = INK; g.beginPath(); g.moveTo(80, 70); g.lineTo(80, 176); g.stroke(); g.lineWidth = 2.6; g.strokeStyle = '#b07a3a'; g.beginPath(); g.moveTo(80, 72); g.lineTo(80, 176); g.stroke(); g.strokeStyle = INK; g.lineWidth = 2; poly([[80, 52], [89, 70], [80, 78], [71, 70]], '#dfe5ee'); }
+  // robe
+  poly([[60, 182], [60, 152], [90, 134], [110, 128], [146, 128], [166, 134], [196, 152], [196, 182]], main);
+  poly([[111, 128], [145, 128], [152, 182], [104, 182]], GOLD);
+  poly([[128, 140], [135, 150], [128, 160], [121, 150]], second); poly([[128, 163], [134, 172], [128, 181], [122, 172]], second);
+  g.lineWidth = 1.6; for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(cx + sx * 34, 140); g.lineTo(cx + sx * 44, 182); g.stroke(); poly([[cx + sx * 52, 150], [cx + sx * 58, 158], [cx + sx * 52, 166], [cx + sx * 46, 158]], GOLD); }
+  g.lineWidth = 2;
+  // collar
+  if (rank === 11) { g.beginPath(); g.ellipse(cx, 131, 30, 9, 0, 0, 7); g.fillStyle = '#ffffff'; g.fill(); g.stroke(); g.fillStyle = INK; for (const dx of [-21, -11, 0, 11, 21]) { g.beginPath(); g.ellipse(cx + dx, 133 + Math.abs(dx) * -0.08, 1.8, 3, 0, 0, 7); g.fill(); } }
+  else if (rank === 10) { g.beginPath(); g.ellipse(cx, 130, 24, 8, 0, 0, Math.PI); g.strokeStyle = INK; g.lineWidth = 5; g.stroke(); g.strokeStyle = '#ffffff'; g.lineWidth = 2.6; g.setLineDash([1, 5]); g.stroke(); g.setLineDash([]); g.strokeStyle = INK; g.lineWidth = 2; oval(cx, 139, 4, 4, second); }
+  else poly([[cx - 24, 127], [cx + 24, 127], [cx + 12, 140], [cx, 132], [cx - 12, 140]], '#ffffff');
+  // hair behind the face
+  if (rank === 10) for (const sx of [-1, 1]) { oval(cx + sx * 21, 112, 10, 24, HAIR); g.lineWidth = 1.3; for (const dy of [-10, 0, 10]) { g.beginPath(); g.arc(cx + sx * 21, 112 + dy, 6, sx > 0 ? -0.6 : Math.PI - 0.6, sx > 0 ? 1.4 : Math.PI + 1.4); g.stroke(); } g.lineWidth = 2; }
+  else for (const sx of [-1, 1]) { oval(cx + sx * 19, 106, 8, rank === 11 ? 17 : 15, HAIR); if (rank === 9) oval(cx + sx * 22, 118, 6, 6, HAIR); }
+  // neck and face
+  g.fillStyle = SKIN; g.fillRect(cx - 8, 116, 16, 14); g.strokeRect(cx - 8, 116, 16, 14);
+  oval(cx, 103, 17, 21, SKIN);
+  if (rank === 11) {   // the king's beard and moustache
+    g.beginPath(); g.moveTo(cx - 17, 104); g.quadraticCurveTo(cx - 17, 130, cx, 136); g.quadraticCurveTo(cx + 17, 130, cx + 17, 104); g.quadraticCurveTo(cx + 9, 112, cx, 109); g.quadraticCurveTo(cx - 9, 112, cx - 17, 104); g.fillStyle = HAIR; g.fill(); g.stroke();
+    g.lineWidth = 1.2; for (const dx of [-8, 0, 8]) { g.beginPath(); g.moveTo(cx + dx, 120); g.lineTo(cx + dx * 0.7, 131); g.stroke(); } g.lineWidth = 2;
+  }
+  g.lineWidth = 1.7;
+  for (const sx of [-1, 1]) { g.beginPath(); g.moveTo(cx + sx * 4, 96); g.quadraticCurveTo(cx + sx * 8, 93.5, cx + sx * 12, 96); g.stroke(); g.fillStyle = INK; g.beginPath(); g.ellipse(cx + sx * 7.5, 100, 2.3, 1.7, 0, 0, 7); g.fill(); }
+  g.beginPath(); g.moveTo(cx + 1, 99); g.lineTo(cx - 2, 108); g.lineTo(cx + 2, 108); g.stroke();
+  g.strokeStyle = RED; g.lineWidth = 2.4; g.beginPath(); g.moveTo(cx - 4.5, rank === 11 ? 114.5 : 114); g.quadraticCurveTo(cx, rank === 10 ? 117.5 : 116, cx + 4.5, rank === 11 ? 114.5 : 114); g.stroke();
+  g.strokeStyle = INK; g.lineWidth = 2;
+  if (rank === 10) for (const sx of [-1, 1]) oval(cx + sx * 12, 108, 3, 2, '#f2a6a6', false);
+  // headwear
+  if (rank === 11) {
+    poly([[cx - 23, 88], [cx - 27, 58], [cx - 15, 70], [cx - 8, 52], [cx, 68], [cx + 8, 52], [cx + 15, 70], [cx + 27, 58], [cx + 23, 88]], GOLD);
+    poly([[cx - 23, 80], [cx + 23, 80], [cx + 23, 88], [cx - 23, 88]], main);
+    for (const [dx, dy] of [[-27, 56], [-8, 50], [8, 50], [27, 56]]) oval(cx + dx, dy, 3.6, 3.6, second); oval(cx, 84, 3, 3, GOLD);
+  } else if (rank === 10) {
+    poly([[cx - 21, 88], [cx - 24, 66], [cx - 12, 76], [cx, 58], [cx + 12, 76], [cx + 24, 66], [cx + 21, 88]], GOLD);
+    for (const [dx, dy] of [[-24, 64], [0, 56], [24, 64]]) oval(cx + dx, dy, 3.4, 3.4, '#ffffff'); poly([[cx, 74], [cx + 5, 80], [cx, 86], [cx - 5, 80]], main);
+  } else {
+    g.beginPath(); g.moveTo(cx - 23, 88); g.quadraticCurveTo(cx - 30, 62, cx - 2, 62); g.quadraticCurveTo(cx + 30, 60, cx + 24, 88); g.closePath(); g.fillStyle = main; g.fill(); g.stroke();
+    poly([[cx - 24, 84], [cx + 25, 84], [cx + 25, 91], [cx - 24, 91]], GOLD);
+    g.beginPath(); g.moveTo(cx + 16, 80); g.quadraticCurveTo(cx + 44, 62, cx + 30, 46); g.quadraticCurveTo(cx + 30, 64, cx + 12, 72); g.closePath(); g.fillStyle = '#ffffff'; g.fill(); g.stroke();
+  }
+  g.fillStyle = col; suitPath(g, s, rank === 9 ? 176 : 80, 62, 11);
+}
 function cardAtlas() {
-  const W = 168, H = 235, cv = document.createElement('canvas'); cv.width = W * 13; cv.height = H * 4;
-  const g = cv.getContext('2d'); const cols = ['#101216', '#e0162b', '#1466e0', '#0c9a3c'];
+  const cv = document.createElement('canvas'); cv.width = CW * 13; cv.height = CH * 4;
+  const g = cv.getContext('2d');
   for (let s = 0; s < 4; s++) for (let r = 0; r < 13; r++) {
-    const x = r * W, y = s * H;
-    const bg = g.createLinearGradient(x, y, x, y + H); bg.addColorStop(0, '#ffffff'); bg.addColorStop(1, '#e9ecf2'); g.fillStyle = bg; g.fillRect(x, y, W, H);
-    g.fillStyle = cols[s]; g.textAlign = 'center'; g.textBaseline = 'middle';
-    const label = '23456789TJQKA'[r] === 'T' ? '10' : '23456789TJQKA'[r];
-    g.font = `800 ${label === '10' ? 84 : 96}px "Arial Black", Arial, sans-serif`;
-    g.fillText(label, x + 52, y + 62);
-    suitPath(g, s, x + 52, y + 150, 30);
-    g.globalAlpha = 0.92; suitPath(g, s, x + 116, y + 150, 52); g.globalAlpha = 1;
-    if (r >= 9 && r <= 11) { g.globalAlpha = 0.12; g.fillRect(x + 84, y + 14, 70, 70); g.globalAlpha = 1; g.font = '800 54px "Arial Black", Arial'; g.fillText('JQK'[r - 9], x + 119, y + 51); }
-    if (r === 12) { g.globalAlpha = 0.9; suitPath(g, s, x + 122, y + 52, 26); g.globalAlpha = 1; }
+    const red = s === 1 || s === 2, col = red ? '#d3122a' : '#0b0b0b';
+    g.save(); g.translate(r * CW, s * CH); g.beginPath(); g.rect(0, 0, CW, CH); g.clip();
+    const bg = g.createLinearGradient(0, 0, CW, CH); bg.addColorStop(0, '#ffffff'); bg.addColorStop(1, '#f1f0ea'); g.fillStyle = bg; g.fillRect(0, 0, CW, CH);
+    const label = r === 8 ? '10' : '23456789TJQKA'[r];
+    const corner = () => {
+      g.fillStyle = col; g.textAlign = 'center'; g.textBaseline = 'middle';
+      g.font = `900 ${label === '10' ? 50 : 58}px "Arial Black", "Helvetica Neue", Arial, sans-serif`;
+      if (label === '10') { g.save(); g.translate(36, 44); g.scale(0.78, 1); g.fillText('10', 0, 0); g.restore(); } else g.fillText(label, 36, 44);
+      suitPath(g, s, 36, 92, 17);
+    };
+    corner(); g.save(); g.translate(CW, CH); g.rotate(Math.PI); corner(); g.restore();
+    if (r <= 8) {   // 2..10: pips in the standard pattern, the lower ones upside down
+      const top = 74, bot = CH - 74, xs = [92, CW / 2, CW - 92];
+      for (const [c, f] of PIPS[r + 2]) { const x = xs[c], y = top + (bot - top) * f; g.save(); g.translate(x, y); if (f > 0.5) g.rotate(Math.PI); g.fillStyle = col; suitPath(g, s, 0, 0, 23); g.restore(); }
+    } else if (r === 12) {   // ace: one large pip, larger on the ace of spades
+      g.fillStyle = col; suitPath(g, s, CW / 2, CH / 2, s === 0 ? 92 : 62);
+    } else {   // jack, queen, king: framed, the same picture at both ends
+      const fx = 60, fy = 40, fw = CW - 120, fh = CH - 80;
+      g.save(); roundRect(g, fx, fy, fw, fh, 8); g.clip();
+      g.fillStyle = red ? '#fff2ee' : '#f1f3f6'; g.fillRect(fx, fy, fw, fh);
+      g.strokeStyle = red ? '#d3122a22' : '#0b0b0b18'; g.lineWidth = 1.5; for (let i = -CH; i < CW + CH; i += 12) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + CH, CH); g.stroke(); }
+      courtHalf(g, r, s, col); g.save(); g.translate(CW, CH); g.rotate(Math.PI); courtHalf(g, r, s, col); g.restore();
+      g.fillStyle = '#f2c230'; g.fillRect(fx, CH / 2 - 3, fw, 6); g.fillStyle = '#0b0b0b'; g.fillRect(fx, CH / 2 - 4.5, fw, 1.5); g.fillRect(fx, CH / 2 + 3, fw, 1.5);
+      g.restore(); g.strokeStyle = col; g.lineWidth = 3; roundRect(g, fx, fy, fw, fh, 8); g.stroke();
+    }
+    g.restore();
   }
   return cv;
 }
 function cardBack() {
-  const cv = document.createElement('canvas'); cv.width = 256; cv.height = 358; const g = cv.getContext('2d');
-  g.fillStyle = '#0b1230'; g.fillRect(0, 0, 256, 358);
-  g.strokeStyle = '#fbf000'; g.lineWidth = 7; g.strokeRect(16, 16, 224, 326);
-  g.save(); g.beginPath(); g.rect(26, 26, 204, 306); g.clip(); g.strokeStyle = '#23408a'; g.lineWidth = 2;
-  for (let i = -400; i < 700; i += 18) { g.beginPath(); g.moveTo(i, 0); g.lineTo(i + 358, 358); g.stroke(); g.beginPath(); g.moveTo(i, 358); g.lineTo(i + 358, 0); g.stroke(); }
+  const W = 512, H = 716, cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  g.fillStyle = '#ffffff'; g.fillRect(0, 0, W, H);
+  g.save(); roundRect(g, 30, 30, W - 60, H - 60, 26); g.clip();
+  g.fillStyle = '#0b0b0b'; g.fillRect(0, 0, W, H);
+  g.fillStyle = '#f8ff00';   // a field of small R's, every other row offset
+  for (let row = 0, y = 44; y < H - 40; y += 34, row++) for (let x = 44 + (row % 2) * 19; x < W - 50; x += 38) logoR(g, x, y, 20);
   g.restore();
-  g.fillStyle = '#0b1230'; g.beginPath(); g.arc(128, 179, 52, 0, 7); g.fill(); g.strokeStyle = '#fbf000'; g.lineWidth = 5; g.stroke();
-  g.fillStyle = '#fbf000'; g.font = '900 64px "Arial Black", Arial'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText('R', 128, 183);
+  g.strokeStyle = '#f8ff00'; g.lineWidth = 6; roundRect(g, 44, 44, W - 88, H - 88, 18); g.stroke();
+  g.fillStyle = '#0b0b0b'; g.beginPath(); g.ellipse(W / 2, H / 2, 150, 150, 0, 0, 7); g.fill(); g.strokeStyle = '#f8ff00'; g.lineWidth = 6; g.stroke();
+  logoTile(g, W / 2, H / 2, 190);
   return cv;
 }
 function feltCanvas() {
@@ -156,8 +251,9 @@ export class Scene3D {
 
     // cards
     const cardNode = node('Card');
-    this.atlas = tex(cardAtlas(), r.capabilities.getMaxAnisotropy());
-    this.backMat = new THREE.MeshStandardMaterial({ map: tex(cardBack()), roughness: 0.45 });
+    this.atlasCanvas = cardAtlas(); this.backCanvas = cardBack();
+    this.atlas = tex(this.atlasCanvas, r.capabilities.getMaxAnisotropy());
+    this.backMat = new THREE.MeshStandardMaterial({ map: tex(this.backCanvas, r.capabilities.getMaxAnisotropy()), roughness: 0.45 });
     this.edgeMat = new THREE.MeshStandardMaterial({ color: 0xe8e8e8, roughness: 0.6 });
     this.cardGeo = { front: byMat(cardNode, 'CardFront').geometry, back: byMat(cardNode, 'CardBack').geometry, edge: byMat(cardNode, 'CardEdge').geometry };
     this.glowGeo = new THREE.PlaneGeometry(0.108, 0.146).rotateX(-Math.PI / 2);
