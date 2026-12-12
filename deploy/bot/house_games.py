@@ -387,8 +387,8 @@ def register(app: web.Application, signature_ok, award, profile_row, record_role
             result = pull(state, hold & 7)
             try:
                 award(uid, -result["cost"], "Slots spin", "spend")
-            except Exception:
-                return web.json_response({"ok": False, "error": "Not enough points."}, status=400)
+            except Exception as exc:
+                return web.json_response({"ok": False, "error": str(exc) if getattr(exc, "public", False) else "Not enough points."}, status=400)
             slot_state[uid] = result["state"]
             if result["payout"] > 0:
                 award(uid, result["payout"], "Slots win", "earn")
@@ -416,8 +416,8 @@ def register(app: web.Application, signature_ok, award, profile_row, record_role
                     return web.json_response({"ok": False, "error": "Pick 10, 25, 50, or 100."}, status=400)
                 try:
                     award(uid, -stake, "Tic Tac Toe", "spend")
-                except Exception:
-                    return web.json_response({"ok": False, "error": "Not enough points."}, status=400)
+                except Exception as exc:
+                    return web.json_response({"ok": False, "error": str(exc) if getattr(exc, "public", False) else "Not enough points."}, status=400)
                 tables[uid] = deal(stake)
                 return web.json_response({"ok": True, "table": table_view(tables[uid]), **balances(uid)})
             if not table or table["phase"] == "done":
@@ -428,8 +428,8 @@ def register(app: web.Application, signature_ok, award, profile_row, record_role
             if action in {"bet", "call"}:
                 try:
                     award(uid, -table["stake"], "Tic Tac Toe", "spend")
-                except Exception:
-                    return web.json_response({"ok": False, "error": "Not enough points.", "table": table_view(table)}, status=400)
+                except Exception as exc:
+                    return web.json_response({"ok": False, "error": str(exc) if getattr(exc, "public", False) else "Not enough points.", "table": table_view(table)}, status=400)
             step = {"bet": apply_bet, "check": apply_check, "call": apply_call, "fold": apply_fold}[action]
             table = step(table)
             tables[uid] = table
