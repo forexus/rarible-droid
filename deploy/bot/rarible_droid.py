@@ -423,7 +423,7 @@ class Droid(discord.Client):
         if self._reward_task is None:
             self._reward_task = asyncio.create_task(reward_loop())
         if rooms is not None and self._room_task is None:
-            rooms.configure(award)
+            rooms.configure(award, poker_hand_reward)
             self._room_task = asyncio.create_task(room_loop())
         if self._audience_task is None:
             self._audience_task = asyncio.create_task(resume_audience_draws())
@@ -3245,9 +3245,35 @@ def _ledger_day_earns(discord_id: str, now: float) -> list[tuple[float, int]]:
     for r in rows:
         at = stamp_of(r.get("at"))
         game = (_stake_reason(str(r.get("reason") or "")) or (str(r.get("reason") or ""), False))[0]
-        if at > since and game in RUN_RATES:
+        if at > since and (game in RUN_RATES or str(r.get("reason") or "") == POKER_HAND_REASON):
             out.append((at, int(r.get("delta") or 0)))
     return out
+
+
+POKER_HAND_POINTS = 200
+POKER_HAND_REASON = "Poker hand win"
+
+
+def poker_hand_reward(discord_id: str) -> int:
+    """Pays the reward for a hand won against the droids, inside the same daily limit as the timed
+    games. Returns what was paid (0 at the limit). The amount is counted before it is paid, so two
+    wins landing together cannot both slip under the limit."""
+    now = time.time()
+    left = max(0, DAILY_GAME_CAP - day_game_points(discord_id, now))
+    pay = min(POKER_HAND_POINTS, left)
+    if pay <= 0:
+        return 0
+    entry = (now, pay)
+    _day_earns.setdefault(discord_id, []).append(entry)
+    try:
+        award(discord_id, pay, POKER_HAND_REASON, "earn")
+    except Exception:
+        try:
+            _day_earns[discord_id].remove(entry)
+        except (KeyError, ValueError):
+            pass
+        return 0
+    return pay
 
 
 def day_game_points(discord_id: str, now: float) -> int:
@@ -3645,7 +3671,7 @@ async def http_room(request: web.Request) -> web.Response:
     if rooms is None:
         return web.json_response({"ok": False, "error": "Tables run on the website."}, status=404)
     if rooms.SETTLE is None:
-        rooms.configure(award)
+        rooms.configure(award, poker_hand_reward)
     try:
         view = rooms.act(game, discord_id, await asyncio.to_thread(known_name, discord_id), action, body)
     except Exception as exc:
@@ -5207,6 +5233,14 @@ async def start_http() -> None:
 
 
 async def stop_cleanly() -> None:
+    # Cancel poker hands in play and pay every points table out; whatever could not be paid stays
+    # in open_stakes and is refunded at the next start.
+    if rooms is not None:
+        for table in list(rooms.TABLES.values()):
+            try:
+                table.close()   # on the loop, so no hand can move while it is being paid out
+            except Exception as exc:
+                print(f"poker close: {exc}")
     await flush_stakes()
     try:
         await client.close()

@@ -353,6 +353,13 @@ class C2_TicTacToeEdge(unittest.TestCase):
         self.assertFalse(winners, f"player profits on average with: {winners}")
 
 
+def holdem_seat(pid: str):
+    import holdem
+    seat = holdem.Seat(pid, "Other", False, "#ffffff")
+    seat.stack = seat.invested = 10_000
+    return seat
+
+
 class _Tables(unittest.TestCase):
     def setUp(self) -> None:
         self.paid: list[tuple[str, int, str, str]] = []
@@ -371,14 +378,16 @@ class C3_PokerLeave(_Tables):
 
     def test_c3_leave_mid_hand_returns_only_the_stack(self) -> None:
         table = rooms.Poker()
-        self.assertIsNone(table.sit("42", "Me", 0, 1000))
+        self.assertIsNone(table.sit("42", "Me", 0))
+        other = holdem_seat("77")
+        other.in_hand = True
+        table.seats[1] = other
         seat = table.seats[0]
-        # put chips in: 40 of the 100 buy-in are in this hand's pot
-        seat["stack"], seat["totalIn"], seat["streetBet"] = 60, 40, 40
+        # put chips in: 400 of the 10,000 buy-in are in this hand's pot
+        seat.stack, seat.put, seat.bet, seat.in_hand = 9600, 400, 400, True
         table.street = "flop"
-        self.assertEqual([s for s in table.humans() if s["pid"] != "42"], [], "test needs no other human seated")
         table.leave("42")
-        self.assertLessEqual(self.back("42"), 60, f"leaving mid-hand paid back {self.back('42')}, stack without bets is 60")
+        self.assertLessEqual(self.back("42"), 9600, f"leaving mid-hand paid back {self.back('42')}, stack without bets is 9600")
 
 
 class C4_BlackjackLeave(_Tables):
@@ -451,24 +460,29 @@ class C6_RestartLosesStakes(unittest.TestCase):
     every player's balance is back to where it was before they sat down."""
 
     def setUp(self) -> None:
-        self.saved = (rooms.POKER, rooms.BLACKJACK, rooms.WHEEL, dict(hg.OPEN_TABLES) if hasattr(hg, "OPEN_TABLES") else None)
-        rooms.POKER, rooms.BLACKJACK, rooms.WHEEL = rooms.Poker(), rooms.Blackjack(), rooms.Roulette()
+        self.saved = (dict(rooms.TABLES), rooms.BLACKJACK, rooms.WHEEL, dict(hg.OPEN_TABLES) if hasattr(hg, "OPEN_TABLES") else None)
+        rooms.TABLES.clear()
+        rooms.TABLES["TEST"] = rooms.Poker()
+        rooms.BLACKJACK, rooms.WHEEL = rooms.Blackjack(), rooms.Roulette()
 
     def tearDown(self) -> None:
-        rooms.POKER, rooms.BLACKJACK, rooms.WHEEL = self.saved[0], self.saved[1], self.saved[2]
+        rooms.TABLES.clear()
+        rooms.TABLES.update(self.saved[0])
+        rooms.BLACKJACK, rooms.WHEEL = self.saved[1], self.saved[2]
         rooms.configure(None)
 
     def test_c6_shutdown_then_restart_restores_every_balance(self) -> None:
         db = FakeSupabase()
-        start = {"101": 1000, "102": 1000, "103": 1000}
+        start = {"101": 20_000, "102": 1000, "103": 1000}
         db.balances.update(start)
         with fake_db(db):
             rooms.configure(bot.award)
-            # poker: buy in, then 40 of the chips go into the pot of a live hand
-            self.assertIsNone(rooms.POKER.sit("101", "P", 0, 1000))
-            seat = rooms.POKER.seats[rooms.POKER.find("101")]
-            seat["stack"], seat["totalIn"] = 60, 40
-            rooms.POKER.street = "flop"
+            # poker: buy in, then 400 of the chips go into the pot of a live hand
+            poker = rooms.TABLES["TEST"]
+            self.assertIsNone(poker.sit("101", "P", 0))
+            seat = poker.seats[poker.find("101")]
+            seat.stack, seat.put, seat.in_hand = 9600, 400, True
+            poker.street = "flop"
             # blackjack: sit and get dealt with a 50 bet (redeal a natural, which settles at once)
             for _attempt in range(100):
                 db.balances["102"] = start["102"]
@@ -493,7 +507,8 @@ class C6_RestartLosesStakes(unittest.TestCase):
                     mock.patch.object(bot.client, "close", mock.AsyncMock()):
                 run(handler())
             # --- the process dies: every in-memory table is gone ---
-            rooms.POKER, rooms.BLACKJACK, rooms.WHEEL = rooms.Poker(), rooms.Blackjack(), rooms.Roulette()
+            rooms.TABLES.clear()
+            rooms.BLACKJACK, rooms.WHEEL = rooms.Blackjack(), rooms.Roulette()
             # --- the bot starts again ---
             bot.refund_left_stakes()
         self.assertEqual(db.balances, start, f"after restart: {db.balances}, before sitting: {start}")

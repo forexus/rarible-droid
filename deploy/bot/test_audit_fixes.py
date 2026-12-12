@@ -51,13 +51,17 @@ class TableLeaveTest(unittest.TestCase):
 
     def test_poker_leave_mid_hand_forfeits_pot_share(self) -> None:
         table = rooms.Poker()
-        table.sit("42", "Me", 0, 1000)
+        import holdem
+        table.sit("42", "Me", 0)
+        other = holdem.Seat("77", "Other", False, "#ffffff")
+        other.stack, other.in_hand = 10_000, True
+        table.seats[1] = other
         seat = table.seats[0]
-        seat["stack"], seat["totalIn"], seat["invested"] = 60, 40, 100
+        seat.stack, seat.put, seat.in_hand = 9400, 600, True
         table.street = "flop"
         table.leave("42")
         back = sum(row[1] for row in self.paid if row[0] == "42" and row[1] > 0)
-        self.assertEqual(back, 60)   # only what was still in front of the player
+        self.assertEqual(back, 9400)   # only what was still in front of the player
 
 
 class RouletteSpotTest(unittest.TestCase):

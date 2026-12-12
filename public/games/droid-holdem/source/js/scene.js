@@ -485,8 +485,10 @@ export class Scene3D {
   fxWin(seat, big, delay = 0) {
     const to = this.at(seat, 0.546, TRACK_Y);
     this.fly(this.potPos(), to, big ? 14 : 8, delay);
-    setTimeout(() => { this.burst(to.clone().setY(0.9), 0xfbf000, big ? 160 : 70, big ? 2 : 1.3, big ? 2.6 : 1.8); this.shock(this.at(seat, 0.4), 0xfbf000, big ? 2 : 1.2); const s = this.seatG[seat]; s.bounce = 1; this.beamT = 0; this.beam.position.copy(this.at(seat, 0.75, 0.8)); this.beam.visible = true; if (big) { this.punch = 0.7; this.confetti(seat); } }, (delay + 0.45) * 1000);
+    this.later(delay + 0.45, () => { this.burst(to.clone().setY(0.9), 0xfbf000, big ? 160 : 70, big ? 2 : 1.3, big ? 2.6 : 1.8); this.shock(this.at(seat, 0.4), 0xfbf000, big ? 2 : 1.2); const s = this.seatG[seat]; s.bounce = 1; this.beamT = 0; this.beam.position.copy(this.at(seat, 0.75, 0.8)); this.beam.visible = true; if (big) { this.punch = 0.7; this.confetti(seat); } });
   }
+  // run something a little later, on the scene's own clock (so a filmed take is repeatable)
+  later(delay, fn) { (this.queue = this.queue || []).push({ at: this.time + delay, fn }); }
   confetti(seat) { const p = this.at(seat, 0.6, 2.2); for (const col of [0xfbf000, 0x38e8ff, 0xff4d6d, 0x7cff6b, 0xffffff]) this.burst(p, col, 45, 1.6, -0.2); }
   fxFold(seat) { const s = this.seatG[seat]; if (s) s.droop = 1; }
 
@@ -498,11 +500,13 @@ export class Scene3D {
   frame(dt) {
     this.time += dt; const t = this.time, cam = this.camera;
     this.runTweens(dt);
+    if (this.queue && this.queue.length) { const due = this.queue.filter((q) => q.at <= this.time); this.queue = this.queue.filter((q) => q.at > this.time); for (const q of due) q.fn(); }
     // camera: slow orbit on the menu, a breathing seat view at the table
     let pos, tgt, fov;
     if (this.mode === 'menu') { const a = t * 0.11; pos = V(Math.cos(a) * 3.5, 1.75 + Math.sin(t * 0.2) * 0.2, Math.sin(a) * 3.5); tgt = V(0, 0.8, 0); fov = this.camera.aspect < 1 ? 62 : 42; }
     else { pos = this.basePos.clone().add(V(Math.sin(t * 0.31) * 0.035, Math.sin(t * 0.23) * 0.02, 0)); tgt = this.baseTgt; fov = this.baseFov - this.punch * 4; }
-    const k = 1 - Math.exp(-dt * (this.mode === 'menu' ? 1.2 : 2.6));
+    if (this.mode === 'film' && this.filmCam) { const c = this.filmCam; pos = c.pos; tgt = c.tgt; fov = c.fov - this.punch * 3; }
+    const k = this.mode === 'film' ? 1 : 1 - Math.exp(-dt * (this.mode === 'menu' ? 1.2 : 2.6));
     this.camPos.lerp(pos, k); this.camTgt.lerp(tgt, k);
     cam.position.copy(this.camPos); if (this.shake > 0.01) cam.position.add(V((Math.random() - 0.5), (Math.random() - 0.5), 0).multiplyScalar(0.05 * this.shake));
     cam.fov += (fov - cam.fov) * k; cam.lookAt(this.camTgt); cam.updateProjectionMatrix();
@@ -554,6 +558,7 @@ export class Scene3D {
     // slow device: step the picture quality down until the game runs smoothly
     this.fpsT = (this.fpsT || 0) + dt; this.fpsN = (this.fpsN || 0) + 1;
     if (this.fpsT > 2.5) { const fps = this.fpsN / this.fpsT; this.fpsT = this.fpsN = 0; if (fps < 26 && this.quality > 0 && !/[?&]hq/.test(location.search)) this.setQuality(this.quality - 1); }
+    if (this.skipRender) return;
     if (this.quality > 0) this.composer.render(); else this.renderer.render(this.scene, this.camera);
   }
 }

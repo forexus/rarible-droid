@@ -12,7 +12,7 @@ const Q = new URLSearchParams(location.search);
 const embedded = Q.has('embed') && window.parent !== window;
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
 const scene = new Scene3D($('gl'));
-const S = { net: null, host: null, sealer: null, pub: null, pubKey: '', my: null, mySeat: -1, lastEv: 0, deadline: 0, joined: false, sent: false, profile: { name: '', av: '' }, lastTick: 0, turnFor: '' };
+const S = { bridge: false, srv: null, net: null, host: null, sealer: null, pub: null, pubKey: '', my: null, mySeat: -1, lastEv: 0, deadline: 0, joined: false, sent: false, profile: { name: '', av: '' }, lastTick: 0, turnFor: '' };
 window.DroidHoldem = { S, scene };
 
 // ---------- small helpers ----------
@@ -46,23 +46,73 @@ async function start(kind, opts = {}) {
   show('hud'); status();
   $('plates').innerHTML = ''; plates.length = 0;
 }
+// ---------- tables run by the Rarible Droid server ----------
+// For Discord points, and for the droid table that pays points, the bot server deals and decides.
+// This page only shows what the server sends and asks it to act; it never sees a hidden card.
+// The requests go through the site page around the game, which signs them as the member.
+let askN = 0;
+const asking = new Map();
+function ask(action, body = {}) {
+  return new Promise((done) => {
+    const id = ++askN; asking.set(id, done);
+    toSite({ channel: 'droid-holdem-room', id, action, body });
+    setTimeout(() => { if (asking.delete(id)) done({ ok: false, stale: true }); }, 9000);
+  });
+}
+function serverNet() {
+  return {
+    kind: 'server', isHost: () => false, me: () => '', ids: () => [], getShared: () => undefined, setMine: () => {},
+    roomCode: () => (S.srv && S.srv.code) || '',
+    leave: () => { ask('leave', S.srv); },
+    toHost: (d) => { ask(d.a, { ...S.srv, amount: d.amt }).then(takeView); },
+  };
+}
+async function startServer(action, where) {
+  unlock(); play('whoosh');
+  $('oMsg').textContent = action === 'open' ? 'Opening a table...' : 'Joining...';
+  const view = await ask(action, where);
+  if (!view || view.closed || !Array.isArray(view.seats) || (!view.ok && !(view.you >= 0))) { const msg = (view && view.error) || 'Could not reach the table. Try again in a moment.'; $('oMsg').textContent = msg; toast(msg); return; }
+  show('menu', false); show('online', false);
+  S.srv = view.mode === 'droids' ? { table: 'droids' } : { code: view.code };
+  S.net = serverNet(); S.pub = null; S.pubKey = ''; S.my = null; S.lastEv = 0; S.joined = false; S.online = view.mode !== 'droids'; S.lastErr = '';
+  scene.mode = 'table'; scene.setView(-1);
+  scene.sync({ ...demoPub(), seats: new Array(8).fill(null) }, null, true);
+  show('hud'); status();
+  $('plates').innerHTML = ''; plates.length = 0;
+  takeView(view);
+  clearInterval(S.pollT);
+  S.pollT = setInterval(async () => { if (!S.net || S.net.kind !== 'server' || S.polling) return; S.polling = true; const v = await ask('state', S.srv); S.polling = false; takeView(v); }, 650);
+}
+function takeView(v) {
+  if (!S.net || S.net.kind !== 'server' || !v || v.stale) return;
+  if (v.closed) { toast(v.error || 'The table has closed.'); toMenu(); return; }
+  if (v.error) { if (v.error !== S.lastErr) toast(v.error); S.sent = false; }
+  S.lastErr = v.error || '';
+  if (!Array.isArray(v.seats) || !Array.isArray(v.ev)) return;
+  S.deadline = performance.now() + v.left;
+  const key = JSON.stringify([v.hand, v.street, v.toAct, v.curBet, v.seats, v.board, v.ev.length ? v.ev[v.ev.length - 1].n : 0, !!v.result, v.my, v.you]);
+  if (key !== S.pubKey) { S.pubKey = key; onPub(v); } else if (v.error) hud();
+}
+
 function toMenu() {
+  clearInterval(S.pollT);
   if (S.host) { S.host.stop(); S.host = null; }
   if (S.net) { try { S.net.leave(); } catch (e) {} S.net = null; }
   S.pub = null; scene.mode = 'menu'; scene.mySeat = -2; scene.setView(-1); scene.sync(demoPub(), null, true); scene.active = -1;
   show('hud', false); show('menu'); status();
-  if (/[#&]r=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
+  S.srv = null;
+  if (/[#&][rp]=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
 }
 function status() { toSite({ channel: 'droid-holdem-status', show: !!S.net }); }
 function inviteLink() {
   const code = S.net.roomCode();
-  const base = embedded ? location.origin + '/play/droid-holdem' : location.href.split('#')[0];
-  return base + '#r=R' + code;
+  const base = embedded ? location.origin + '/play/poker' : location.href.split('#')[0];
+  return base + (S.net.kind === 'server' ? '#p=' : '#r=R') + code;
 }
 
 // ---------- what the host publishes ----------
 function poll() {
-  const net = S.net; if (!net) return;
+  const net = S.net; if (!net || net.kind === 'server') return;
   if (net.isHost() && !S.host) S.host = new Host(net, S.sealer, { bots: S.bots, recover: S.pub, fast: Q.has('fast') });
   if (!net.isHost() && S.host) { S.host.stop(); S.host = null; }
   const pub = net.getShared('t'); if (!pub) return;
@@ -78,7 +128,8 @@ function redraw() { if (!S.pub) return; const my = S.my && S.my.h === S.pub.hand
 function onPub(pub) {
   const prev = S.pub; S.pub = pub; S.sent = false;
   S.deadline = performance.now() + pub.left;
-  const seat = pub.seats.findIndex((s) => s && s.id === S.net.me());
+  const seat = pub.server ? pub.you : pub.seats.findIndex((s) => s && s.id === S.net.me());
+  if (pub.server) S.my = pub.my ? { h: pub.hand, cards: pub.my } : null;
   if (seat !== S.mySeat || scene.mySeat !== seat) { S.mySeat = seat; scene.setView(seat); }
   if (!S.joined) { S.joined = true; S.lastEv = pub.ev.length ? pub.ev[pub.ev.length - 1].n : 0; }   // do not replay what happened before I arrived
   const evs = pub.ev.filter((e) => e.n > S.lastEv); if (pub.ev.length) S.lastEv = Math.max(S.lastEv, pub.ev[pub.ev.length - 1].n);
@@ -102,7 +153,12 @@ function onEvent(e, pub, prev) {
     case 'collect': if (prev) scene.fxCollect(prev); play('pot'); break;
     case 'street': banner(e.st.toUpperCase()); play('street'); scene.fxStreet(); break;
     case 'reveal': play('flip'); banner('', 'Hands up: no more betting'); break;
-    case 'rebuy': if (e.s === S.mySeat) toast('Out of chips: you were topped up to 10,000'); break;
+    case 'rebuy': if (e.s === S.mySeat && !(pub.server && pub.mode === 'points')) toast('Out of chips: you were topped up'); break;
+    case 'reward':
+      if (e.s !== S.mySeat) break;
+      if (e.a > 0) { banner('+' + fmt(e.a) + ' POINTS', 'Hand won: ' + fmt(e.a) + ' Discord points', 4200); play('bigwin', 0.9); }
+      else toast("You have reached today's points limit, so this win paid no points.");
+      break;
     case 'void': toast('The host left. The hand was cancelled and bets returned.'); break;
     case 'sit': if (e.s !== S.mySeat && pub.seats[e.s]) toast(`${pub.seats[e.s].name} sat down`); break;
     case 'win': {
@@ -149,7 +205,8 @@ function hud() {
   const total = done ? 0 : pub.pot + pub.seats.reduce((a, s) => a + (s ? s.bet : 0), 0);
   $('potL').hidden = !total; $('potL').textContent = 'POT ' + fmt(total);
   const code = S.online && S.net ? S.net.roomCode() : '';
-  $('info').innerHTML = `<b>BLINDS ${pub.sb}/${pub.bb}</b> · Hand ${pub.hand || '-'}` + (code ? ` · <span class="code" id="copy">Table ${String(code).replace(/[<>&]/g, '')} ⧉</span>` : '');
+  const stakes = pub.server ? (pub.mode === 'droids' ? ' · <b style="color:var(--volt)">WIN A HAND: +200 PTS</b>' : ` · Buy-in ${fmt(pub.buy)} pts`) : ' · Play chips';
+  $('info').innerHTML = `<b>BLINDS ${pub.sb}/${pub.bb}</b> · Hand ${pub.hand || '-'}${stakes}` + (code ? ` · <span class="code" id="copy">Table ${String(code).replace(/[<>&]/g, '')} ⧉</span>` : '');
   if (code) $('copy').onclick = async () => { const link = inviteLink(); try { await navigator.clipboard.writeText(link); toast('Invite link copied'); } catch (e) { window.prompt('Copy this invite link', link); } };
   // my hand, in words
   const me = S.mySeat >= 0 ? pub.seats[S.mySeat] : null, my = S.my && S.my.h === pub.hand ? S.my.cards : null;
@@ -159,19 +216,23 @@ function hud() {
   const myTurn = me && pub.toAct === S.mySeat && pub.L && !S.sent;
   show('acts', !!myTurn); show('clock', !!(me && pub.toAct === S.mySeat)); show('raiseRow', !!(myTurn && pub.L.raise && pub.L.minTo < pub.L.maxTo));
   let wait = '';
-  if (!me) wait = pub.seats.every(Boolean) ? 'The table is full. You are watching.' : 'Taking a seat...';
+  const points = pub.server && pub.mode === 'points';
+  if (!me) wait = pub.seats.every(Boolean) ? 'The table is full. You are watching.' : points ? 'You are watching this table.' : 'Taking a seat...';
   else if (me.out) wait = '';
   else if (pub.street === 'idle') wait = pub.seats.filter(Boolean).length < 2 ? 'Waiting for another player. Share the table code to invite friends.' : 'Next hand is starting...';
   else if (!me.inHand) wait = 'You join in the next hand.';
   else if (me.folded && !done) wait = 'You folded. Next hand soon.';
   $('wait').textContent = wait; show('wait', !!wait && !myTurn);
-  if (me && me.out) { show('acts'); $('aFold').hidden = $('aCall').hidden = true; $('aRaise').textContent = "I'm back"; $('aRaise').dataset.mode = 'back'; return; }
+  // a points table: take a seat, or buy in again once the chips are gone
+  const offer = points && !S.sent ? (!me && !pub.seats.every(Boolean) ? 'sit' : me && me.stack === 0 && (!me.inHand || done || pub.street === 'idle') ? 'rebuy' : '') : '';
+  if (offer) { show('acts'); show('raiseRow', false); $('aFold').hidden = $('aCall').hidden = true; $('aRaise').disabled = false; $('aRaise').textContent = (offer === 'sit' ? 'Take a seat · ' : 'Buy in again · ') + fmt(pub.buy) + ' pts'; $('aRaise').dataset.mode = offer; return; }
+  if (me && me.out && !pub.server) { show('acts'); $('aFold').hidden = $('aCall').hidden = true; $('aRaise').textContent = "I'm back"; $('aRaise').dataset.mode = 'back'; return; }
   $('aFold').hidden = $('aCall').hidden = false;
   if (myTurn) {
     const L = pub.L;
     $('aCall').textContent = L.check ? 'Check' : (L.call >= me.stack ? 'All in ' : 'Call ') + fmt(L.call);
     $('aFold').disabled = false; $('aRaise').disabled = !L.raise; $('aRaise').dataset.mode = 'raise';
-    const sl = $('rSlide'); const tk = [pub.hand, pub.street, pub.curBet, pub.toAct].join(); if (sl.dataset.for !== tk) { sl.min = L.minTo; sl.max = L.maxTo; sl.step = 25; sl.value = L.minTo; sl.dataset.for = tk; }
+    const sl = $('rSlide'); const tk = [pub.hand, pub.street, pub.curBet, pub.toAct].join(); if (sl.dataset.for !== tk) { sl.min = L.minTo; sl.max = L.maxTo; sl.step = pub.sb >= 25 ? 25 : 5; sl.value = L.minTo; sl.dataset.for = tk; }
     raiseLabel();
   }
 }
@@ -189,7 +250,12 @@ function handWords(my, board) {
 function send(a, amt) { if (!S.net || !S.pub || S.sent) return; S.sent = true; play('ui'); S.net.toHost({ a, amt, h: S.pub.hand }); show('acts', false); show('raiseRow', false); }
 $('aFold').onclick = () => send('fold');
 $('aCall').onclick = () => send(S.pub.L.check ? 'check' : 'call');
-$('aRaise').onclick = () => { if ($('aRaise').dataset.mode === 'back') { S.net.toHost({ a: 'back' }); play('ui'); return; } send('raise', raiseValue()); };
+$('aRaise').onclick = () => {
+  const mode = $('aRaise').dataset.mode;
+  if (mode === 'back') { S.net.toHost({ a: 'back' }); play('ui'); return; }
+  if (mode === 'sit' || mode === 'rebuy') { if (S.sent) return; S.sent = true; play('ui'); show('acts', false); ask(mode, S.srv).then((v) => { S.sent = false; takeView(v); hud(); }); return; }
+  send('raise', raiseValue());
+};
 $('rSlide').oninput = raiseLabel;
 for (const b of document.querySelectorAll('#raiseRow button')) b.onclick = () => {
   const pub = S.pub, L = pub.L, me = pub.seats[S.mySeat], p = b.dataset.p; play('ui');
@@ -198,16 +264,39 @@ for (const b of document.querySelectorAll('#raiseRow button')) b.onclick = () =>
   raiseLabel();
 };
 addEventListener('keydown', (e) => {
-  if ($('acts').hidden || !S.pub || !S.pub.L || $('aRaise').dataset.mode === 'back') return;
+  if ($('acts').hidden || !S.pub || !S.pub.L || $('aRaise').dataset.mode !== 'raise') return;
   if (e.key === 'f') $('aFold').click(); else if (e.key === 'c' || e.key === ' ') $('aCall').click(); else if (e.key === 'r' && !$('aRaise').disabled) $('aRaise').click();
 });
 
 // ---------- menus ----------
-$('bSolo').onclick = () => start('solo');
-$('bOnline').onclick = () => { unlock(); play('ui'); show('menu', false); show('online'); $('oMsg').textContent = ''; };
+$('bSolo').onclick = () => (S.bridge ? startServer('sit', { table: 'droids' }) : start('solo'));
+$('bOnline').onclick = () => { unlock(); play('ui'); show('menu', false); show('online'); $('oMsg').textContent = ''; pickStake(stake); };
 $('oBack').onclick = () => { play('ui'); show('online', false); show('menu'); };
-$('oCreate').onclick = () => { $('oMsg').textContent = 'Opening a table...'; start(Q.get('mp') === 'local' ? 'local' : 'online', { bots: $('oBots').checked, room: Q.get('room') }); };
-$('oJoin').onclick = () => { const code = $('oCode').value.toUpperCase().replace(/[^A-Z0-9]/g, ''); if (code.length < 3) { $('oMsg').textContent = 'Type the table code first.'; return; } $('oMsg').textContent = 'Joining...'; start(Q.get('mp') === 'local' ? 'local' : 'online', { code, room: Q.get('room') }); };
+// Whoever opens a table chooses what it is played for.
+let stake = 'chips';
+function pickStake(kind) {
+  stake = kind === 'points' && S.bridge ? 'points' : 'chips';
+  $('mChips').classList.toggle('on', stake === 'chips'); $('mPoints').classList.toggle('on', stake === 'points');
+  $('mPoints').disabled = !S.bridge;
+  $('oBotsRow').hidden = stake === 'points';
+  $('oNote').textContent = stake === 'points'
+    ? 'Buy-in 10,000 Discord points, blinds 50/100. You play each other for real points: what you win is paid out when you leave. Members only, no droids.'
+    : (S.bridge ? 'Free play chips. No Discord points are won or lost.' : 'Free play chips. Discord points tables are only on Rarible Droid.');
+}
+$('mChips').onclick = () => { play('ui'); pickStake('chips'); };
+$('mPoints').onclick = () => { play('ui'); pickStake('points'); };
+const playroomKind = () => (Q.get('mp') === 'local' ? 'local' : 'online');
+$('oCreate').onclick = () => {
+  if (stake === 'points') { startServer('open', {}); return; }
+  $('oMsg').textContent = 'Opening a table...'; start(playroomKind(), { bots: $('oBots').checked, room: Q.get('room') });
+};
+$('oJoin').onclick = () => {
+  const code = $('oCode').value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+  if (code.length < 3) { $('oMsg').textContent = 'Type the table code first.'; return; }
+  // points tables have six-character codes and live on the server; chips tables are Playroom rooms
+  if (code.length === 6 && S.bridge) { startServer('sit', { code }); return; }
+  $('oMsg').textContent = 'Joining...'; start(playroomKind(), { code, room: Q.get('room') });
+};
 $('bHow').onclick = () => { unlock(); play('ui'); show('menu', false); show('how'); };
 $('hBack').onclick = () => { play('ui'); show('how', false); show('menu'); };
 $('iLeave').onclick = () => { play('ui'); toMenu(); };
@@ -218,7 +307,10 @@ addEventListener('pointerdown', unlock, { once: true });
 
 // The Rarible Droid site tells the game who is playing (name and picture).
 addEventListener('message', (ev) => {
-  if (ev.origin !== location.origin || !ev.data || ev.data.channel !== 'droid-holdem-member') return;
+  if (ev.origin !== location.origin || !ev.data) return;
+  if (ev.data.channel === 'droid-holdem-room-view') { const done = asking.get(ev.data.id); if (done) { asking.delete(ev.data.id); done(ev.data.view || { ok: false, stale: true }); } return; }
+  if (ev.data.channel !== 'droid-holdem-member') return;
+  S.bridge = ev.data.rooms === true; $('soloSub').hidden = !S.bridge;
   S.profile = { name: String(ev.data.name || '').slice(0, 18), av: /^https:\/\//.test(ev.data.avatar || '') ? String(ev.data.avatar).slice(0, 300) : '' };
   if (S.net) S.net.setMine('p', S.profile);
 });
@@ -252,14 +344,67 @@ function frame(now) {
   }
 }
 
+// ---------- filming (used only to make the promo video: index.html?film) ----------
+// A fixed eight-second hand played to a script, with the camera on rails. DroidHoldem.film(t)
+// advances to time t one frame at a time and returns that frame as a JPEG.
+function filmKit() {
+  const V = (x, y, z) => new THREE.Vector3(x, y, z), mix = (a, b, k) => a + (b - a) * k, sm = (x) => x * x * (3 - 2 * x);
+  const names = ['You', 'Sprocket', 'Vega', 'Null', 'Pixel', 'Cobalt', 'Hex', 'Ratchet'], cols = ['#fbf000', '#38e8ff', '#ff4d6d', '#7cff6b', '#b388ff', '#ff9f1c', '#ff6ad5', '#e8ecf4'];
+  const seat = (i, o = {}) => ({ id: 's' + i, name: names[i], bot: i > 0, col: cols[i], av: '', stack: [9400, 12800, 7600, 15200, 8800, 11000, 6900, 9900][i], bet: 0, put: 0, folded: false, allin: false, inHand: true, last: '', cards: null, ...o });
+  const base = (o) => ({ hand: 1, street: 'pre', button: 6, sb: 50, bb: 100, board: [], pot: 0, toAct: -1, left: 0, turnMs: 25000, curBet: 0, L: null, ev: [], result: null, ...o });
+  const royal = [48, 44, 40, 36, 32];
+  const script = [
+    [0.0, () => scene.sync(base({ seats: names.map((n, i) => seat(i, { inHand: false })) }), null, true)],
+    [0.25, () => scene.sync(base({ seats: names.map((n, i) => seat(i, { bet: i === 7 ? 50 : i === 0 ? 100 : 0 })) }), [48, 44])],
+    [2.2, () => { scene.fxBet(3, true); scene.fxBet(5); }],
+    [2.4, () => scene.sync(base({ seats: names.map((n, i) => seat(i, { bet: [100, 0, 0, 400, 0, 400, 0, 50][i], folded: [1, 2, 6].includes(i) })) }), [48, 44])],
+    [3.0, () => { scene.fxCollect(scene.pub); scene.fxStreet(); scene.sync(base({ street: 'flop', pot: 1350, board: [40, 36, 2], seats: names.map((n, i) => seat(i, { folded: [1, 2, 6, 7].includes(i) })) }), [48, 44]); }],
+    [4.0, () => { scene.fxStreet(); scene.sync(base({ street: 'turn', pot: 1350, board: [40, 36, 2, 32], seats: names.map((n, i) => seat(i, { folded: [1, 2, 6, 7].includes(i) })) }), [48, 44]); }],
+    [4.8, () => { scene.sync(base({ street: 'river', pot: 1350, board: [40, 36, 2, 32, 21], toAct: 4, seats: names.map((n, i) => seat(i, { folded: [1, 2, 6, 7].includes(i) })) }), [48, 44]); }],
+    [5.5, () => { scene.fxAllIn(4); scene.sync(base({ street: 'river', pot: 1350, board: [40, 36, 2, 32, 21], toAct: 0, seats: names.map((n, i) => seat(i, { folded: [1, 2, 3, 5, 6, 7].includes(i), bet: i === 4 ? 8800 : 0, stack: i === 4 ? 0 : undefined, allin: i === 4 })).map((s2, i) => ({ ...s2, stack: s2.stack === undefined ? seat(i).stack : s2.stack })) }), [48, 44]); }],
+    [6.3, () => { const seats = names.map((n, i) => seat(i, { folded: [1, 2, 3, 5, 6, 7].includes(i), cards: i === 4 ? [51, 50] : null, stack: i === 0 ? 28350 : i === 4 ? 0 : seat(i).stack }));
+      scene.sync(base({ street: 'done', board: [40, 36, 2, 32, 21], seats, result: { showdown: true, pots: [{ amt: 18950, wins: [{ s: 0, a: 18950 }], name: 'Royal Flush', best: royal }], hands: { 0: 'Royal Flush', 4: 'Pair of Aces' } } }), [48, 44]); scene.fxWin(0, true, 0); }],
+  ];
+  const cam = (t) => {
+    if (t < 3.0) { const k = sm(t / 3.0); return { pos: V(mix(-0.62, 0.42, k), mix(0.98, 1.04, k), mix(1.28, 1.2, k)), tgt: V(mix(-0.1, 0.1, k), 0.79, 0.12), fov: 40 }; }
+    if (t < 5.5) { const k = sm((t - 3.0) / 2.5); return { pos: V(mix(-0.42, 0.34, k), mix(1.5, 1.32, k), mix(1.05, 0.86, k)), tgt: V(mix(-0.05, 0.05, k), 0.77, -0.02), fov: 36 }; }
+    const k = sm((t - 5.5) / 2.5), a = mix(-0.5, 0.25, k), r = mix(2.05, 2.55, k);
+    return { pos: V(Math.sin(a) * r, mix(1.25, 1.7, k), Math.cos(a) * r), tgt: V(0, 0.84, 0.18), fov: 40 };
+  };
+  let at = 0, next = 0, started = false;
+  return (t, render = true) => {
+    if (!started) {
+      started = true;
+      for (const id of ['menu', 'hud', 'online', 'how', 'toast', 'load']) show(id, false);
+      scene.mode = 'film'; scene.mySeat = 0; scene.viewSlot = 0; scene.layout(); scene.aim();
+      scene.seatG[0].g.visible = false;
+      // the left third of the picture is left for the title, so the action is framed to the right
+      scene.camera.setViewOffset(scene.w * 1.34, scene.h, 0, 0, scene.w, scene.h);
+    }
+    const dt = 1 / 30;
+    while (at < t - 1e-6) {
+      while (next < script.length && script[next][0] <= at + 1e-6) script[next++][1]();
+      scene.filmCam = cam(at);
+      scene.skipRender = !(render && at + dt >= t - 1e-6);
+      scene.frame(dt); at += dt;
+    }
+    scene.skipRender = false;
+    return render ? $('gl').toDataURL('image/jpeg', 0.92) : '';
+  };
+}
+window.DroidHoldem.film = null;
+
 (async () => {
   await scene.init();
+  if (Q.has('film')) { scene.sync(demoPub(), null, true); scene.resize(); window.DroidHoldem.film = filmKit(); show('load', false); return; }
   scene.sync(demoPub(), null, true);
   addEventListener('resize', () => scene.resize());
   if (window.ResizeObserver) new ResizeObserver(() => scene.resize()).observe($('gl'));
   icons(); requestAnimationFrame(frame);
   $('load').style.opacity = 0; setTimeout(() => show('load', false), 500);
   toSite({ channel: 'droid-holdem-hello' }); status();
-  if (/[#&]r=/.test(location.hash)) start('online');   // opened from an invite link
+  const invite = /[#&]p=([A-Za-z0-9]{6})/.exec(location.hash);
+  if (invite) setTimeout(() => startServer('sit', { code: invite[1].toUpperCase() }), 600);   // an invite to a points table (wait for the site to say who is playing)
+  else if (/[#&]r=/.test(location.hash)) start('online');   // an invite to a chips table
   else if (Q.has('solo')) start('solo');
 })().catch((e) => { $('load').textContent = 'COULD NOT START 3D'; console.error(e); });
