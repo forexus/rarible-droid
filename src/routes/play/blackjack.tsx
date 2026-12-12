@@ -1,232 +1,111 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Avatar, Button } from "@/components/bits";
-import { PitTable } from "@/components/pit-table";
-import { PlayingCard } from "@/components/playing-card";
+import gameVersion from "../../../public/games/droid-blackjack/version.json";
 import { NeedLink, PauseNote, Shell } from "@/components/shell";
-import { formatPts } from "@/lib/cards";
-import { Flag } from "@/lib/flags";
-import { roomSync, useTableClock, useTablePresence } from "@/lib/floor-api";
-import type { Card } from "@/lib/types";
-import { useMe } from "@/lib/store";
+import { roomSync } from "@/lib/floor-api";
+import { useFloor } from "@/lib/store";
 
 export const Route = createFileRoute("/play/blackjack")({ component: Page });
 
-const CHIPS = [10, 25, 50, 100];
+// Droid Blackjack 3D. The game runs in a frame; the cards, the bets and every point are decided by
+// the bot server. This page is the messenger between the two: the game asks ("sit", "bet 100",
+// "hit"), the page signs the request as the member (roomSync) and hands the server's answer back.
+const GAME_SRC = `/games/droid-blackjack/index.html?embed=1&v=${gameVersion.v}`;
+const ACTIONS = new Set(["state", "list", "open", "sit", "leave", "rebuy", "bet", "insure", "hit", "stand", "double", "split", "surrender"]);
 
-type Seat = {
-  name: string;
-  you: boolean;
-  bot: boolean;
-  bet: number;
-  cards: (Card | null)[];
-  done: boolean;
-  result: string;
-  chip?: number;
-  avatar?: string;
-  country?: string;
-};
+function Game() {
+  const frame = useRef<HTMLIFrameElement>(null);
+  const [atTable, setAtTable] = useState(false);
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(pointer: coarse) and (max-width: 1023px)");
+    const update = () => setPhone(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const full = phone && atTable;
+  useEffect(() => {
+    if (!full) return;
+    const html = document.documentElement;
+    const before = [html.style.overflow, document.body.style.overflow];
+    html.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    return () => {
+      html.style.overflow = before[0];
+      document.body.style.overflow = before[1];
+    };
+  }, [full]);
 
-type Phase = "wait" | "bet" | "play" | "done";
+  useEffect(() => {
+    function receive(event: MessageEvent) {
+      if (event.origin !== window.location.origin) return;
+      const frameWindow = frame.current?.contentWindow;
+      if (!frameWindow || event.source !== frameWindow) return;
+      const data = event.data;
+      if (!data || typeof data !== "object") return;
+      if (data.channel === "droid-blackjack-status") setAtTable(data.show === true);
+      // the game asks who is playing, so the table shows the member's name and picture
+      if (data.channel === "droid-blackjack-hello") {
+        const me = useFloor.getState().members.find((m) => m.id === "me");
+        const avatar = me?.avatarUrl && me.avatarUrl.startsWith("https://") ? me.avatarUrl : "";
+        frameWindow.postMessage({ channel: "droid-blackjack-member", name: me?.name ?? "", avatar, rooms: true }, window.location.origin);
+      }
+      // a request for a server-run table. Only known actions and plain values are passed on; the
+      // server checks everything again, this just keeps junk off the wire.
+      if (data.channel === "droid-blackjack-room" && typeof data.id === "number" && typeof data.action === "string" && ACTIONS.has(data.action)) {
+        const body = data.body && typeof data.body === "object" ? (data.body as Record<string, unknown>) : {};
+        const input: Record<string, unknown> = { game: "blackjack", action: data.action };
+        if (body.table === "solo") input.table = "solo";
+        if (typeof body.code === "string" && /^[A-Za-z0-9]{1,8}$/.test(body.code)) input.code = body.code.toUpperCase();
+        if (typeof body.amount === "number" && Number.isSafeInteger(body.amount)) input.amount = body.amount;
+        if (typeof body.yes === "boolean") input.yes = body.yes;
+        if (body.mode === "chips") input.mode = "chips";
+        if (body.bots === true) input.bots = true;
+        const id = data.id;
+        void roomSync(input).then(
+          (view) => frameWindow.postMessage({ channel: "droid-blackjack-room-view", id, view }, window.location.origin),
+          () => frameWindow.postMessage({ channel: "droid-blackjack-room-view", id, view: { ok: false, error: "The table did not answer. Try again." } }, window.location.origin),
+        );
+      }
+    }
+    window.addEventListener("message", receive);
+    return () => window.removeEventListener("message", receive);
+  }, []);
 
-type BJ = {
-  seats: (Seat | null)[];
-  dealer: (Card | null)[];
-  phase: Phase;
-  turn: number;
-  hide: boolean;
-  message: string;
-  chip: number;
-};
+  // Invite links hand their table code to the game: #p=CODE is a table on the server.
+  useEffect(() => {
+    const hash = window.location.hash;
+    if (/^#p=[A-Za-z0-9]{6}$/.test(hash) && frame.current) frame.current.src = GAME_SRC + hash;
+  }, []);
 
-function score(cards: (Card | null)[]): number {
-  let total = 0;
-  let aces = 0;
-  for (const c of cards) {
-    if (!c) continue;
-    if (c.r === 1) {
-      aces += 1;
-      total += 11;
-    } else total += Math.min(10, c.r);
-  }
-  while (total > 21 && aces > 0) {
-    total -= 10;
-    aces -= 1;
-  }
-  return total;
-}
-
-function empty(): BJ {
-  return {
-    seats: Array.from({ length: 8 }, () => null),
-    dealer: [],
-    phase: "wait",
-    turn: -1,
-    hide: true,
-    message: "Sit a seat. Everyone here sees the same table.",
-    chip: 10,
-  };
+  return (
+    // The box keeps the game's place in the page; on phones the game is lifted to full screen while at the table.
+    <div className="mt-4" style={{ height: phone ? "max(460px, calc(100svh - 56px - 88px - 24px - env(safe-area-inset-bottom, 0px)))" : "max(560px, calc(100svh - 160px))" }}>
+      <iframe
+        ref={frame}
+        title="Droid Blackjack 3D table"
+        src={GAME_SRC}
+        allow="autoplay; fullscreen; clipboard-write"
+        className={full ? "fixed inset-0 z-50 w-full bg-ink" : "h-full w-full rounded-card border border-line bg-ink"}
+        style={full ? { height: "100dvh" } : undefined}
+      />
+    </div>
+  );
 }
 
 function Page() {
   return (
     <Shell>
-      <p className="text-xs font-semibold uppercase tracking-widest text-volt">Dealer stands on 17 · 3 to 2</p>
+      <p className="text-xs font-semibold uppercase tracking-widest text-volt">Blackjack pays 3 to 2 · five seats</p>
       <h1 className="mt-1 font-wordmark text-4xl">Blackjack</h1>
-      <p className="mt-1 max-w-xl text-sm text-mute">One shared table, eight seats. Sit where someone else can see you. The clock deals for everybody.</p>
+      <p className="mt-2 max-w-2xl text-sm text-mute">
+        Play the dealer with free chips and earn 50 points for every round you win, or open a table for friends: with play chips, or for Discord points with a 10,000-point buy-in. Hit, stand, double, split, insurance and surrender.
+      </p>
       <PauseNote />
       <NeedLink>
-        <Table />
+        <Game />
       </NeedLink>
     </Shell>
-  );
-}
-
-function Table() {
-  const me = useMe();
-  useTablePresence("blackjack");
-  const { left, adopt } = useTableClock();
-  const [bj, setBj] = useState<BJ>(empty);
-  const [note, setNote] = useState("");
-  const snap = useRef(bj);
-  snap.current = bj;
-
-  const apply = (view: Record<string, unknown>) => {
-    if (view.stale) return;
-    if (view.error) setNote(String(view.error));
-    else setNote("");
-    if (!Array.isArray(view.seats)) return;
-    setBj({
-      seats: view.seats as BJ["seats"],
-      dealer: Array.isArray(view.dealer) ? (view.dealer as (Card | null)[]) : [],
-      phase: (view.phase as BJ["phase"]) || "wait",
-      turn: Number(view.turn ?? -1),
-      hide: Boolean(view.hide),
-      message: String(view.message || ""),
-      chip: Number(view.chip) || 10,
-    });
-    adopt(`${view.phase}:${view.turn}`, typeof view.left === "number" ? view.left : null);
-  };
-
-  async function sync(action = "state", extra: Record<string, unknown> = {}) {
-    const before = snap.current;
-    if (action !== "state") {
-      setBj((prev) => {
-        if (action === "sit") {
-          const seat = Number(extra.seat) || 0;
-          if (prev.seats.some((s) => s?.you)) return prev;
-          const seats = prev.seats.slice();
-          seats[seat] = { name: me?.name || "You", you: true, bot: false, bet: 0, cards: [], done: false, result: "", chip: prev.chip, avatar: me?.avatarUrl || "", country: me?.country || "" };
-          return { ...prev, seats, phase: prev.phase === "wait" ? "bet" : prev.phase, message: "Sitting…" };
-        }
-        if (action === "chip") return { ...prev, chip: Number(extra.amount) || prev.chip };
-        if (action === "stand" || action === "double") {
-          return { ...prev, seats: prev.seats.map((s) => (s?.you ? { ...s, done: true } : s)) };
-        }
-        if (action === "leave") {
-          return { ...prev, seats: prev.seats.map((s) => (s?.you ? null : s)), message: "Left the table." };
-        }
-        return prev;
-      });
-    }
-    const view = await roomSync({ game: "blackjack", action, ...extra });
-    if (view.stale) return;
-    if (view.error && !Array.isArray(view.seats)) {
-      setBj(before);
-      setNote(String(view.error));
-      return;
-    }
-    apply(view);
-  }
-
-  useEffect(() => {
-    void sync();
-    const id = window.setInterval(() => {
-      if (document.hidden) return;
-      void sync();
-    }, 250);
-    return () => window.clearInterval(id);
-  }, []);
-
-  const you = bj.seats.find((s) => s?.you) ?? null;
-  const actor = bj.turn >= 0 ? bj.seats[bj.turn] : null;
-  const youTurn = !!(bj.phase === "play" && actor?.you);
-
-  return (
-    <div className="mt-4">
-      <PitTable
-        center={
-          <>
-            <div className={`pit-clock ${left !== null && left <= 5 ? "hot" : ""}`}>
-              <span>{youTurn ? "Act" : bj.phase === "bet" ? "Deals in" : bj.phase === "done" ? "Next hand" : "Waiting"}</span>
-              <b>{left === null ? "—" : left}</b>
-              <p className="pit-phase">Dealer{!bj.hide && bj.dealer.some(Boolean) ? ` · ${score(bj.dealer.filter((c): c is Card => !!c))}` : ""}</p>
-            </div>
-            <div className="pit-cards">
-              {bj.dealer.map((c, i) => (
-                <PlayingCard key={i} card={c} down={!c} className="md" />
-              ))}
-            </div>
-            {bj.phase === "done" ? (
-              <div className="pit-banner">
-                <strong>{bj.message}</strong>
-              </div>
-            ) : null}
-          </>
-        }
-        seats={bj.seats.map((s, i) => ({
-          className: !s ? "is-empty" : [s.you ? "is-you" : "", bj.turn === i ? "is-turn" : ""].filter(Boolean).join(" "),
-          children: s ? (
-            <>
-              <div className="who">
-                {s.bot ? null : <Avatar seed={s.name} url={s.avatar} className="seat-face" />}
-                <div className="who-name">
-                  <b>
-                    {s.name}
-                    {s.you ? " · you" : ""}
-                  </b>
-                  {!s.bot && s.country ? <Flag code={s.country} /> : null}
-                </div>
-                <span>{s.bet ? formatPts(s.bet) : ""}</span>
-              </div>
-              <p className="meta">
-                {s.bot ? "House bot" : "Player"}
-                {s.cards.length ? ` · ${s.result || score(s.cards)}` : ""}
-              </p>
-              <div className="hand">
-                {s.cards.map((c, k) => (
-                  <PlayingCard key={k} card={c} down={!c} className="seat" />
-                ))}
-              </div>
-            </>
-          ) : (
-            <button type="button" className="sit-ring" onClick={() => void sync("sit", { seat: i })} disabled={!!you}>
-              SIT
-            </button>
-          ),
-        }))}
-      />
-      <p className="mt-3 text-sm">{note || bj.message}</p>
-      <div className="pit-actions">
-        {CHIPS.map((n) => (
-          <button key={n} type="button" className={`chip-btn ${bj.chip === n ? "on" : ""}`} onClick={() => void sync("chip", { amount: n })} disabled={bj.phase === "play"}>
-            {n}
-          </button>
-        ))}
-        <Button onClick={() => void sync("hit")} disabled={!youTurn}>
-          Hit
-        </Button>
-        <Button variant="ghost" onClick={() => void sync("stand")} disabled={!youTurn}>
-          Stand
-        </Button>
-        <Button variant="ghost" onClick={() => void sync("double")} disabled={!youTurn || actor?.cards.length !== 2}>
-          Double
-        </Button>
-        <Button variant="ghost" onClick={() => void sync("leave")} disabled={!you}>
-          Leave
-        </Button>
-      </div>
-      <p className="mt-2 text-xs text-mute">Shared table. Bets come off the account. Balance {formatPts(me?.points ?? 0)}.</p>
-    </div>
   );
 }

@@ -1,0 +1,149 @@
+<title>Droid Blackjack 3D</title>
+<!--ICON-->
+<style>
+:root { --volt: #fbf000; --cyan: #ff1f2e; --ink: #05060a; --panel: #1c070be8; --line: #5a2530; --red: #d4121f; --dim: #bfb3b3; --display: "Arial Black", "Segoe UI Black", system-ui, sans-serif; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--ink); color: #fff; font: 14px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; overscroll-behavior: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+#app { position: fixed; inset: 0; }
+canvas#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.ui { position: absolute; inset: 0; pointer-events: none; }
+.ui > * { pointer-events: auto; }
+[hidden] { display: none !important; }
+.btn { font: 800 15px var(--display); letter-spacing: .08em; text-transform: uppercase; border: 2px solid #fff; background: #1c070bcc; color: #fff; border-radius: 12px; padding: .8em 1.3em; cursor: pointer; transition: transform .08s, filter .12s, background .12s; }
+.btn:hover { filter: brightness(1.2); } .btn:active { transform: translateY(2px) scale(.98); }
+.btn.go { background: var(--volt); border-color: var(--volt); color: #1c070b; box-shadow: 0 5px 0 #a89f00, 0 0 30px #fbf00055; }
+.btn.cy { border-color: var(--cyan); color: var(--cyan); }
+.btn.red { border-color: var(--red); color: var(--red); }
+.btn:disabled { opacity: .4; pointer-events: none; }
+.btn:focus-visible, input:focus-visible { outline: 3px solid var(--cyan); outline-offset: 2px; }
+/* menu */
+#menu { display: flex; flex-direction: column; justify-content: center; padding: max(24px, env(safe-area-inset-top)) 28px 24px max(34px, env(safe-area-inset-left)); background: linear-gradient(90deg, #05060af2 0%, #05060ab0 38%, transparent 70%); }
+.kicker { font: 800 11px var(--display); letter-spacing: .5em; color: var(--cyan); }
+.logo { font: 900 clamp(38px, 8vw, 84px)/.92 var(--display); margin: .12em 0 .2em; text-shadow: 0 6px 0 #0008; }
+.logo span { color: var(--volt); display: block; text-shadow: 0 6px 0 #a89f00, 0 0 40px #fbf00066; }
+.tag { max-width: 380px; color: #f1ecec; font-size: 16px; margin: 0 0 22px; }
+.menuBtns { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; } .menuBtns .btn { min-width: 270px; text-align: left; }
+.btn small { display: block; font: 600 11px system-ui; letter-spacing: .02em; text-transform: none; opacity: .8; margin-top: 3px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 4px 0 8px; } .seg button { font: 800 13px var(--display); letter-spacing: .04em; text-transform: uppercase; padding: .8em .4em; border-radius: 12px; border: 2px solid var(--line); background: #05060a; color: #f1ecec; cursor: pointer; } .seg button.on { border-color: var(--volt); background: var(--volt); color: #1c070b; } .seg button:disabled { opacity: .4; cursor: not-allowed; }
+.card p.note { font-size: 13px; color: var(--dim); min-height: 2.6em; margin: 0 0 4px; }
+.badge { display: inline-block; margin-top: 18px; font: 700 11px system-ui; letter-spacing: .12em; color: #fff; background: #c8102e; padding: 4px 9px; border-radius: 99px; }
+.card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(440px, calc(100% - 28px)); max-height: calc(100% - 28px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 22px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 20px 60px #000a; }
+.card h2 { font: 900 24px var(--display); margin: 0 0 12px; letter-spacing: .04em; } .card p { color: #f1ecec; margin: 0 0 12px; }
+.card .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.card input[type=text] { flex: 1; min-width: 120px; font: 800 20px var(--display); letter-spacing: .3em; text-transform: uppercase; background: #05060a; border: 2px solid var(--line); color: #fff; border-radius: 12px; padding: .5em .7em; }
+.card label { display: flex; gap: 10px; align-items: center; color: #f1ecec; margin: 10px 0; cursor: pointer; } .card input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--volt); }
+.card ul { margin: 0 0 10px; padding-left: 18px; color: #f1ecec; } .card li { margin: 4px 0; } .card b { color: var(--volt); }
+/* hud */
+#top { position: absolute; left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); top: max(10px, env(safe-area-inset-top)); display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; pointer-events: none; }
+#top > * { pointer-events: auto; }
+#info { background: #1c070bc0; border: 1px solid var(--line); border-radius: 12px; padding: 7px 11px; font-size: 12px; color: var(--dim); backdrop-filter: blur(8px); }
+#info b { color: #fff; font: 800 12px var(--display); letter-spacing: .08em; } #info .code { color: var(--volt); cursor: pointer; text-decoration: underline dotted; }
+.icons { display: flex; gap: 6px; } .icon { width: 42px; height: 42px; border-radius: 12px; border: 1px solid var(--line); background: #1c070bc0; color: #fff; font-size: 17px; cursor: pointer; backdrop-filter: blur(8px); } .icon.off { opacity: .45; }
+#banner { position: absolute; left: 50%; top: 17%; transform: translateX(-50%); text-align: center; pointer-events: none; width: 92%; }
+#banner .big { font: 900 clamp(30px, 7vw, 64px) var(--display); letter-spacing: .12em; color: var(--volt); text-shadow: 0 4px 0 #0009, 0 0 40px #fbf00088; opacity: 0; }
+#banner .big.show { animation: pop 1.9s cubic-bezier(.2, 1.4, .3, 1) both; }
+#banner .sub { margin-top: 4px; display: inline-block; font: 700 clamp(13px, 2.6vw, 18px) system-ui; background: #1c070be0; border: 1px solid var(--volt); border-radius: 99px; padding: 6px 16px; opacity: 0; transition: opacity .3s; } #banner .sub.show { opacity: 1; }
+@keyframes pop { 0% { opacity: 0; transform: scale(.4); filter: blur(8px); } 14% { opacity: 1; transform: scale(1.12); filter: none; } 22% { transform: scale(1); } 78% { opacity: 1; } 100% { opacity: 0; transform: scale(1.06); } }
+.plate { position: absolute; transform: translate(-50%, -50%); display: flex; align-items: center; gap: 7px; background: #1c070be6; border: 1.5px solid var(--line); border-radius: 12px; padding: 4px 10px 4px 4px; white-space: nowrap; pointer-events: none; transition: border-color .2s, box-shadow .2s, opacity .3s; will-change: left, top; }
+.plate .av { width: 34px; height: 34px; border-radius: 9px; background: #3a1018 center/cover; display: grid; place-items: center; font: 900 15px var(--display); color: #1c070b; flex: none; }
+.plate .nm { font: 700 12px system-ui; max-width: 96px; overflow: hidden; text-overflow: ellipsis; } .plate .st { font: 800 13px var(--display); color: var(--volt); letter-spacing: .02em; }
+.plate .tagx { position: absolute; left: 50%; top: -11px; transform: translateX(-50%); font: 800 9.5px var(--display); letter-spacing: .1em; padding: 2px 7px; border-radius: 99px; background: #fff; color: #1c070b; text-transform: uppercase; }
+.plate .tagx.fold { background: #3a4466; color: #c8d2f0; } .plate .tagx.allin { background: var(--red); color: #fff; } .plate .tagx.raise, .plate .tagx.bet { background: var(--volt); } .plate .tagx.win { background: var(--volt); box-shadow: 0 0 14px var(--volt); }
+.plate .hn { position: absolute; left: 50%; bottom: -15px; transform: translateX(-50%); font: 700 10.5px system-ui; color: #fff; background: #000c; border-radius: 6px; padding: 1px 7px; }
+.plate.act { border-color: var(--volt); box-shadow: 0 0 0 2px #fbf00055, 0 0 26px #fbf00077; } .plate.out { opacity: .5; } .plate.winner { border-color: var(--volt); box-shadow: 0 0 34px #fbf000aa; }
+.plate .bar { position: absolute; left: 6px; right: 6px; bottom: -4px; height: 3px; border-radius: 3px; background: #ffffff22; overflow: hidden; } .plate .bar i { display: block; height: 100%; background: var(--volt); }
+.amt { position: absolute; transform: translate(-50%, -50%); font: 800 12px var(--display); background: #000b; border: 1px solid #ffffff33; border-radius: 99px; padding: 2px 9px; pointer-events: none; color: #fff; white-space: nowrap; }
+#potL { color: var(--volt); border-color: var(--volt); font-size: 14px; padding: 3px 12px; }
+#bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); background: linear-gradient(0deg, #05060af5 55%, transparent); display: flex; flex-direction: column; align-items: center; gap: 7px; }
+#mine { font: 700 13px system-ui; color: #f1ecec; background: #1c070bd0; border: 1px solid var(--line); border-radius: 99px; padding: 4px 14px; } #mine b { color: var(--volt); }
+#clock { width: min(560px, 100%); height: 5px; border-radius: 5px; background: #ffffff1c; overflow: hidden; } #clock i { display: block; height: 100%; width: 100%; background: var(--volt); transform-origin: left; } #clock.low i { background: var(--red); }
+#betRow { width: min(560px, 100%); display: flex; gap: 6px; align-items: center; justify-content: center; flex-wrap: wrap; }
+.chipB { width: 54px; height: 54px; border-radius: 50%; border: 4px dashed #ffffffcc; font: 900 14px var(--display); color: #fff; cursor: pointer; box-shadow: 0 3px 0 #0008, inset 0 0 0 3px #0005; transition: transform .08s; }
+.chipB:active { transform: translateY(2px) scale(.96); } .chipB:disabled { opacity: .35; pointer-events: none; }
+.chipB[data-v="10"] { background: #c8102e; } .chipB[data-v="50"] { background: #1596b8; } .chipB[data-v="100"] { background: #17181f; } .chipB[data-v="250"] { background: #1e8a3c; } .chipB[data-v="500"] { background: #6a35d8; }
+#betRow .btn { padding: .7em .9em; font-size: 12px; }
+#acts { width: min(560px, 100%); display: grid; grid-template-columns: repeat(6, 1fr); gap: 8px; } #acts .btn { padding: .95em .3em; font-size: clamp(12px, 3.4vw, 15px); white-space: nowrap; }
+#aHit, #aStand { grid-column: span 3; } #aDouble, #aSplit, #aSurr { grid-column: span 2; padding: .7em .3em !important; font-size: clamp(11px, 3vw, 13px) !important; }
+#insRow, #oneRow { width: min(560px, 100%); display: grid; grid-template-columns: 1fr 1fr; gap: 8px; } #oneRow { grid-template-columns: 1fr; }
+.hl { position: absolute; transform: translate(-50%, -50%); font: 900 13px var(--display); background: #000c; border: 1.5px solid #ffffff44; border-radius: 99px; padding: 2px 10px; pointer-events: none; color: #fff; white-space: nowrap; letter-spacing: .03em; transition: opacity .3s; }
+.hl.sm { font-size: 11px; padding: 1px 7px; } .hl.turn { border-color: var(--volt); color: var(--volt); box-shadow: 0 0 16px #fbf00077; } .hl.bust, .hl.lose { border-color: var(--red); color: #ff4b4b; } .hl.win, .hl.bj { background: var(--volt); border-color: var(--volt); color: #1c070b; box-shadow: 0 0 18px #fbf000aa; } .hl.push { border-color: #fff; }
+
+#wait { font: 700 13px system-ui; color: var(--dim); padding: 6px 14px; }
+#oList h3 { font: 800 12px var(--display); letter-spacing: .14em; color: var(--cyan); margin: 16px 0 8px; }
+#oRows { display: flex; flex-direction: column; gap: 6px; max-height: 210px; overflow: auto; }
+#oRows .none { color: var(--dim); font-size: 13px; padding: 8px 2px; }
+.trow { display: flex; align-items: center; gap: 10px; background: #05060a; border: 1px solid var(--line); border-radius: 12px; padding: 8px 8px 8px 12px; }
+.trow .who { flex: 1; min-width: 0; display: flex; flex-direction: column; } .trow b { font: 700 14px system-ui; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .trow span { font-size: 12px; color: var(--dim); }
+.btn.small { padding: .6em 1.1em; font-size: 12px; }
+#views { position: absolute; right: max(10px, env(safe-area-inset-right)); top: calc(max(10px, env(safe-area-inset-top)) + 52px); display: flex; flex-direction: column; gap: 6px; }
+.view { font: 800 11px var(--display); letter-spacing: .08em; text-transform: uppercase; padding: 9px 12px; min-width: 112px; border-radius: 11px; border: 1px solid var(--line); background: #1c070bd0; color: #fff; cursor: pointer; backdrop-filter: blur(8px); }
+.view.on { background: var(--volt); border-color: var(--volt); color: #1c070b; } .view:disabled { opacity: .35; cursor: default; }
+.close-up .plate, .close-up #plates .amt { opacity: 0; }   /* nothing in front of the cards during a close-up */
+#toast { position: absolute; left: 50%; bottom: 190px; transform: translateX(-50%); background: #1c070bf0; border: 1px solid var(--cyan); color: #fff; border-radius: 99px; padding: 7px 16px; font-weight: 600; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 92%; text-align: center; } #toast.show { opacity: 1; }
+#load { position: absolute; inset: 0; display: grid; place-items: center; background: var(--ink); font: 800 14px var(--display); letter-spacing: .4em; color: var(--volt); z-index: 9; transition: opacity .5s; }
+@media (max-width: 640px) { .menuBtns .btn { min-width: 0; width: 100%; } #menu { background: linear-gradient(0deg, #05060af5 0%, #05060ab8 60%, #05060a66 100%); justify-content: flex-end; padding-bottom: 34px; } .tag { font-size: 14px; margin-bottom: 14px; } .plate .nm { max-width: 70px; font-size: 11px; } .plate .av { width: 28px; height: 28px; } .plate { padding: 3px 8px 3px 3px; gap: 5px; } .plate .st { font-size: 12px; } }
+@media (max-height: 520px) { .logo { font-size: 44px; } .tag { display: none; } .menuBtns { flex-direction: row; flex-wrap: wrap; } .menuBtns .btn { min-width: 0; padding: .6em 1em; } #mine { display: none; } .chipB { width: 44px; height: 44px; font-size: 12px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; } }
+</style>
+<div id="app">
+  <canvas id="gl"></canvas>
+  <div id="hud" class="ui" hidden>
+    <div id="plates"></div>
+    <div id="banner"><div class="big" id="bBig"></div><br><div class="sub" id="bSub"></div></div>
+    <div id="top">
+      <div id="info"></div>
+      <div class="icons"><button class="icon" id="iMusic" aria-label="Music">♪</button><button class="icon" id="iSfx" aria-label="Sound effects">🔊</button><button class="icon" id="iLeave" aria-label="Leave table">✕</button></div>
+    </div>
+    <div id="views" role="group" aria-label="Close-up"><button class="view" id="vBoard" aria-pressed="false">Dealer cards</button><button class="view" id="vHand" aria-pressed="false">My cards</button></div>
+    <div id="bar">
+      <div id="mine" hidden></div>
+      <div id="wait" hidden></div>
+      <div id="clock" hidden><i></i></div>
+      <div id="betRow" hidden><button class="chipB" data-v="10">10</button><button class="chipB" data-v="50">50</button><button class="chipB" data-v="100">100</button><button class="chipB" data-v="250">250</button><button class="chipB" data-v="500">500</button><button class="btn" id="bClear">Clear</button><button class="btn go" id="bDeal">Deal</button></div>
+      <div id="insRow" hidden><button class="btn" id="iNo">No insurance</button><button class="btn go" id="iYes">Insurance</button></div>
+      <div id="acts" hidden><button class="btn go" id="aHit">Hit</button><button class="btn cy" id="aStand">Stand</button><button class="btn" id="aDouble">Double</button><button class="btn" id="aSplit">Split</button><button class="btn red" id="aSurr">Surrender</button></div>
+      <div id="oneRow" hidden><button class="btn go" id="aOne">Take a seat</button></div>
+    </div>
+  </div>
+  <div id="menu" class="ui">
+    <div class="kicker">RARIBLE ORIGINALS</div>
+    <h1 class="logo">DROID<span>BLACKJACK</span></h1>
+    <p class="tag">Casino blackjack at a table built for droids. Five seats against the dealer, with every move a real table has: hit, stand, double down, split, insurance and surrender.</p>
+    <div class="menuBtns">
+      <button class="btn go" id="bSolo">Play vs dealer ▸<small id="soloSub" hidden>Win a round, earn 50 Discord points</small></button>
+      <button class="btn cy" id="bOnline">Play online ▸</button>
+      <button class="btn" id="bHow">How to play</button>
+    </div>
+    <div><span class="badge">BLACKJACK PAYS 3 TO 2 · 5 SEATS</span></div>
+  </div>
+  <div id="online" class="ui" hidden><div class="card">
+    <h2>Play online</h2>
+    <p>Open a table and send the invite link, or join a friend's table with its code.</p>
+    <div class="seg" role="group" aria-label="What the table is played for"><button id="mChips" class="on">Play with chips</button><button id="mPoints">Discord points</button></div>
+    <p id="oNote" class="note"></p>
+    <label id="oBotsRow"><input type="checkbox" id="oBots" checked> Seat a couple of droids at the table</label>
+    <div class="row"><button class="btn go" id="oCreate">Open a table</button></div>
+    <div class="row"><input type="text" id="oCode" maxlength="8" placeholder="CODE" aria-label="Table code"><button class="btn cy" id="oJoin">Join</button></div>
+    <div id="oList" hidden><h3>Open tables</h3><div id="oRows" aria-live="polite"></div></div>
+    <div class="row"><button class="btn" id="oBack">Back</button></div>
+    <p id="oMsg" style="margin-top:10px;color:var(--volt)"></p>
+  </div></div>
+  <div id="how" class="ui" hidden><div class="card">
+    <h2>How to play</h2>
+    <ul>
+      <li>Get closer to <b>21</b> than the dealer without going over. Number cards count their number, face cards 10, an ace 1 or 11.</li>
+      <li>Place a bet (<b>10 to 500</b>), then everyone gets two cards. The dealer shows one card.</li>
+      <li><b>Hit</b> takes a card, <b>stand</b> keeps your total. Over 21 is a bust and loses at once.</li>
+      <li><b>Double</b>: double your bet for exactly one more card. <b>Split</b>: two cards of the same value become two hands, each with its own bet (up to four hands; split aces get one card each).</li>
+      <li><b>Insurance</b>: when the dealer shows an ace, half your bet pays 2 to 1 if the dealer has blackjack. <b>Surrender</b>: give up your first two cards and keep half your bet.</li>
+      <li>An ace with a ten-value card on your first two cards is <b>blackjack</b> and pays 3 to 2. The dealer draws to 16 and stands on every 17.</li>
+      <li>You have <b>20 seconds</b> for each decision. The ring round your bet counts down.</li>
+      <li><b>Play vs dealer</b> and chips tables use free play chips. On Rarible Droid, every round you win against the dealer pays 50 Discord points.</li>
+      <li><b>Discord points</b> tables cost 10,000 points to sit. Your chips turn back into points when you leave. Winnings count toward the daily limit of 20,000 points from games.</li>
+    </ul>
+    <div class="row"><button class="btn go" id="hBack">Got it</button></div>
+  </div></div>
+  <div id="toast"></div>
+  <div id="load">LOADING THE TABLE</div>
+</div>
+<!--SCRIPT-->

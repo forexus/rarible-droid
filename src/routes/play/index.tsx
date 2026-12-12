@@ -61,7 +61,7 @@ const originals = [
 
 const casino = [
   { href: "/play/poker", title: "Poker", copy: "No-limit hold'em in 3D. Beat the droids for 200 points a hand, or open a table for friends.", ...promo("poker") },
-  { href: "/play/blackjack", title: "Blackjack", copy: "Same eight-seat felt. Blackjack pays 3 to 2.", ...promo("blackjack") },
+  { href: "/play/blackjack", title: "Blackjack", copy: "Casino blackjack in 3D. Beat the dealer for 50 points a round, or open a table for friends.", ...promo("blackjack") },
   { href: "/play/roulette", title: "Roulette", copy: "European wheel. The ball stops on the number. Yellow is red.", ...promo("roulette") },
   { href: "/play/slots", title: "Rarible Slots", copy: "Three reels. Middle line pays. Hold a reel after a miss.", ...promo("rarible-slots") },
   { href: "/play/tictactoe", title: "Tic-Tac-Toe", copy: "Poker on a 3×3 grid. Two hole cards, best line wins.", ...promo("tic-tac-toe") },

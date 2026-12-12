@@ -427,7 +427,7 @@ class Droid(discord.Client):
         if self._reward_task is None:
             self._reward_task = asyncio.create_task(reward_loop())
         if rooms is not None and self._room_task is None:
-            rooms.configure(award, poker_hand_reward, casino_award)
+            rooms.configure(award, poker_hand_reward, casino_award, blackjack_hand_reward, games_limit_left)
             self._room_task = asyncio.create_task(room_loop())
         if self._audience_task is None:
             self._audience_task = asyncio.create_task(resume_audience_draws())
@@ -3301,7 +3301,7 @@ def _ledger_day(discord_id: str, now: float) -> tuple[list[tuple[float, int]], l
             casino.append((at, int(r.get("delta") or 0)))
         elif r.get("kind") == "earn":
             game = (_stake_reason(reason) or (reason, False))[0]
-            if game in RUN_RATES or reason == POKER_HAND_REASON:
+            if game in RUN_RATES or reason in HAND_REASONS:
                 arcade.append((at, int(r.get("delta") or 0)))
     return arcade, casino
 
@@ -3313,21 +3313,39 @@ def _ledger_day_earns(discord_id: str, now: float) -> list[tuple[float, int]]:
 
 POKER_HAND_POINTS = 200
 POKER_HAND_REASON = "Poker hand win"
+BLACKJACK_HAND_POINTS = 50
+BLACKJACK_HAND_REASON = "Blackjack hand win"
+HAND_REASONS = {POKER_HAND_REASON, BLACKJACK_HAND_REASON}
 
 
 def poker_hand_reward(discord_id: str) -> int:
     """Pays the reward for a hand won against the droids, inside the same daily limit as the timed
-    games. Returns what was paid (0 at the limit). The amount is counted before it is paid, so two
-    wins landing together cannot both slip under the limit."""
+    games. Returns what was paid (0 at the limit)."""
+    return hand_reward(discord_id, POKER_HAND_POINTS, POKER_HAND_REASON)
+
+
+def blackjack_hand_reward(discord_id: str) -> int:
+    """Pays the reward for a round won against the dealer at a solo blackjack table."""
+    return hand_reward(discord_id, BLACKJACK_HAND_POINTS, BLACKJACK_HAND_REASON)
+
+
+def games_limit_left(discord_id: str) -> int:
+    """How many more points the member can gain from games in this 24-hour window."""
+    return max(0, DAILY_GAME_CAP - day_game_points(discord_id, time.time()))
+
+
+def hand_reward(discord_id: str, points: int, reason: str) -> int:
+    """The amount is counted before it is paid, so two wins landing together cannot both slip
+    under the limit."""
     now = time.time()
     left = max(0, DAILY_GAME_CAP - day_game_points(discord_id, now))
-    pay = min(POKER_HAND_POINTS, left)
+    pay = min(points, left)
     if pay <= 0:
         return 0
     entry = (now, pay)
     _day_earns.setdefault(discord_id, []).append(entry)
     try:
-        award(discord_id, pay, POKER_HAND_REASON, "earn")
+        award(discord_id, pay, reason, "earn")
     except Exception:
         try:
             _day_earns[discord_id].remove(entry)
@@ -3356,16 +3374,17 @@ def day_game_points(discord_id: str, now: float) -> int:
     return sum(delta for _at, delta in rows) + max(0, sum(delta for _at, delta in casino))
 
 
-def casino_award(discord_id: str, delta: int, reason: str, kind: str) -> int:
+def casino_award(discord_id: str, delta: int, reason: str, kind: str, settle: bool = False) -> int:
     """award() for the casino tables, inside the daily limit. Returns what was actually paid.
-    A bet is refused once the member is at the limit; a win pays only up to the limit."""
+    A bet is refused once the member is at the limit; a win pays only up to the limit.
+    settle=True books a loss that has already happened (a blackjack visit), which is never refused."""
     if reason not in CASINO_REASONS:
         award(discord_id, delta, reason, kind)
         return delta
     now = time.time()
     rows, casino = _day_rows(discord_id, now)
     arcade, net = sum(d for _a, d in rows), sum(d for _a, d in casino)
-    if kind == "spend" and arcade + max(0, net) >= DAILY_GAME_CAP:
+    if kind == "spend" and not settle and arcade + max(0, net) >= DAILY_GAME_CAP:
         raise DailyLimitReached(f"You've reached today's limit of {DAILY_GAME_CAP:,} points from games. The tables open again for you within 24 hours.")
     if reason in CASINO_WINS and delta > 0:
         delta = max(0, min(delta, DAILY_GAME_CAP - arcade - net))
@@ -3762,7 +3781,7 @@ async def http_room(request: web.Request) -> web.Response:
     if rooms is None:
         return web.json_response({"ok": False, "error": "Tables run on the website."}, status=404)
     if rooms.SETTLE is None:
-        rooms.configure(award, poker_hand_reward, casino_award)
+        rooms.configure(award, poker_hand_reward, casino_award, blackjack_hand_reward, games_limit_left)
     try:
         view = rooms.act(game, discord_id, await asyncio.to_thread(known_name, discord_id), action, body)
     except Exception as exc:
@@ -5325,7 +5344,7 @@ async def start_http() -> None:
 
 
 async def stop_cleanly() -> None:
-    # Cancel poker hands in play and pay every points table out; whatever could not be paid stays
+    # Cancel poker and blackjack hands in play and pay every points table out; whatever could not be paid stays
     # in open_stakes and is refunded at the next start.
     if rooms is not None:
         for table in list(rooms.TABLES.values()):
@@ -5333,6 +5352,11 @@ async def stop_cleanly() -> None:
                 table.close()   # on the loop, so no hand can move while it is being paid out
             except Exception as exc:
                 print(f"poker close: {exc}")
+        for table in list(rooms.BJ_TABLES.values()):
+            try:
+                table.close()
+            except Exception as exc:
+                print(f"blackjack close: {exc}")
     await flush_stakes()
     try:
         await client.close()
