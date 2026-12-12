@@ -18,15 +18,12 @@ const chains: { id: NftChain; label: string }[] = [
   { id: "solana", label: "Solana" },
 ];
 const games: Record<string, string> = {
-  "hex-match": "Hex & Match",
   klondike: "Solitaire",
   freecell: "FreeCell",
   tripeaks: "TriPeaks Solitaire",
   snakes: "R-Snakes",
   "bust-a-bot": "Bust-A-Bot",
   orbit: "Orbit Rush",
-  "mint-rush": "Mint Rush+",
-  "r-hunt": "R-Hunt",
   slots: "Rarible Slots",
   roulette: "Roulette",
   "r-pool": "R-Pool",
@@ -133,7 +130,7 @@ function RolesPage() {
       </div>
       <Panel className="space-y-3">
         <h2 className="font-wordmark text-2xl">New role</h2>
-        <Button variant="ghost" onClick={() => setDraft({ ...blank(), name: "Halloween", group: "gaming", blurb: "Played Hex & Match during Halloween.", rule: { type: "game_played", game: "hex-match", min: 1 } })}>Halloween game role preset</Button>
+        <Button variant="ghost" onClick={() => setDraft({ ...blank(), name: "Halloween", group: "gaming", blurb: "Played Solitaire during Halloween.", rule: { type: "game_played", game: "klondike", min: 1 } })}>Halloween game role preset</Button>
         <p className="text-sm text-mute">NFT and gacha rules are checked against the wallets saved at onboarding. Points are awarded once, by the bot.</p>
         <Field label="Name" value={draft.name} onChange={(e) => setDraft({ ...draft, name: e.target.value })} />
         <label className="block text-sm">
@@ -290,7 +287,7 @@ function RuleEditor({ rule, onChange }: { rule: RoleRule; onChange: (rule: RoleR
         value={rule.type}
         onChange={(e) => {
           const type = e.target.value;
-          if (type === "game_played") onChange({ type: "game_played", game: "hex-match", min: 1 });
+          if (type === "game_played") onChange({ type: "game_played", game: "klondike", min: 1 });
           if (type === "manual") onChange({ type: "manual" });
           if (type === "min_points") onChange({ type: "min_points", min: 100 });
           if (type === "allowlist") onChange({ type: "allowlist", addresses: [] });
@@ -309,10 +306,10 @@ function RuleEditor({ rule, onChange }: { rule: RoleRule; onChange: (rule: RoleR
       </select>
       {rule.type === "game_played" ? (<>
         <label className="block text-sm"><span className="mb-1 block text-mute">Game</span><select className="min-h-11 w-full rounded-lg border border-line bg-ink px-3" value={rule.game} onChange={(e) => onChange({ ...rule, game: e.target.value })}>
-          {[["hex-match","Hex & Match"],["klondike","Solitaire"],["freecell","FreeCell"],["tripeaks","TriPeaks Solitaire"],["snakes","R-Snakes"],["bust-a-bot","Bust-A-Bot"],["orbit","Orbit Rush"],["mint-rush","Mint Rush+"],["r-hunt","R-Hunt"],["slots","Rarible Slots"],["roulette","Roulette"],["r-pool","R-Pool"],["r-snooker","R-Snooker"],["solvable","Solvable"]].map(([id,label]) => <option value={id} key={id}>{label}</option>)}
+          {[["klondike","Solitaire"],["freecell","FreeCell"],["tripeaks","TriPeaks Solitaire"],["snakes","R-Snakes"],["bust-a-bot","Bust-A-Bot"],["orbit","Orbit Rush"],["slots","Rarible Slots"],["roulette","Roulette"],["r-pool","R-Pool"],["r-snooker","R-Snooker"],["solvable","Solvable"]].map(([id,label]) => <option value={id} key={id}>{label}</option>)}
         </select></label>
         <Field label="Minimum recorded plays" type="number" min={1} max={10000} value={rule.min} onChange={(e) => onChange({ ...rule, min: Math.max(1, Math.min(10000, Number(e.target.value) || 1)) })} />
-        <p className="text-xs text-mute">Hex & Match counts the first valid swap on each attempt, not opening the page. Other games use their recorded game rewards or wagers. Enter the existing Discord role ID above. The bot needs Manage Roles and a higher role position.</p>
+        <p className="text-xs text-mute">Games count their recorded game rewards or wagers, not opening the page. Enter the existing Discord role ID above. The bot needs Manage Roles and a higher role position.</p>
       </>) : null}
       {rule.type === "min_points" ? (
         <Field label="Minimum points" type="number" value={rule.min} onChange={(e) => onChange({ type: "min_points", min: Number(e.target.value) })} />

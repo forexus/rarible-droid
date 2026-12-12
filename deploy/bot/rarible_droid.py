@@ -1677,15 +1677,11 @@ async def member_is_staff(discord_id: str) -> bool:
 
 
 
-GAME_ROLE_IDS = {'hex-match','klondike','freecell','tripeaks','snakes','bust-a-bot','orbit','mint-rush','r-hunt','slots','roulette','r-stack','r-ari','rariman','volt-dodge','the-abyss','r-pool','r-snooker','solvable'}
-GAME_ROLE_REASONS = {'klondike':'Klondike','freecell':'FreeCell','tripeaks':'TriPeaks','snakes':'R-Snakes','bust-a-bot':'Bust','orbit':'Orbit','mint-rush':'Mint Rush','r-hunt':'R-Hunt','slots':'Slots','roulette':'Roulette','r-stack':'R-Stack','r-ari':'R-Ari','rariman':'Rariman','volt-dodge':'Volt Dodge','the-abyss':'The Abyss','r-pool':'R-Pool','r-snooker':'R-Snooker','solvable':'Solvable'}
+GAME_ROLE_IDS = {'klondike','freecell','tripeaks','snakes','bust-a-bot','orbit','slots','roulette','r-stack','r-ari','rariman','r-pool','r-snooker','solvable'}
+GAME_ROLE_REASONS = {'klondike':'Klondike','freecell':'FreeCell','tripeaks':'TriPeaks','snakes':'R-Snakes','bust-a-bot':'Bust','orbit':'Orbit','slots':'Slots','roulette':'Roulette','r-stack':'R-Stack','r-ari':'R-Ari','rariman':'Rariman','r-pool':'R-Pool','r-snooker':'R-Snooker','solvable':'Solvable'}
 
 def game_play_count(discord_id: str, game_id: str) -> int:
     db = supabase()
-    if game_id == 'hex-match':
-        if db is None: return 0
-        import hex_http
-        return hex_http.saved_plays(db, discord_id)
     needle = GAME_ROLE_REASONS.get(game_id)
     if not needle: return 0
     kind = 'spend' if game_id in {'slots','roulette'} else 'earn'
@@ -3188,8 +3184,6 @@ _refill_at: dict[str, float] = {}
 _STAKE_GAMES = {
     "Bust-A-Bot": 600,
     "R-Snakes": 80,
-    "Mint Rush+": 80,
-    "R-Hunt": 80,
     "Orbit Rush": 500,
 }
 _EXACT_EARNS = {
@@ -3202,8 +3196,6 @@ _EXACT_EARNS = {
 _CLAIM_MAX = {
     "R-Stack": 400,
     "Rariman": 20,
-    "Volt Dodge": 20,
-    "The Abyss": 20,
     "Dump Guys": 100,  # an online win pays 1000, sent as ten claims of 100
     "R-Ari": 1000,
     "R-Snooker": 200,
@@ -3213,10 +3205,10 @@ _CLAIM_MAX = {
 # Points per second of play each game can really pay, set well above top play.
 # A run can never pay faster than this, so a faked score takes as long as a real one.
 RUN_RATES = {
-    "R-Stack": 4, "Rariman": 4, "Volt Dodge": 4, "The Abyss": 4, "R-Ari": 4,
+    "R-Stack": 4, "Rariman": 4, "R-Ari": 4,
     "Dump Guys": 4, "Pinball": 6, "R-Pool": 2, "R-Snooker": 3, "Solvable": 2,
     "Klondike clear": 1, "FreeCell clear": 1.5, "TriPeaks clear": 2,
-    "Bust-A-Bot": 6, "Orbit Rush": 6, "R-Snakes": 2, "Mint Rush+": 2, "R-Hunt": 2,
+    "Bust-A-Bot": 6, "Orbit Rush": 6, "R-Snakes": 2,
 }
 RUN_GRACE = 90  # seconds a queued claim may still settle against the run you just left
 # Unclaimed allowance stops growing after this long. A real run claims as it ends, so this only
@@ -5202,8 +5194,6 @@ async def start_http() -> None:
     app.router.add_post("/v1/ip-log", http_ip_log)
     app.router.add_post("/v1/bans/lift", http_ban_lift)
     app.router.add_post("/v1/bans/set", http_ban_set)
-    import hex_http
-    hex_http.register(app, signature_ok, profile_row, supabase, grant_game_roles, award)
     import house_games
     house_games.register(app, signature_ok, award, profile_row, check_recorded_game_roles)
     import daily_fortune_http
