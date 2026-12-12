@@ -253,11 +253,11 @@ export class Scene3D {
     const cardNode = node('Card');
     this.atlasCanvas = cardAtlas(); this.backCanvas = cardBack();
     this.atlas = tex(this.atlasCanvas, r.capabilities.getMaxAnisotropy());
-    this.backMat = new THREE.MeshStandardMaterial({ map: tex(this.backCanvas, r.capabilities.getMaxAnisotropy()), roughness: 0.45 });
-    this.edgeMat = new THREE.MeshStandardMaterial({ color: 0xe8e8e8, roughness: 0.6 });
+    this.backMat = new THREE.MeshStandardMaterial({ map: tex(this.backCanvas, r.capabilities.getMaxAnisotropy()), roughness: 0.6, color: 0xb0b0b0, envMapIntensity: 0.05 });
+    this.edgeMat = new THREE.MeshStandardMaterial({ color: 0x8c8c8c, roughness: 0.6 });
     this.cardGeo = { front: byMat(cardNode, 'CardFront').geometry, back: byMat(cardNode, 'CardBack').geometry, edge: byMat(cardNode, 'CardEdge').geometry };
-    this.glowGeo = new THREE.PlaneGeometry(0.108, 0.146).rotateX(-Math.PI / 2);
-    this.glowMat = new THREE.MeshBasicMaterial({ color: 0xfbf000, transparent: true, opacity: 0.0, blending: THREE.AdditiveBlending, depthWrite: false });
+    this.glowGeo = new THREE.PlaneGeometry(0.102, 0.138).rotateX(-Math.PI / 2);
+    this.glowMat = new THREE.MeshBasicMaterial({ color: 0xfbf000, transparent: true, opacity: 0.0, depthWrite: false });
 
     // dealer button
     const btn = this.button = prep(node('Button')); byMat(btn, 'ButtonTop').material.map = tex(buttonCanvas()); btn.visible = false; sc.add(btn);
@@ -365,7 +365,7 @@ export class Scene3D {
   // ---------- cards ----------
   makeCard() {
     const g = new THREE.Group();
-    const fm = new THREE.MeshStandardMaterial({ map: this.atlas.clone(), roughness: 0.5, envMapIntensity: 0.1 }); fm.map.repeat.set(1 / 13, 1 / 4);
+    const fm = new THREE.MeshStandardMaterial({ map: this.atlas.clone(), roughness: 0.6, envMapIntensity: 0.05, color: 0x9e9e9e }); fm.map.repeat.set(1 / 13, 1 / 4);
     const f = new THREE.Mesh(this.cardGeo.front, fm), b = new THREE.Mesh(this.cardGeo.back, this.backMat), e = new THREE.Mesh(this.cardGeo.edge, this.edgeMat);
     const glow = new THREE.Mesh(this.glowGeo, this.glowMat.clone()); glow.position.y = -0.0006; glow.renderOrder = 2;
     for (const m of [f, b, e]) { m.castShadow = true; m.receiveShadow = true; }
@@ -419,7 +419,7 @@ export class Scene3D {
       if (isNew) { c = this.makeCard(); this.cards.set(key, c); c.g.position.copy(this.deckPos()); c.g.quaternion.copy(this.cardQuat(this.me.n, false)); c.g.visible = false; }
       if (w.card >= 0) this.face(c, w.card);
       const sig = [w.card, w.pos.x.toFixed(3), w.pos.y.toFixed(3), w.pos.z.toFixed(3), w.scale, w.glow].join();
-      c.fm.color.setScalar(w.dim ? 0.42 : 1); c.wantGlow = w.glow ? 1 : 0;
+      c.fm.color.setScalar(w.dim ? 0.3 : 0.62); c.wantGlow = w.glow ? 1 : 0;
       if (this.sig.get(key) === sig) continue;
       const flipped = !isNew && c.shownCard !== w.card && w.card >= 0; c.shownCard = w.card;
       this.sig.set(key, sig);
@@ -511,7 +511,7 @@ export class Scene3D {
     // turn timer + the light on whoever must act
     const act = this.active >= 0 && this.pub && this.pub.seats[this.active];
     this.ring.visible = this.ringBg.visible = !!act;
-    this.actLight.intensity += ((act ? 9 : 0) - this.actLight.intensity) * Math.min(1, dt * 6);
+    this.actLight.intensity += ((act ? 3.5 : 0) - this.actLight.intensity) * Math.min(1, dt * 6);
     if (act) {
       const p = this.at(this.active, this.active === this.mySeat ? 0.45 : 0.4, FELT_Y + 0.0015);
       this.ring.position.copy(p); this.ringBg.position.copy(p); this.actLight.target.position.lerp(this.at(this.active, 0.75, 0.8), Math.min(1, dt * 7));
@@ -531,7 +531,7 @@ export class Scene3D {
       s.mats.Eye.emissiveIntensity = (1 - s.droop * 0.85) * (this.active === i ? 5 + Math.sin(t * 6) * 2 : 4);
       s.mats.SeatGlow.emissiveIntensity = this.active === i ? 4 + Math.sin(t * 6) * 2 : s.winner ? 6 : 1.6 * (1 - s.droop * 0.7);
     }
-    for (const c of this.cards.values()) { const o = c.glow.material; o.opacity += ((c.wantGlow ? 0.55 + Math.sin(t * 5) * 0.2 : 0) - o.opacity) * Math.min(1, dt * 5); c.glow.visible = o.opacity > 0.01; }
+    for (const c of this.cards.values()) { const o = c.glow.material; o.opacity += ((c.wantGlow ? 0.85 + Math.sin(t * 5) * 0.15 : 0) - o.opacity) * Math.min(1, dt * 5); c.glow.visible = o.opacity > 0.01; }
     // flying chips
     for (const f of this.flyers) {
       if (f.t >= 1) continue; f.t += dt / 0.42; if (f.t < 0) continue;
@@ -553,7 +553,7 @@ export class Scene3D {
     const pulse = 0.85 + Math.sin(t * 1.4) * 0.15; for (const m of this.leds) if (m.name !== 'SeatGlow') m.emissiveIntensity = (m.name === 'LampGlow' ? 3 : 2.2) * pulse;
     // slow device: step the picture quality down until the game runs smoothly
     this.fpsT = (this.fpsT || 0) + dt; this.fpsN = (this.fpsN || 0) + 1;
-    if (this.fpsT > 2.5) { const fps = this.fpsN / this.fpsT; this.fpsT = this.fpsN = 0; if (fps < 26 && this.quality > 0 && !this.realSlow) this.setQuality(this.quality - 1); }
+    if (this.fpsT > 2.5) { const fps = this.fpsN / this.fpsT; this.fpsT = this.fpsN = 0; if (fps < 26 && this.quality > 0 && !/[?&]hq/.test(location.search)) this.setQuality(this.quality - 1); }
     if (this.quality > 0) this.composer.render(); else this.renderer.render(this.scene, this.camera);
   }
 }
