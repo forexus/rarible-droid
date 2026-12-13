@@ -1,0 +1,82 @@
+<meta name="theme-color" content="#060a1c"><meta name="description" content="Orbit Rush: break the rocks, grab the weapons, beat five bosses. Thirty waves in five zones, for Rarible Droid.">
+<title>Orbit Rush / Rarible Droid</title><!--ICON-->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Inter:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="../dump-guys/platform-controls.css?v=2">
+<style>
+/*STYLE*/
+</style>
+<div id="app">
+  <canvas id="scene" tabindex="0" aria-label="Orbit Rush. Left and right arrows turn the ship, up thrusts, down brakes, Space fires, B sets off a bomb. P pauses."></canvas>
+  <div id="vignette" class="ui"></div><div id="flash" class="ui"></div>
+  <div id="pops"></div>
+
+  <div id="loading" class="ui"><div><div class="bean"></div><h1 class="logo"><span class="l1">ORBIT</span><span class="l2">RUSH</span></h1><p id="loadMsg">Charging the guns</p></div></div>
+
+  <div id="menu" class="ui" hidden><div class="slab">
+    <div class="eyebrow">Thirty waves · five zones · five bosses</div>
+    <h1 class="logo"><span class="l1">ORBIT</span><span class="l2">RUSH</span></h1>
+    <p class="tagline">Break the rocks before they break you. Grab weapons from the crystals, chain kills for a multiplier, and bring down the boss at the end of every zone.</p>
+    <div class="menuBtns">
+      <button class="btn primary" id="bPlay">Launch ▸</button>
+      <button class="btn alt" id="bHow">How to play</button>
+      <button class="btn alt" id="bSettings">Settings</button>
+    </div>
+    <div class="stats"><div><b id="sBest">0</b>BEST SCORE</div><div><b id="sSector">–</b>BEST WAVE</div><div><b id="sRuns">0</b>RUNS</div></div>
+    <div class="droid">A <i>Rarible Droid</i> floor game</div>
+  </div></div>
+
+  <div id="how" class="ui" hidden><div class="panel" role="dialog" aria-label="How to play">
+    <button class="btn small alt close" data-close>Got it</button>
+    <h2>How to play</h2>
+    <div class="keys">
+      <span><kbd>←</kbd> <kbd>→</kbd> / <kbd>A</kbd> <kbd>D</kbd></span><span>Turn the ship</span>
+      <span><kbd>↑</kbd> / <kbd>W</kbd></span><span>Thrust. The field wraps round: fly off one edge, come back on the other</span>
+      <span><kbd>↓</kbd> / <kbd>S</kbd></span><span>Brake</span>
+      <span><kbd>Space</kbd></span><span>Fire. Hold it down</span>
+      <span><kbd>B</kbd> / <kbd>Shift</kbd></span><span>Bomb: hits everything on the field and wipes enemy fire</span>
+      <span><kbd>P</kbd> / <kbd>Esc</kbd></span><span>Pause</span>
+    </div>
+    <p style="margin-top:10px">On a phone: use the bar, or hold a finger on the field and the ship flies to it. The guns fire by themselves (you can turn that off in Settings). With a mouse, hold the button down to fly to the pointer and fire.</p>
+    <h3>WEAPONS</h3>
+    <p>Rocks with <b>gold crystals</b> and enemy ships drop pickups. <b>TWIN</b> two fast bolts · <b>SPREAD</b> a fan · <b>LANCE</b> goes through everything · <b>BURST</b> shells that explode · <b>SEEKER</b> homing missiles · <b>ARC</b> chain lightning · <b>NOVA</b> a ring of fire round the ship. A weapon lasts 16 seconds; picking up the <b>same one again</b> makes it stronger, up to three times. There are also <b>shields</b>, <b>bombs</b> and <b>extra lives</b>.</p>
+    <h3>THE RUN</h3>
+    <p>Clear the rocks to end a wave. Saucers, hunters, mines and comets join in as you go. Every <b>sixth wave is a boss</b>, and the next zone starts after it. Three lives; the run is over when they are gone, or when wave 30 is clear.</p>
+    <h3>SCORE</h3>
+    <p>Small rocks pay more than big ones. Kills in quick succession build a <b>multiplier up to ×8</b>; it drops after three quiet seconds or when you are hit.</p>
+  </div></div>
+
+  <div id="settings" class="ui" hidden><div class="panel" role="dialog" aria-label="Settings">
+    <button class="btn small alt close" data-close>Done</button>
+    <h2>Settings</h2>
+    <h3>SOUND</h3><div class="row"><button class="chip on" id="oSound">Effects</button><button class="chip on" id="oMusic">Music</button></div>
+    <h3>PICTURE</h3><div class="row"><button class="chip on" id="oFx">Glow, shake and flashes</button></div>
+    <h3>GUNS</h3><div class="row"><button class="chip" id="oAuto">Fire by themselves</button></div>
+  </div></div>
+
+  <div id="hud" class="ui" hidden>
+    <div class="tl"><span class="tag" id="hZone">ZONE 1</span><div class="roundName" id="hName">WAVE 1</div><div id="bossBar" hidden><div id="bossFill"></div></div></div>
+    <div class="tr"><div class="counter"><b id="hMult">×1</b><span>COMBO</span></div><div class="counter"><b id="hScore">0</b><span>SCORE</span></div><button class="iconbtn" id="bPause" aria-label="Pause" title="Pause (P)">❚❚</button></div>
+    <div class="bl"><div class="pw life" id="hLives"><i>▲▲▲</i>SHIPS</div><div class="pw cy" id="hBombs"><i>●</i>BOMBS</div><div class="pw gun" id="hGun"><i id="hGunName">BOLT</i><div id="hGunBar"><div id="hGunFill"></div></div></div></div>
+    <div class="br"><div class="meter" id="hMeter"><div class="f" id="hMeterF"></div><span id="hMeterT">WAVE 1 / 30</span></div></div>
+  </div>
+  <div id="toast" role="status"></div>
+  <div id="card" class="ui" hidden></div><div id="count" class="ui" hidden></div>
+  <div id="banner" class="ui" hidden></div>
+
+  <div id="results" class="ui" hidden><div class="panel">
+    <div class="resHead"><h2 id="rTitle">Hull lost</h2><span class="tag" id="rSub"></span></div>
+    <p id="rCopy"></p>
+    <div class="rgrid" id="rGrid"></div>
+    <div class="actions"><button class="btn primary" id="bAgain">Launch again ▸</button><button class="btn alt" id="bMenu">Menu</button></div>
+  </div></div>
+
+  <div id="pause" class="ui" hidden><div class="panel">
+    <h2>Paused</h2><p id="pCopy">The field is on hold. Take your time.</p>
+    <div class="actions"><button class="btn primary" id="bResume">Resume</button><button class="btn alt" id="bPSettings">Settings</button><button class="btn pink" id="bQuit">End run</button></div>
+  </div></div>
+</div>
+<div id="bbTouch" class="dg-platform-controls dg-docked" role="group" aria-label="Orbit Rush touch controls" hidden>
+  <div class="bb-pad"><button id="tLeft" aria-label="Turn left (hold)"><b>↶</b>LEFT</button><button id="tRight" aria-label="Turn right (hold)"><b>↷</b>RIGHT</button></div>
+  <div class="dg-actions bb-actions"><button class="dg-dive" id="tBomb" aria-label="Bomb"><span>BOMB</span></button><button id="tFire" aria-label="Fire (hold)"><span>FIRE</span></button><button class="dg-jump" id="tThrust" aria-label="Thrust (hold)"><span>THRUST</span></button></div>
+</div>
+<!--SCRIPT-->

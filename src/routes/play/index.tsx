@@ -109,7 +109,14 @@ const arcade = [
     video: "/games/bust-a-bot/assets/bust-a-bot-promo.mp4?v=3d-1",
     webm: "/games/bust-a-bot/assets/bust-a-bot-promo.webm?v=3d-1",
   },
-  { href: "/play/orbit", title: "Orbit Rush", copy: "Spin the ship, break the rocks, grab weapons. 10 points a run.", ...promo("orbit-rush") },
+  {
+    href: "/play/orbit",
+    title: "Orbit Rush",
+    copy: "Asteroids in 3D. Break the rocks, grab eight weapons, chain lightning, bombs and five bosses. Thirty waves, three ships. 10 points a run, 1 point for every 1,000 score.",
+    poster: "/games/orbit-rush/assets/game-card.jpg?v=3d-1",
+    video: "/games/orbit-rush/assets/Orbit-Rush-promo.mp4?v=3d-1",
+    webm: "/games/orbit-rush/assets/Orbit-Rush-promo.webm?v=3d-1",
+  },
 ] as const;
 
 const relax = [

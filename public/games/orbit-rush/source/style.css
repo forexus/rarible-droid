@@ -1,0 +1,12 @@
+/* ---------- Orbit Rush (on top of the Bust-A-Bot styles) ---------- */
+#scene { touch-action: none; }
+.pw.gun { min-width: 104px; } .pw.gun i { color: var(--yellow); text-shadow: 0 0 10px rgba(251, 240, 0, .7); letter-spacing: .12em; font-style: normal; }
+#hGunBar { width: 100%; height: 5px; margin-top: 4px; border-radius: 3px; background: rgba(255, 255, 255, .12); overflow: hidden; } #hGunFill { height: 100%; width: 0; background: var(--yellow); box-shadow: 0 0 8px var(--yellow); }
+#bossBar { margin-top: 8px; width: min(46vw, 420px); height: 12px; border: 1px solid #ff5a6e; border-radius: 7px; background: rgba(6, 10, 28, .6); overflow: hidden; }
+#bossFill { height: 100%; width: 100%; background: linear-gradient(90deg, #ff3355, #ff8a1f); box-shadow: 0 0 14px #ff3355; transition: width .15s; }
+#hMult.hot { color: var(--yellow); text-shadow: 0 0 12px var(--yellow); }
+.bb-actions .dg-jump { grid-column: 1 / span 2; }
+@media (max-width: 720px) { .pw.gun { min-width: 84px; } #bossBar { width: 58vw; } }
+#hLives { border-color: rgba(251, 240, 0, .55); } #hLives i { color: var(--yellow); text-shadow: 0 0 10px rgba(251, 240, 0, .7); }
+.pw.gun { min-width: 118px; } .pw.gun i { font-size: 13px; white-space: nowrap; }
+#hLives { color: var(--yellow); }
