@@ -15,7 +15,7 @@ const CAP = 600;
 const GAME = "rarible-droid-bust-a-bot";
 const HOST = "rarible-droid-host";
 // The number changes with every release of the game, so browsers never keep showing an old copy.
-const GAME_SRC = "/games/bust-a-bot/index.html?embed=1&v=3d-1";
+const GAME_SRC = "/games/bust-a-bot/index.html?embed=1&v=3d-2";
 
 type BustState = { score: number; status: string; level: number };
 type RunStatus = { mode: "menu" | "run" | "pause" | "over"; playing: boolean; power: string; charges: number };

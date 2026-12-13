@@ -15,7 +15,7 @@ const CAP = 80;
 const GAME = "rarible-droid-r-snakes";
 const HOST = "rarible-droid-host";
 // The number changes with every release of the game, so browsers never keep showing an old copy.
-const GAME_SRC = "/games/r-snakes/index.html?embed=1&v=2.1.0";
+const GAME_SRC = "/games/r-snakes/index.html?embed=1&v=2.1.1";
 
 type SnakeState = { score: number; status: string; level: number };
 type RunStatus = { mode: "menu" | "run" | "pause" | "over"; playing: boolean };
