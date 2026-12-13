@@ -12,6 +12,8 @@ import { connectWallet, discoverWallets, hasWalletProvider, WALLETS } from "@/li
 import { isMobileBrowser, walletBrowseLink, walletIcon, walletTarget } from "@/lib/wallet-mobile";
 import { useWalletHandoff } from "@/lib/wallet-handoff";
 
+const WELCOME_POINTS = 100; // paid once by the bot when setup is finished (WELCOME_POINTS in rarible_droid.py)
+
 export const Route = createFileRoute("/onboarding")({
   validateSearch: (search: Record<string, unknown>): { wallet?: string } => ({ wallet: typeof search.wallet === "string" ? search.wallet : undefined }),
   component: OnboardPage,
@@ -176,6 +178,7 @@ function OnboardPage() {
         if (saved.error) toast(saved.error);
         else {
           if (saved.warning) toast(saved.warning);
+          if (saved.welcome > 0) toast(`Welcome! +${saved.welcome} Discord Points to start playing.`);
           void pullAccount();
         }
       });
@@ -269,7 +272,7 @@ function OnboardPage() {
       {step === 2 ? (
         <div className="mt-6 max-w-lg space-y-4">
           <p className="text-sm text-mute">
-            A Discord role is a membership tag from the Rarible server, or from NFTs in the wallet you saved. It can unlock a raffle. It does not change your points. The bot checks the staff role, holdings, and rare gacha pulls.
+            A Discord role is a membership tag from the Rarible server, or from NFTs in the wallet you saved. It can unlock raffles, and some roles pay Discord Points once, the first time you get them. The bot checks the staff role, holdings, and rare gacha pulls.
           </p>
           <Panel className="space-y-3">
             <div>
@@ -303,7 +306,7 @@ function OnboardPage() {
                       ))}
                     </ul>
                   ) : (
-                    <p className="text-sm text-mute">No Discord role matched this wallet yet. You can still play. A role can unlock a raffle. It does not change your points.</p>
+                    <p className="text-sm text-mute">No Discord role matched this wallet yet. You can still play. A role can unlock raffles, and some roles pay Discord Points once.</p>
                   )}
                 </>
               )}
@@ -326,7 +329,19 @@ function OnboardPage() {
             <p className="text-sm">Any points you earn on Rarible Droid can only be used to play minigames, enter in raffles and compete on the leaderboard.</p>
             <p className="text-sm">There will be absolutely no Airdrop or Reward campaign involving these "Discord Points".</p>
             <p className="text-sm">
-              <span className="font-semibold text-volt">Daily limit.</span> You can earn up to 20,000 Discord Points in any 24-hour period from games. This covers the arcade games, Poker against the droids, and net winnings at Blackjack, Roulette, Slots and Tic-Tac-Toe. The Daily Fortune wheel is separate and comes on top of this limit.
+              <span className="font-semibold text-volt">Starting points.</span> When you accept, you get {WELCOME_POINTS} Discord Points to start playing. Some Discord roles pay extra points once, the first time you get them.
+            </p>
+            <p className="text-sm">
+              <span className="font-semibold text-volt">Daily limit: 20,000 points.</span> You can earn up to 20,000 Discord Points from games in any 24-hour period. This covers the arcade games, Poker against the droids, and net winnings at Blackjack, Roulette, Slots and Tic-Tac-Toe.
+            </p>
+            <p className="text-sm">
+              <span className="font-semibold text-volt">Extra points.</span> On top of the daily limit, you can earn points by spinning the Daily Fortune wheel, and by finishing in the top 3 of a game's daily leaderboard (5,000, 2,500 and 1,250 points, paid at 23:00 UTC).
+            </p>
+            <p className="text-sm">
+              <span className="font-semibold text-volt">Raffles are role-gated.</span> Each raffle can only be joined by members who hold the Discord role it asks for.
+            </p>
+            <p className="text-sm">
+              <span className="font-semibold text-volt">Need help?</span> Found a bug, or want to speak with an admin about an issue? Open a support ticket in the Rarible Discord server.
             </p>
             <p className="text-sm">
               <span className="font-semibold text-volt">Fair play.</span> Any attempt to game the system, including scripts, bots, multiple accounts or exploiting errors, is not allowed. The Rarible Droid staff reserve the right to pause or ban any account involved, without prior notice.

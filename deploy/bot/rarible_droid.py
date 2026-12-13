@@ -1388,6 +1388,35 @@ async def settle_wallets(discord_id: str, body: dict[str, Any], evm: str, sol: s
     return patch, warning, ""
 
 
+# Every member who finishes setup (ran /verify, saved a wallet, picked a country) gets this once, so
+# everyone has points to play with. Paid as a grant (kind "admin"), so it is not counted on the weekly
+# points board. A paused account (for example a duplicate account caught by the IP rule) is skipped;
+# finishing setup again after the pause is lifted pays it then. Role points are separate.
+WELCOME_POINTS = 100
+WELCOME_REASON = "Welcome bonus"
+_welcome_locks: dict[str, asyncio.Lock] = {}
+
+
+def grant_welcome(discord_id: str) -> int:
+    """Pay the welcome bonus if this member has never had it and is not paused. Returns what was paid."""
+    if already_paid(discord_id, WELCOME_REASON):
+        return 0
+    if stamp_of(profile_row(discord_id).get("banned_until")) > time.time():
+        return 0
+    award(discord_id, WELCOME_POINTS, WELCOME_REASON, "admin")
+    return WELCOME_POINTS
+
+
+async def welcome_after_join(discord_id: str) -> int:
+    lock = _welcome_locks.setdefault(discord_id, asyncio.Lock())
+    async with lock:
+        try:
+            return await asyncio.to_thread(grant_welcome, discord_id)
+        except Exception as exc:
+            print(f"welcome bonus {discord_id}: {exc}")
+            return 0
+
+
 async def http_join(request: web.Request) -> web.Response:
     try:
         body = await request.json()
@@ -1429,10 +1458,12 @@ async def http_join(request: web.Request) -> web.Response:
         saved = MEM.profile(discord_id)
         saved.update(row)
         MEM.save()
-        return web.json_response({"ok": True, "is_admin": staff, "warning": warning})
+        welcome = await welcome_after_join(discord_id)
+        return web.json_response({"ok": True, "is_admin": staff, "warning": warning, "welcome": welcome})
     client.table("profiles").upsert(row, on_conflict="discord_id").execute()
     client.table("profiles").update({"is_admin": staff}).eq("discord_id", discord_id).execute()
-    return web.json_response({"ok": True, "is_admin": staff, "warning": warning})
+    welcome = await welcome_after_join(discord_id)
+    return web.json_response({"ok": True, "is_admin": staff, "warning": warning, "welcome": welcome})
 
 
 EVENT_URL = re.compile(r"discord(?:app)?\.com/events/(\d{15,22})/(\d{15,22})", re.I)
