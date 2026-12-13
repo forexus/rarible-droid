@@ -1,12 +1,81 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#0a0a0a"><meta name="description" content="R-Snakes — a futuristic 3D snake arcade game for Rarible Droid."><title>R-Snakes / Rarible Droid</title><link rel="icon" href="assets/icon.svg" type="image/svg+xml"><link rel="stylesheet" href="styles.css?v=1.1.3"></head><body>
-<header><a class="brand" href="https://rarible-droid.grok.me/" target="_blank" rel="noopener"><span class="brand-mark">R</span> Rarible <b>Droid</b></a><div class="breadcrumb">PLAYGROUND <span>/</span> <strong>R-SNAKES</strong></div><div class="header-right"><span><i></i> REACTOR ONLINE</span><button id="fullscreen" aria-label="Fullscreen" title="Fullscreen">⛶</button></div></header>
-<main><section class="title-row"><div><div class="eyebrow"><span></span> RARIBLE DROID ORIGINALS <span class="pill">3D ARCADE</span></div><h1>R-SNAKES<span>_</span></h1><p>Own the grid. Bend reality.</p></div><div class="best-block"><small>PERSONAL BEST</small><strong id="best">00000</strong><span>YOUR NEXT RUN STARTS HERE ↗</span></div></section>
-<div class="game-layout"><section class="game-shell" aria-label="R-Snakes 3D game"><div class="game-toolbar"><span><i></i> <b id="sector-label">01 / BOOT SEQUENCE</b></span><div><button id="camera" title="Camera (C)">◈ <span id="camera-label">CHASE CAM</span></button><button id="pause" aria-label="Pause game" title="Pause (P)">Ⅱ</button></div></div><div class="viewport" id="viewport"><canvas id="scene" tabindex="0" aria-label="3D snake arena. Left and right arrows turn relative to the snake. Shift accelerates, Space brakes. C changes the camera. P pauses."></canvas><div class="vignette"></div><div id="speed-lines"></div><div class="game-hud"><div><small>SCORE</small><strong id="score">00000</strong></div><div class="timer-block"><small>CORE DETONATION</small><strong id="timer">01:40<span>.00</span></strong></div><div class="hud-node"><small>NODES</small><strong id="count">00<span>/08</span></strong></div></div><div class="surface-label"><span id="surface">DECK</span><b id="surface-mode">SQUARE GRID / 16 × 16</b></div><div id="item-labels"></div><div id="notification" class="notification" role="status"></div><div id="impact"></div><img id="lightning-fx" src="assets/lightning.png" alt=""><div class="lower-hud"><div class="speed-readout"><strong id="velocity">3.5</strong><span>CELLS / SEC</span></div><div class="energy"><div><span id="drive-mode">CRUISE</span><span id="energy-percent">100%</span></div><div class="energy-track"><div id="energy-fill"></div></div><small>SHIFT TURBO <span>SPACE BRAKE</span></small></div><div id="shield-status">◇ <span>SHIELD OFFLINE</span></div></div>
-<div id="overlay" class="overlay"><div class="overlay-art"></div><div class="overlay-content"><div class="eyebrow">THE NEXT EVOLUTION OF SNAKE</div><h2 id="overlay-title">STAY SHARP.<br><em>STAY ALIVE.</em></h2><p id="overlay-copy">A new dimension. The same instinct.<br>Collect energy. Outrun the meltdown.</p><div id="setup"><div class="setup-row"><label>DIFFICULTY<select id="difficulty"><option value="chill">Cruise</option><option value="normal" selected>Standard</option><option value="expert">Overdrive</option></select></label><label>ENTRY SECTOR<select id="stage-select"><option value="0">01 · Boot sequence</option><option value="1">02 · Circuit breaker</option><option value="2">03 · Edge of reality</option><option value="3">04 · Orbital loop</option><option value="4">05 · Duality core</option><option value="5">06 · Last transmission</option></select></label></div></div><button id="start" class="primary">INITIALIZE RUN <span>↗</span></button><button id="restart" class="text-button hidden">NEW RUN / SELECT SECTOR</button><small id="overlay-note">← → TURN · SHIFT TURBO · SPACE BRAKE</small></div></div></div><div class="game-status"><span><i></i> <b id="status">READY TO INITIALIZE</b></span><span>REALTIME 3D <span class="yellow">◆</span> R-SNAKES v1.1</span></div></section>
-<aside><section class="mission"><div class="panel-title"><span>01</span> THE MISSION <span class="live-dot"></span></div><h3 id="mission-title">Boot sequence</h3><p id="mission-description">Collect 8 energy nodes. Keep moving. Stay on the deck.</p><div class="mission-progress"><div id="mission-fill"></div></div><div class="mission-meta"><span id="mission-count">0 / 8 COLLECTED</span><span>+5 PTS / NODE</span></div></section><section class="word-panel"><div class="panel-title"><span>02</span> SPELL IT OUT</div><div id="letters" class="letters"><span>R</span><span>A</span><span>R</span><span>I</span><span>B</span><span>L</span><span>E</span></div><p>Collect the letters. Complete the circuit.<br><b>+250 points · +15 seconds · full energy</b></p></section><section class="radar-panel"><div class="panel-title"><span>03</span> SURFACE RADAR <b id="face-index">01 / 01</b></div><canvas id="radar" width="240" height="180" aria-label="Overhead radar of the current surface"></canvas><div id="face-counts" class="face-counts"></div><div class="radar-legend"><span><i></i> ENERGY</span><span><i></i> YOU</span><span><i></i> BARRIER</span></div></section><section class="pickups"><div class="pickup"><span>◇</span><div><b>Phase shield</b><small>12 seconds of collision protection</small></div></div><div class="pickup"><span>ϟ</span><div><b>Reactor booster</b><small>+8 sec · recharge · phase through</small></div></div></section><button id="help" class="help-button">FIELD MANUAL <span>↗</span></button></aside></div>
-<div class="touch-controls"><button id="left" aria-label="Turn left">↶ <span>LEFT</span></button><button id="brake" aria-label="Hold to brake">▥ <span>BRAKE</span></button><button id="turbo" aria-label="Hold for turbo">ϟ <span>TURBO</span></button><button id="right" aria-label="Turn right"><span>RIGHT</span> ↷</button></div>
-<section class="campaign"><div class="campaign-title"><span>SIX SECTORS. ZERO SECOND CHANCES.</span><span id="campaign-progress">THE REACTOR RUN</span></div><div class="sector-track" id="sector-track"><button data-stage="0" class="active"><small>01 / SQUARE</small><b>Boot sequence</b></button><button data-stage="1"><small>02 / MAZE</small><b>Circuit breaker</b></button><button data-stage="2"><small>03 / CUBE</small><b>Edge of reality</b></button><button data-stage="3"><small>04 / LOOP</small><b>Orbital loop</b></button><button data-stage="4"><small>05 / MULTI-SURFACE</small><b>Duality core</b></button><button data-stage="5"><small>06 / FINAL CORE</small><b>Last transmission</b></button></div></section>
-<footer><span><b>R</b> MADE FOR THE DROID GENERATION.</span><div><button id="sound" aria-pressed="true">SOUND ON</button><button id="music" aria-pressed="true">MUSIC ON</button><button id="fx" aria-pressed="true">FX ON</button><button id="trailer">WATCH TRAILER ↗</button></div></footer></main>
-<dialog id="manual"><button id="close-manual" aria-label="Close manual" class="close">×</button><div class="eyebrow">R-SNAKES / FIELD MANUAL</div><h2>Keep your head.</h2><p>You move forward automatically on a square grid. Turn <b>relative to your snake</b>: ← / A is left, → / D is right. The queue remembers up to two turns. Camera C cycles Chase, Overhead and Orbit.</p><p>Hold <b>Shift / W / ↑</b> for turbo, or <b>Space / S / ↓</b> to brake. Both draw from your drive meter; it recharges while cruising. On touch, use the four buttons below the arena.</p><p>Each energy node is <b>5 points</b> and grows your tail. Reach the sector quota before the timer expires. Each node adds 0.7 seconds. A timeout triggers the reactor explosion. Avoid your body, barriers and exposed edges.</p><p>Letter pickups spell <b>RARIBLE</b> in order, awarding 25 points and 3 seconds each. Complete the word for another 250 points, 15 seconds and full drive energy. Letters are optional bonuses; the energy quota clears the stage.</p><p><b>Shield:</b> 12 seconds of protection; each collision uses 2 seconds. Hitting an exposed edge turns you around safely. <b>Booster:</b> 7 seconds of phasing, full energy and 8 extra seconds.</p><p>From sector 3, move across an edge to climb onto another surface. The chase camera rotates with the surface. In the Loop sector, the left/right side rails are closed while four connected faces loop around the core. Your body remains on every surface it has crossed. Radar shows the current face and energy counts on all faces.</p><p>Pause with P / Esc. Switching tabs pauses automatically. Scores stay on this device. No wallet is needed for this standalone version.</p></dialog>
-<dialog id="trailer-dialog"><button id="close-trailer" aria-label="Close trailer" class="close">×</button><video id="promo" controls playsinline loop preload="none" poster="assets/r-snakes-poster.jpg"><source src="assets/r-snakes-promo.mp4" type="video/mp4"></video></dialog>
-<script src="engine.js?v=1.1.0"></script><script src="renderer.js?v=1.1.0"></script><script src="audio.js?v=1.1.0"></script><script src="game.js?v=1.1.2"></script></body></html>
+<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no"><meta name="theme-color" content="#060a1c"><meta name="description" content="R-Snakes: a 3D snake arcade game for Rarible Droid. Thirty sectors across five worlds."><title>R-Snakes / Rarible Droid</title><link rel="icon" href="assets/icon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Inter:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="styles.css?v=2.0.0"><link rel="stylesheet" href="../dump-guys/platform-controls.css?v=2"></head><body>
+<div id="app">
+  <div id="backdrop"></div>
+  <canvas id="scene" tabindex="0" aria-label="3D snake arena. Left and right arrows turn relative to the snake. Shift accelerates, Space brakes. C changes the camera. P pauses."></canvas>
+  <div id="vignette" class="ui"></div><div id="speed" class="ui"></div><div id="flash" class="ui"></div>
+  <img id="lightning-fx" src="assets/lightning.png" alt="">
+  <div id="item-labels"></div>
+
+  <div id="loading" class="ui"><div><div class="bean"></div><h1 class="logo"><span class="l1">R-</span><span class="l2">SNAKES</span></h1><p id="loadMsg">Arming the reactor</p></div></div>
+
+  <div id="menu" class="ui" hidden><div class="slab">
+    <div class="eyebrow">Thirty sectors · five worlds</div>
+    <h1 class="logo"><span class="l1">R-</span><span class="l2">SNAKES</span></h1>
+    <p class="tagline">Own the grid. Bend reality. Collect the energy before the reactor blows, climb walls, and fight your way through five worlds.</p>
+    <div class="menuBtns">
+      <button class="btn primary" id="bPlay">Play ▸</button>
+      <button class="btn alt" id="bHow">How to play</button>
+      <button class="btn alt" id="bSettings">Settings</button>
+    </div>
+    <div class="stats"><div><b id="sBest">0</b>BEST SCORE</div><div><b id="sSector">–</b>BEST SECTOR</div><div><b id="sRuns">0</b>RUNS</div></div>
+    <div class="droid">A <i>Rarible Droid</i> floor game</div>
+  </div></div>
+
+  <div id="how" class="ui" hidden><div class="panel" role="dialog" aria-label="How to play">
+    <button class="btn small alt close" data-close>Got it</button>
+    <h2>How to play</h2>
+    <div class="keys">
+      <span><kbd>←</kbd> <kbd>→</kbd> / <kbd>A</kbd> <kbd>D</kbd></span><span>Turn left or right, <b>as the snake sees it</b>. It never stops moving. Two turns can be queued</span>
+      <span><kbd>Shift</kbd> <kbd>W</kbd> <kbd>↑</kbd></span><span>Hold for turbo</span>
+      <span><kbd>Space</kbd> <kbd>S</kbd> <kbd>↓</kbd></span><span>Hold to brake. Turbo and brake both drain the drive meter</span>
+      <span><kbd>C</kbd></span><span>Switch between the chase camera and the overhead view</span>
+      <span><kbd>P</kbd> / <kbd>Esc</kbd></span><span>Pause</span>
+    </div>
+    <h3>THE RUN</h3>
+    <p>Every run starts at sector 1. Collect the <b>energy nodes</b> a sector asks for before its timer runs out and you move on to the next one. You have <b>three lives</b>: crash and you replay the sector. Spell <b>RARIBLE</b> with the letter pickups, or clear a world, for an extra life.</p>
+    <p>Avoid your own body, barriers and the bare edge of a deck. From the third sector you can ride over an edge onto a wall: your body stays on every surface it has crossed. The radar shows the face you are on.</p>
+    <h3>PICKUPS</h3>
+    <div class="worlds"><div><b>◇ Shield</b>12 seconds: a crash is absorbed instead</div><div><b>ϟ Booster</b>7 seconds of phasing, full drive, +8 seconds</div><div><b>Letters</b>+25 each. RARIBLE: +250 and a life</div></div>
+    <h3>FIVE WORLDS, SIX SECTORS EACH</h3>
+    <div class="worlds"><div><b>1 · Reactor Deck</b>Barriers and bare edges</div><div><b>2 · Crystal Caverns</b>Portals: in one ring, out of its twin</div><div><b>3 · Magma Forge</b>Vents glow, then fire. Cross while dark</div><div><b>4 · Frozen Orbit</b>Drones patrol in straight lines</div><div><b>5 · The Void</b>All of it at once</div></div>
+  </div></div>
+
+  <div id="settings" class="ui" hidden><div class="panel" role="dialog" aria-label="Settings">
+    <button class="btn small alt close" data-close>Done</button>
+    <h2>Settings</h2>
+    <h3>SOUND</h3><div class="row"><button class="chip on" id="oSound">Effects</button><button class="chip on" id="oMusic">Music</button></div>
+    <h3>PICTURE</h3><div class="row"><button class="chip on" id="oFx">Glow and flashes</button></div>
+    <h3>CAMERA</h3><div class="row"><button class="chip on" id="oChase">Chase</button><button class="chip" id="oOver">Overhead</button></div>
+  </div></div>
+
+  <div id="hud" class="ui" hidden>
+    <div class="tl"><span class="tag" id="hWorld">WORLD 1</span><div class="roundName" id="hName">BOOT SEQUENCE</div><div class="timer" id="hTimer">1:40</div><canvas id="radar" width="216" height="216" aria-label="Radar of the surface you are on"></canvas></div>
+    <div class="tr"><div class="counter"><b id="hCount">0/8</b><span>ENERGY</span></div><div class="counter"><b id="hScore">0</b><span>SCORE</span></div><button class="iconbtn" id="bCam" aria-label="Switch camera" title="Camera (C)">◈</button><button class="iconbtn" id="bPause" aria-label="Pause" title="Pause (P)">❚❚</button></div>
+    <div class="bl"><div class="pw life" id="hLives"><i>♥♥♥</i>LIVES</div><div class="letters" id="hLetters" aria-label="Letters collected"><span>R</span><span>A</span><span>R</span><span>I</span><span>B</span><span>L</span><span>E</span></div><div id="hPowers"></div></div>
+    <div class="br"><div class="meter" id="hMeter"><div class="f" id="hMeterF"></div><span id="hMeterT">DRIVE</span></div></div>
+  </div>
+  <div id="toast" role="status"></div>
+
+  <div id="card" class="ui" hidden><div class="inner"><div class="kind" id="cKind">WORLD 1</div><div class="title" id="cTitle">BOOT SEQUENCE</div><div class="desc" id="cDesc"></div><div class="roundNo" id="cRound">SECTOR 1 / 30</div></div></div>
+  <div id="count" class="ui" hidden></div>
+  <div id="banner" class="ui" hidden></div>
+
+  <div id="results" class="ui" hidden><div class="panel">
+    <div class="resHead"><h2 id="rTitle">Run over</h2><span class="tag" id="rSub"></span></div>
+    <p id="rCopy"></p>
+    <div class="rgrid" id="rGrid"></div>
+    <div class="actions"><button class="btn primary" id="bAgain">Play again ▸</button><button class="btn alt" id="bMenu">Menu</button></div>
+  </div></div>
+
+  <div id="pause" class="ui" hidden><div class="panel">
+    <h2>Paused</h2><p id="pCopy">The reactor is on hold. Take your time.</p>
+    <div class="actions"><button class="btn primary" id="bResume">Resume</button><button class="btn alt" id="bPSettings">Settings</button><button class="btn pink" id="bQuit">End run</button></div>
+  </div></div>
+</div>
+<div id="rsTouch" class="dg-platform-controls dg-docked" role="group" aria-label="R-Snakes touch controls" hidden>
+  <div class="rs-pad"><button id="tLeft" aria-label="Turn left"><b>↶</b>LEFT</button><button id="tRight" aria-label="Turn right"><b>↷</b>RIGHT</button></div>
+  <div class="dg-actions rs-actions"><button class="dg-dive" id="tBrake" aria-label="Brake (hold)"><span>BRAKE</span></button><button id="tCam" aria-label="Switch camera"><span>CAM</span></button><button class="dg-jump" id="tTurbo" aria-label="Turbo (hold)"><span>TURBO</span></button></div>
+</div>
+<script src="engine.js?v=2.0.0"></script><script src="renderer.js?v=2.0.0"></script><script src="audio.js?v=2.0.0"></script><script src="game.js?v=2.0.0"></script></body></html>
