@@ -53,7 +53,7 @@ const originals = [
   {
     href: "/play/snakes",
     title: "R-Snakes",
-    copy: "Chase cam, walls you can climb. Clear the nodes before the reactor blows. 10 points a run.",
+    copy: "Chase cam, walls you can climb. Thirty sectors in five worlds, three lives. Clear the nodes before the reactor blows. 10 points a run.",
     video: "/games/r-snakes/assets/r-snakes-promo.mp4",
     poster: "/games/r-snakes/assets/r-snakes-poster.jpg",
   },

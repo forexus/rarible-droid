@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { SnakesControls } from "@/components/snakes-controls";
 import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { useFloor } from "@/lib/store";
@@ -13,8 +14,11 @@ const PAY = 50;
 const CAP = 80;
 const GAME = "rarible-droid-r-snakes";
 const HOST = "rarible-droid-host";
+// The number changes with every release of the game, so browsers never keep showing an old copy.
+const GAME_SRC = "/games/r-snakes/index.html?embed=1&v=2.0.0";
 
 type SnakeState = { score: number; status: string; level: number };
+type RunStatus = { mode: "menu" | "run" | "pause" | "over"; playing: boolean };
 
 function Page() {
   return (
@@ -22,7 +26,7 @@ function Page() {
       <p className="text-xs font-semibold uppercase tracking-widest text-volt">Solo</p>
       <h1 className="mt-2 font-wordmark text-4xl">R-Snakes</h1>
       <p className="mt-1 max-w-xl text-sm text-mute">
-        Behind the snake. It never stops. Six sectors, walls you can climb, and a reactor on a timer. {STAKE} points a run. Every {PAY} on the board pays 1 point, up to {CAP}.
+        Behind the snake. It never stops. Thirty sectors in five worlds, walls you can climb, and a reactor on a timer. Every run starts at sector 1 with three lives. {STAKE} points a run. Every {PAY} on the board pays 1 point, up to {CAP}.
       </p>
       <PauseNote />
       <NeedLink>
@@ -41,13 +45,37 @@ function Cabinet() {
   const awarded = useRef(true);
   const [score, setScore] = useState(0);
   const [live, setLive] = useState(false);
+  // What the game reports. Phones: during a run the game takes the whole screen (no site header or
+  // footer) and the control bar sits in its own strip below it, like Dump Guys.
+  const [status, setStatus] = useState<RunStatus>({ mode: "menu", playing: false });
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(pointer: coarse) and (max-width: 1023px)");
+    const update = () => setPhone(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const full = phone && (status.mode === "run" || status.mode === "pause");
+  const buttons = full && status.mode === "run";
+  useEffect(() => {
+    if (!full) return;
+    const html = document.documentElement;
+    const before = [html.style.overflow, document.body.style.overflow];
+    html.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    return () => {
+      html.style.overflow = before[0];
+      document.body.style.overflow = before[1];
+    };
+  }, [full]);
   const points = useFloor((s) => s.members.find((m) => m.id === "me")?.points ?? 0);
 
   function api() {
     return (frameRef.current?.contentWindow as (Window & { RSnakes?: { getState: () => SnakeState; destroy: () => void } }) | null)?.RSnakes;
   }
 
-  function tell(command: "start" | "deny") {
+  function tell(command: "start" | "deny" | "site-controls") {
     frameRef.current?.contentWindow?.postMessage({ source: HOST, command }, window.location.origin);
   }
 
@@ -68,12 +96,16 @@ function Cabinet() {
     function onMessage(event: MessageEvent) {
       if (event.origin !== window.location.origin) return;
       if (event.source !== frameRef.current?.contentWindow) return;
-      const data = event.data as { source?: string; event?: string; score?: number; level?: number; won?: boolean } | null;
+      const data = event.data as { source?: string; event?: string; score?: number; level?: number; won?: boolean; mode?: string; playing?: boolean } | null;
       if (!data || data.source !== GAME) return;
-      if (typeof data.score === "number") setScore(data.score);
+      if (typeof data.score === "number" && data.event !== "status") setScore(data.score);
+      if (data.event === "ready" || data.event === "status") {
+        // tell the game this page draws the phone buttons, so it does not draw its own
+        tell("site-controls");
+        if (data.event === "status") setStatus({ mode: data.mode === "run" || data.mode === "pause" || data.mode === "over" ? data.mode : "menu", playing: data.playing === true });
+        return;
+      }
       if (data.event === "request-start") {
-        const prev = api()?.getState();
-        if (prev && prev.status !== "playing" && prev.score > 0) payout(prev.score);
         if (practiceRef.current) {
           awarded.current = true;
           setLive(true);
@@ -93,33 +125,19 @@ function Cabinet() {
         tell("start");
         return;
       }
+      // The game reports "gameover" once per run: out of lives, ended from the pause menu, or all 30 sectors cleared.
       if (data.event === "gameover") {
-        const finished = !data.won || Number(data.level) >= 6;
-        if (finished) payout(Number(data.score) || 0);
-        if (finished && !practiceRef.current) void postGameScore("r-snakes", Math.floor(Number(data.score)));
+        const total = Math.max(0, Math.floor(Number(data.score) || 0));
+        if (!practiceRef.current && !awarded.current) void postGameScore("r-snakes", total);
+        payout(total);
       }
     }
     window.addEventListener("message", onMessage);
     return () => {
       window.removeEventListener("message", onMessage);
       const state = api()?.getState();
-      if (state && state.status !== "menu" && state.score > 0) payout(state.score);
+      if (state && (state.status === "playing" || state.status === "paused") && state.score > 0) payout(state.score);
       api()?.destroy();
-    };
-  }, []);
-
-  useEffect(() => {
-    const frame = frameRef.current;
-    const mq = window.matchMedia("(max-width: 1023px)");
-    function send() {
-      frameRef.current?.contentWindow?.postMessage({ source: HOST, command: "touch-dock", on: mq.matches }, window.location.origin);
-    }
-    mq.addEventListener("change", send);
-    frame?.addEventListener("load", send);
-    send();
-    return () => {
-      mq.removeEventListener("change", send);
-      frame?.removeEventListener("load", send);
     };
   }, []);
 
@@ -134,70 +152,18 @@ function Cabinet() {
         </span>
         <span className="text-mute">{practice ? "Practice. Points stay put." : `${formatPts(points)} on your account`}</span>
       </div>
-      <iframe
-        ref={frameRef}
-        src="/games/r-snakes/index.html?embed=1"
-        title="R-Snakes"
-        allow="autoplay; fullscreen"
-        className="block h-[1380px] w-full rounded-card border border-line bg-ink sm:h-[1040px]"
-      />
-      <div className="play-dock" aria-label="Snake controls">
-        <button
-          type="button"
-          className="wide"
-          aria-label="Turn left"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            (frameRef.current?.contentWindow as (Window & { RSnakes?: { nudge: (delta: number) => void } }) | null)?.RSnakes?.nudge(-1);
-          }}
-        >
-          ↶ LEFT
-        </button>
-        {(
-          [
-            ["brake", "BRAKE"],
-            ["turbo", "TURBO"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className="wide"
-            aria-label={label}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              e.currentTarget.classList.add("on");
-              (frameRef.current?.contentWindow as (Window & { RSnakes?: { drive: (id: string, on: boolean) => void } }) | null)?.RSnakes?.drive(id, true);
-              try { e.currentTarget.setPointerCapture(e.pointerId); } catch { /* pointer already ended */ }
-            }}
-            onPointerUp={(e) => {
-              e.currentTarget.classList.remove("on");
-              (frameRef.current?.contentWindow as (Window & { RSnakes?: { drive: (id: string, on: boolean) => void } }) | null)?.RSnakes?.drive(id, false);
-            }}
-            onPointerCancel={(e) => {
-              e.currentTarget.classList.remove("on");
-              (frameRef.current?.contentWindow as (Window & { RSnakes?: { drive: (id: string, on: boolean) => void } }) | null)?.RSnakes?.drive(id, false);
-            }}
-            onLostPointerCapture={(e) => {
-              e.currentTarget.classList.remove("on");
-              (frameRef.current?.contentWindow as (Window & { RSnakes?: { drive: (id: string, on: boolean) => void } }) | null)?.RSnakes?.drive(id, false);
-            }}
-          >
-            {label}
-          </button>
-        ))}
-        <button
-          type="button"
-          className="wide"
-          aria-label="Turn right"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            (frameRef.current?.contentWindow as (Window & { RSnakes?: { nudge: (delta: number) => void } }) | null)?.RSnakes?.nudge(1);
-          }}
-        >
-          RIGHT ↷
-        </button>
+      {/* The box keeps the game's place in the page while the game itself is lifted to full screen. */}
+      <div style={{ height: phone ? "max(460px, calc(100svh - 56px - 88px - 70px - env(safe-area-inset-bottom, 0px)))" : "max(600px, calc(100svh - 210px))" }}>
+        <iframe
+          ref={frameRef}
+          src={GAME_SRC}
+          title="R-Snakes"
+          allow="autoplay; fullscreen"
+          className={full ? "fixed inset-x-0 top-0 z-50 w-full bg-ink" : "block h-full w-full rounded-card border border-line bg-ink"}
+          style={full ? { height: buttons ? "calc(100dvh - 150px - env(safe-area-inset-bottom, 0px))" : "100dvh" } : undefined}
+        />
       </div>
+      <SnakesControls frame={frameRef} active={phone && status.mode === "run"} docked={full} />
     </div>
   );
 }
