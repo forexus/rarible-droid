@@ -7,14 +7,15 @@ export const Route = createFileRoute("/play/")({ component: PlayPage });
 
 type Card = { href: string; title: string; copy: string; video?: string; webm?: string; poster?: string; hidden?: boolean };
 
-const promo = (id: string): Pick<Card, "video" | "webm" | "poster"> => ({
-  video: `/game-promos/media/${id}.mp4`,
-  webm: `/game-promos/media/${id}.webm`,
-  poster: `/game-promos/media/${id}.jpg`,
+// v changes when a promo is replaced, so browsers do not keep showing the old one
+const promo = (id: string, v = ""): Pick<Card, "video" | "webm" | "poster"> => ({
+  video: `/game-promos/media/${id}.mp4${v && "?v=" + v}`,
+  webm: `/game-promos/media/${id}.webm${v && "?v=" + v}`,
+  poster: `/game-promos/media/${id}.jpg${v && "?v=" + v}`,
 });
 
 const dailyQuests = [
-  { href: "/play/daily-fortune", title: "Daily Fortune", copy: "One free spin every 24 hours. 36 prizes. A 10,000-point grand fortune.", poster: "/games/daily-fortune/assets/game-card.jpg", video: "/games/daily-fortune/assets/Daily-Fortune-promo.mp4", webm: "/games/daily-fortune/assets/Daily-Fortune-promo.webm" },
+  { href: "/play/daily-fortune", title: "Daily Fortune", copy: "One free spin every 24 hours. 36 prizes. A 10,000-point grand fortune.", poster: "/games/daily-fortune/assets/game-card.jpg?v=3", video: "/games/daily-fortune/assets/Daily-Fortune-promo.mp4?v=3", webm: "/games/daily-fortune/assets/Daily-Fortune-promo.webm?v=3" },
 ] as const;
 
 const originals = [
@@ -22,17 +23,17 @@ const originals = [
     href: "/play/solvable",
     title: "Solvable",
     copy: "Gravity-shifting 3D ball puzzle. Roll every face, find the keys, reach the exit. 10 points a level, 25 more for all 15.",
-    poster: "/games/solvable/poster.jpg?v=originals",
-    video: "/games/solvable/thumbnail.mp4?v=originals",
-    webm: "/games/solvable/thumbnail.webm?v=originals",
+    poster: "/games/solvable/poster.jpg?v=3",
+    video: "/games/solvable/thumbnail.mp4?v=3",
+    webm: "/games/solvable/thumbnail.webm?v=3",
   },
   {
     href: "/play/dump-guys",
     title: "Dump Guys",
     copy: "Race, survive and slam your way to the crown, solo or online with friends. 1,000 points for an online win.",
-    poster: "/games/dump-guys/assets/game-card.jpg?v=2",
-    video: "/games/dump-guys/assets/Dump-Guys-promo.mp4?v=2",
-    webm: "/games/dump-guys/assets/Dump-Guys-promo.webm?v=2",
+    poster: "/games/dump-guys/assets/game-card.jpg?v=3",
+    video: "/games/dump-guys/assets/Dump-Guys-promo.mp4?v=3",
+    webm: "/games/dump-guys/assets/Dump-Guys-promo.webm?v=3",
   },
   {
     href: "/play/rariman",
@@ -46,23 +47,23 @@ const originals = [
     href: "/play/r-stack",
     title: "R-Stack",
     copy: "Glass blocks on a turning drum. Fill a ring of twenty-four and it shatters. Thirty levels in five zones, faster every level. Free to play, 1 point for every 300 score.",
-    poster: "/games/r-stack/assets/game-card.jpg?v=3d-1",
-    video: "/games/r-stack/assets/R-Stack-promo.mp4?v=3d-1",
-    webm: "/games/r-stack/assets/R-Stack-promo.webm?v=3d-1",
+    poster: "/games/r-stack/assets/game-card.jpg?v=3d-2",
+    video: "/games/r-stack/assets/R-Stack-promo.mp4?v=3d-2",
+    webm: "/games/r-stack/assets/R-Stack-promo.webm?v=3d-2",
   },
   {
     href: "/play/snakes",
     title: "R-Snakes",
     copy: "Chase cam, walls you can climb. Thirty sectors in five worlds, three lives. Clear the nodes before the reactor blows. 10 points a run.",
-    poster: "/games/r-snakes/assets/r-snakes-poster.jpg?v=2.2.0",
-    video: "/games/r-snakes/assets/r-snakes-promo.mp4?v=2.2.0",
-    webm: "/games/r-snakes/assets/r-snakes-promo.webm?v=2.2.0",
+    poster: "/games/r-snakes/assets/r-snakes-poster.jpg?v=2.2.1",
+    video: "/games/r-snakes/assets/r-snakes-promo.mp4?v=2.2.1",
+    webm: "/games/r-snakes/assets/r-snakes-promo.webm?v=2.2.1",
   },
 ] as const;
 
 const casino = [
-  { href: "/play/poker", title: "Poker", copy: "No-limit hold'em in 3D. Beat the droids for 200 points a hand, or open a table for friends.", ...promo("poker") },
-  { href: "/play/blackjack", title: "Blackjack", copy: "Casino blackjack in 3D. Beat the dealer for 50 points a round, or open a table for friends.", ...promo("blackjack") },
+  { href: "/play/poker", title: "Poker", copy: "No-limit hold'em in 3D. Beat the droids for 200 points a hand, or open a table for friends.", ...promo("poker", "3") },
+  { href: "/play/blackjack", title: "Blackjack", copy: "Casino blackjack in 3D. Beat the dealer for 50 points a round, or open a table for friends.", ...promo("blackjack", "3") },
   { href: "/play/roulette", title: "Roulette", copy: "European wheel. The ball stops on the number. Yellow is red.", ...promo("roulette") },
   { href: "/play/slots", title: "Rarible Slots", copy: "Three reels. Middle line pays. Hold a reel after a miss.", ...promo("rarible-slots") },
   { href: "/play/tictactoe", title: "Tic-Tac-Toe", copy: "Poker on a 3×3 grid. Two hole cards, best line wins.", ...promo("tic-tac-toe") },
@@ -108,17 +109,17 @@ const relax = [
     href: "/play/r-pool",
     title: "R-Pool",
     copy: "8-ball in full 3D with real spin. Beat the Droid to the 8-ball. 25, 50 or 100 points for a win.",
-    poster: "/games/r-pool/poster.jpg?v=arcade",
-    video: "/games/r-pool/thumbnail.mp4?v=arcade",
-    webm: "/games/r-pool/thumbnail.webm?v=arcade",
+    poster: "/games/r-pool/poster.jpg?v=relax",
+    video: "/games/r-pool/thumbnail.mp4?v=relax",
+    webm: "/games/r-pool/thumbnail.webm?v=relax",
   },
   {
     href: "/play/r-snooker",
     title: "R-Snooker",
     copy: "Full 3D snooker on a 12 ft table. Red, colour, repeat. 25 to 200 points when you beat the Droid.",
-    poster: "/games/r-snooker/poster.jpg?v=arcade",
-    video: "/games/r-snooker/thumbnail.mp4?v=arcade",
-    webm: "/games/r-snooker/thumbnail.webm?v=arcade",
+    poster: "/games/r-snooker/poster.jpg?v=relax",
+    video: "/games/r-snooker/thumbnail.mp4?v=relax",
+    webm: "/games/r-snooker/thumbnail.webm?v=relax",
   },
   { href: "/play/klondike", title: "Solitaire", copy: "Klondike. Clear the deck for points.", ...promo("solitaire") },
   { href: "/play/freecell", title: "FreeCell", copy: "Four cells. Build home by suit.", ...promo("freecell") },
