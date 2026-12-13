@@ -3225,14 +3225,18 @@ _refill_at: dict[str, float] = {}
 
 _STAKE_GAMES = {
     "Bust-A-Bot": 600,
-    "R-Snakes": 80,
+    "R-Snakes": 200,
     "Orbit Rush": 500,
 }
 # Games that pay as the run goes (a cleared level or wave pays right away), so one paid run may
 # bank several times, up to the game's cap in total. The others bank once, when the run ends.
 _PAY_AS_YOU_GO = {"Bust-A-Bot", "Orbit Rush"}
-PINBALL_GAME_CAP = 1000   # the most one Pinball game pays (10 points per 1,000,000 score)
+PINBALL_GAME_CAP = 500    # the most one Pinball game pays (10 points per 10,000,000 score)
 PINBALL_GAME_GAP = 60     # seconds: payments of one game arrive together when it ends
+# R-Pool and R-Snooker pay once when a game against the Droid ends: 200 for a win, 50 for a loss.
+# A game takes minutes, so two game-end payouts of the same game closer than CUE_GAME_GAP are refused.
+_CUE_PAYS = {"R-Pool": {200, 50}, "R-Snooker": {200, 50}}
+CUE_GAME_GAP = 120
 _EXACT_EARNS = {
     "Klondike clear": 60,
     "FreeCell clear": 80,
@@ -3246,7 +3250,7 @@ _CLAIM_MAX = {
     "Dump Guys": 100,  # an online win pays 1000, sent as ten claims of 100
     "R-Ari": 1000,
     "R-Snooker": 200,
-    "R-Pool": 100,
+    "R-Pool": 200,
     "Solvable": 25,
 }
 # Points per second of play each game can really pay, set well above top play.
@@ -3525,6 +3529,11 @@ def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> st
         _refill_at[discord_id] = now
     elif reason in {"Slots win", "Tic Tac Toe win"}:
         return "This game now runs on the server. Reload the page."
+    elif reason in _CUE_PAYS:
+        if delta not in _CUE_PAYS[reason]:
+            return "That score was not accepted."
+        if any(r == reason and now - at < CUE_GAME_GAP for at, _d, r in history):
+            return "That game was already paid."
     elif reason in _CLAIM_MAX:
         if delta > _CLAIM_MAX[reason]:
             return "That score was not accepted."

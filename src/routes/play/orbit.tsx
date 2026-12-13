@@ -10,7 +10,7 @@ import { useGameRun, postGameScore } from "@/lib/floor-api";
 export const Route = createFileRoute("/play/orbit")({ component: Page });
 
 const STAKE = 10;
-const PAY = 1000;
+const PAY = 250;
 const CAP = 500;
 const GAME = "rarible-droid-orbit-rush";
 const HOST = "rarible-droid-host";

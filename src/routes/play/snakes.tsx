@@ -10,8 +10,8 @@ import { useGameRun, postGameScore } from "@/lib/floor-api";
 export const Route = createFileRoute("/play/snakes")({ component: Page });
 
 const STAKE = 10;
-const PAY = 50;
-const CAP = 80;
+const PAY = 25;
+const CAP = 200;
 const GAME = "rarible-droid-r-snakes";
 const HOST = "rarible-droid-host";
 // The number changes with every release of the game, so browsers never keep showing an old copy.
