@@ -3,6 +3,7 @@
 import { Game, LEVELS, ZONES, POWERS, MIN_ANGLE, MAX_ANGLE, MAX_CHARGES, botAngle } from './engine.js';
 import { View } from './view.js';
 import { Sound } from './audio.js';
+import glb from '../models.glb';
 
 const $ = (id) => document.getElementById(id);
 const show = (id, on = true) => { $(id).hidden = !on; };
@@ -18,7 +19,7 @@ const save = () => { try { localStorage.setItem(PREFS, JSON.stringify(prefs)); l
 const canvas = $('scene');
 const sound = new Sound();
 let view;
-try { view = new View(canvas); } catch (e) { $('loadMsg').textContent = '3D could not start: ' + e.message; throw e; }
+try { view = new View(canvas, glb); } catch (e) { $('loadMsg').textContent = '3D could not start: ' + e.message; throw e; }
 
 let state = 'loading';     // loading, menu, card, playing, paused, clear, dead, over
 let game = new Game({ level: 0, seed: 2026 });

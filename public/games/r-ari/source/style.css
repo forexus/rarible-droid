@@ -1,0 +1,10 @@
+/* ---------- R-Ari (on top of the Bust-A-Bot styles) ---------- */
+#boss { position: absolute; left: 50%; top: max(10px, env(safe-area-inset-top)); transform: translateX(-50%); width: min(46vw, 420px); text-align: center; pointer-events: none; }
+#boss b { display: block; font-family: var(--display); font-weight: 800; font-size: 12px; letter-spacing: .28em; color: #ff5a6e; text-shadow: 0 0 10px rgba(255, 51, 85, .7); margin-bottom: 4px; }
+#boss .bar { height: 14px; border: 1px solid #ff5a6e; border-radius: 8px; background: rgba(6, 10, 28, .7); overflow: hidden; }
+#boss .bar i { display: block; height: 100%; width: 100%; background: linear-gradient(90deg, #ff3355, #ff8a1f); box-shadow: 0 0 12px #ff3355; transition: width .25s; }
+#boss.berserk b { animation: bb-beat .3s infinite alternate; } #boss.berserk .bar i { background: linear-gradient(90deg, #ff3355, #fbf000); }
+#hud .status { display: flex; gap: 6px; align-items: center; }
+.fx { height: 30px; padding: 0 10px; border-radius: 8px; font-family: var(--display); font-weight: 800; font-size: 10px; letter-spacing: .16em; display: grid; place-items: center; color: var(--void); }
+.fx.slow { background: #8fe9ff; } .fx.reverse { background: #b76bff; } .fx.surge { background: #ff5a6e; } .fx.frozen { background: #fff; }
+@media (max-width: 720px) { #boss { top: 96px; width: 62vw; } #boss b { font-size: 10px; } }
