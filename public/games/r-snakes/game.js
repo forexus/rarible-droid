@@ -23,7 +23,6 @@
 
   try { renderer = new RSnakeRenderer(canvas); renderer.fx = prefs.fx; renderer.load(game); renderer.camera = 'orbit'; }
   catch (e) { $('loadMsg').textContent = '3D could not start: ' + e.message; state = 'error'; return; }
-  for (let w = 1; w <= 5; w++) new Image().src = `assets/worlds/w${w}.jpg`;   // have every backdrop ready before its world
 
   /* ---------- talking to the Rarible Droid page around the game ---------- */
   function host(event, detail = {}) {
@@ -54,7 +53,8 @@
   /* ---------- small pieces of interface ---------- */
   function toast(text) { const t = $('toast'); t.textContent = text; t.classList.remove('show'); void t.offsetWidth; t.classList.add('show'); }
   function banner(text, sub, kind = '') { $('banner').innerHTML = ''; const b = document.createElement('div'); b.className = 'b ' + kind; b.textContent = text; if (sub) { const s = document.createElement('span'); s.className = 'sub'; s.textContent = sub; b.appendChild(s); } $('banner').appendChild(b); show('banner'); }
-  function backdrop(world) { const el = $('backdrop'), url = `url("assets/worlds/w${world + 1}.jpg")`; if (el.dataset.world === String(world)) return; el.dataset.world = String(world); el.classList.add('fade'); setTimeout(() => { el.style.backgroundImage = url; el.classList.remove('fade'); }, el.style.backgroundImage ? 450 : 0); }
+  const WORLD_COLORS = ['#fbf000', '#bd6bff', '#ff6b0f', '#73e6ff', '#40ff73'];   // the interface picks up the colour of the world
+  function worldColour(world) { $('app').style.setProperty('--world', WORLD_COLORS[world] || WORLD_COLORS[0]); }
   function setCamera(name) { prefs.camera = name === 'overhead' ? 'overhead' : 'chase'; if (state !== 'menu' && state !== 'over') { renderer.camera = prefs.camera; renderer.resetCamera = true; } $('oChase').classList.toggle('on', prefs.camera === 'chase'); $('oOver').classList.toggle('on', prefs.camera === 'overhead'); save(); }
   function toggleCamera() { setCamera(prefs.camera === 'chase' ? 'overhead' : 'chase'); toast(prefs.camera === 'chase' ? 'CHASE CAMERA' : 'OVERHEAD CAMERA'); }
   function applyPrefs() { audio.enabled = prefs.sound; audio.music = prefs.music; renderer.fx = prefs.fx; $('oSound').classList.toggle('on', prefs.sound); $('oMusic').classList.toggle('on', prefs.music); $('oFx').classList.toggle('on', prefs.fx); if (!prefs.fx) { renderer.particles = []; impact = bolt = shake = 0; } }
@@ -73,7 +73,7 @@
   /* ---------- the run ---------- */
   function toMenu() {
     cancelTimers(); clearInput(); state = 'menu'; run = null; arming = false;
-    game = new Game({ level: 0, seed: 2026 }); renderer.load(game); renderer.camera = 'orbit'; backdrop(0);
+    game = new Game({ level: 0, seed: 2026 }); renderer.load(game); renderer.camera = 'orbit'; worldColour(0);
     for (const id of ['hud', 'card', 'count', 'banner', 'results', 'pause', 'how', 'settings', 'loading']) show(id, false);
     $('bPlay').disabled = false; menuStats(); show('menu'); audio.pause(); status();
   }
@@ -92,7 +92,7 @@
   function loadLevel(fresh) {
     cancelTimers(); clearInput(); impact = shake = bolt = 0;
     game = new Game({ level: run.level, score: run.score, letters: run.letters }); renderer.load(game); renderer.camera = prefs.camera; renderer.resetCamera = true;
-    const cfg = game.config, world = WORLDS[cfg.world]; backdrop(cfg.world);
+    const cfg = game.config, world = WORLDS[cfg.world]; worldColour(cfg.world);
     $('cKind').textContent = `WORLD ${cfg.world + 1} · ${world.name}`; $('cTitle').textContent = cfg.name; $('cRound').textContent = `SECTOR ${run.level + 1} / ${STAGES.length}`;
     $('cDesc').textContent = fresh ? cfg.description : 'Try again. ' + (run.lives === 1 ? 'Last life.' : run.lives + ' lives left.');
     show('banner', false); show('pause', false); show('hud'); show('card'); state = 'card'; updateHud(); drawRadar(); status();
