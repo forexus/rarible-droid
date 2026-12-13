@@ -11,6 +11,7 @@
     'REACTOR TIMEOUT': 'Time ran out. The core has detonated.', 'EDGE COLLISION': 'You went over a bare edge.', 'TAIL COLLISION': 'You crossed your own trail.',
     'BARRIER COLLISION': 'You hit a barrier.', 'VENT BLAST': 'A vent fired under you.', 'DRONE COLLISION': 'A patrol drone caught you.', LEFT: 'You ended the run.',
   };
+  let settingsFromPause = false;   // the settings panel was opened from the pause panel
   let renderer, game = new Game({ seed: 2026 }), state = 'loading', run = null, last = 0, raf = 0, time = 0, hudClock = 0, impact = 0, bolt = 0, shake = 0, contextLost = false, arming = false, siteControls = false, timers = [];
   const held = new Set();
   const prefs = { sound: true, music: true, fx: !matchMedia('(prefers-reduced-motion: reduce)').matches, camera: 'chase' }, stats = { best: 0, sector: 0, runs: 0 };
@@ -109,7 +110,7 @@
     if (state !== 'playing') return; game.pause(); state = 'paused'; clearInput(); audio.pause();
     $('pCopy').textContent = `Sector ${run.level + 1} of ${STAGES.length} · ${fmt(game.score)} points · ${run.lives} ${run.lives === 1 ? 'life' : 'lives'}`; show('pause'); status();
   }
-  function resume() { if (state !== 'paused' || contextLost) return; show('pause', false); show('settings', false); game.start(); state = 'playing'; clearInput(); audio.start().catch(() => {}); canvas.focus({ preventScroll: true }); status(); }
+  function resume() { if (state !== 'paused' || contextLost) return; settingsFromPause = false; show('pause', false); show('settings', false); game.start(); state = 'playing'; clearInput(); audio.start().catch(() => {}); canvas.focus({ preventScroll: true }); status(); }
   function cleared(bonus) {
     state = 'clear'; clearInput(); run.score = game.score; run.letters = game.letters >= 7 ? 0 : game.letters; run.energy += game.collected;
     audio.play('win'); bolt = prefs.fx ? .8 : 0;
@@ -224,7 +225,7 @@
     e.preventDefault();
     if (!e.repeat) {
       if (k === 'ArrowLeft' || k === 'a') turn(-1); if (k === 'ArrowRight' || k === 'd') turn(1); if (k === 'c' && inRun()) toggleCamera();
-      if (k === 'p' || k === 'Escape') { if (state === 'playing') pause(); else if (state === 'paused') resume(); }
+      if (k === 'p' || k === 'Escape') { if (state === 'playing') pause(); else if (state === 'paused' && settingsFromPause && k === 'Escape') { settingsFromPause = false; show('settings', false); show('pause'); } else if (state === 'paused') resume(); }
       if (k === 'Enter') { if (state === 'menu' && $('how').hidden && $('settings').hidden) start(); else if (state === 'over') start(); else if (state === 'paused') resume(); }
     }
     setHeld(k, true);
@@ -237,8 +238,8 @@
   for (const [id, name] of [['tTurbo', 'turbo'], ['tBrake', 'brake']]) { on($(id), 'pointerdown', (e) => { e.preventDefault(); try { $(id).setPointerCapture(e.pointerId); } catch { /* pointer already gone */ } setHeld(name, true); }); for (const ev of ['pointerup', 'pointercancel', 'lostpointercapture']) on($(id), ev, () => setHeld(name, false)); }
   on($('tCam'), 'pointerdown', (e) => { e.preventDefault(); toggleCamera(); });
   $('bPlay').onclick = start; $('bAgain').onclick = start; $('bMenu').onclick = () => { audio.play('ui'); toMenu(); };
-  $('bHow').onclick = () => { audio.start().catch(() => {}); audio.play('ui'); show('how'); }; $('bSettings').onclick = () => { audio.start().catch(() => {}); audio.play('ui'); show('settings'); }; $('bPSettings').onclick = () => { audio.play('ui'); show('settings'); };
-  document.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => { audio.play('ui'); b.closest('.ui').hidden = true; }; });
+  $('bHow').onclick = () => { audio.start().catch(() => {}); audio.play('ui'); show('how'); }; $('bSettings').onclick = () => { audio.start().catch(() => {}); audio.play('ui'); show('settings'); }; $('bPSettings').onclick = () => { audio.play('ui'); settingsFromPause = true; show('pause', false); show('settings'); };   // settings takes the place of the pause panel
+  document.querySelectorAll('[data-close]').forEach((b) => { b.onclick = () => { audio.play('ui'); b.closest('.ui').hidden = true; if (settingsFromPause) { settingsFromPause = false; if (state === 'paused') show('pause'); } }; });   // Done brings the pause panel back
   $('bPause').onclick = () => (state === 'paused' ? resume() : pause()); $('bResume').onclick = resume; $('bCam').onclick = toggleCamera;
   $('bQuit').onclick = () => { if (state !== 'paused') return; run.score = game.score; run.energy += game.collected; finish(false, 'LEFT'); };
   $('oSound').onclick = () => { prefs.sound = !prefs.sound; applyPrefs(); save(); }; $('oMusic').onclick = () => { prefs.music = !prefs.music; applyPrefs(); save(); }; $('oFx').onclick = () => { prefs.fx = !prefs.fx; applyPrefs(); save(); };

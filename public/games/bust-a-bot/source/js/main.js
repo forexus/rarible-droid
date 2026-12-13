@@ -24,6 +24,7 @@ let state = 'loading';     // loading, menu, card, playing, paused, clear, dead,
 let game = new Game({ level: 0, seed: 2026 });
 let run = null;            // { level, score, lives, charges }
 let aim = Math.PI / 2, steer = 0, steerHeld = 0, last = 0, raf = 0, hudClock = 0, arming = false, siteControls = false, auto = false;
+let settingsFromPause = false;   // the settings panel was opened from the pause panel
 let timers = [], bot = { wait: 1, target: null }, lastTick = 99, popAt = 0, crashAt = 0, sentScore = -1, reported = false;
 const later = (seconds, fn) => { const id = setTimeout(() => { timers = timers.filter((t) => t !== id); fn(); }, seconds * 1000); timers.push(id); };
 const cancelTimers = () => { timers.forEach(clearTimeout); timers = []; };
@@ -81,7 +82,7 @@ function pause() {
   if (state !== 'playing') return; game.pause(); state = 'paused'; steer = 0; sound.pause();
   $('pCopy').textContent = `Sector ${run.level + 1} of ${LEVELS.length} · ${fmt(game.score)} points · ${run.lives} ${run.lives === 1 ? 'life' : 'lives'}`; show('pause'); status();
 }
-function resume() { if (state !== 'paused') return; show('pause', false); show('settings', false); game.start(); state = 'playing'; sound.wake(); sound.setScene(game.cfg.zone, true, game.time <= 15); canvas.focus({ preventScroll: true }); status(); }
+function resume() { if (state !== 'paused') return; settingsFromPause = false; show('pause', false); show('settings', false); game.start(); state = 'playing'; sound.wake(); sound.setScene(game.cfg.zone, true, game.time <= 15); canvas.focus({ preventScroll: true }); status(); }
 function finish(won) {
   cancelTimers(); state = 'over'; steer = 0;
   const score = Math.max(run.score, won ? game.score : run.score), reached = run.level + 1;
@@ -190,7 +191,7 @@ on(document, 'keydown', (e) => {
   const k = e.key.length === 1 ? e.key.toLowerCase() : e.key;
   if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(k)) e.preventDefault();
   if (e.repeat) return; sound.wake();
-  if (k === 'p' || k === 'Escape') { if (state === 'playing') pause(); else if (state === 'paused') resume(); else for (const id of ['how', 'settings']) show(id, false); return; }
+  if (k === 'p' || k === 'Escape') { if (state === 'playing') pause(); else if (state === 'paused' && settingsFromPause && k === 'Escape') { settingsFromPause = false; show('settings', false); show('pause'); } else if (state === 'paused') resume(); else for (const id of ['how', 'settings']) show(id, false); return; }
   if (state !== 'playing') { if ((k === 'Enter' || k === ' ') && state === 'menu' && $('how').hidden && $('settings').hidden) start(); return; }
   if (k === 'ArrowLeft' || k === 'a') { keysDown.add('l'); setSteer(-1); } else if (k === 'ArrowRight' || k === 'd') { keysDown.add('r'); setSteer(1); }
   else if (k === ' ' || k === 'ArrowUp' || k === 'w') fire(); else if (k === 's' || k === 'ArrowDown' || k === 'x') swap();
@@ -206,9 +207,9 @@ on(canvas, 'pointerup', (e) => { if (!pressed) return; pressed = false; point(e)
 on(canvas, 'pointercancel', () => { pressed = false; });
 on(canvas, 'contextmenu', (e) => { e.preventDefault(); swap(); });
 for (const [id, fn] of [['bPlay', start], ['bAgain', start], ['bMenu', toMenu], ['bPause', pause], ['bResume', resume], ['bQuit', endRun], ['pSwap', swap],
-  ['bHow', () => { sound.wake(); sound.play('ui'); show('how'); }], ['bSettings', () => { sound.wake(); sound.play('ui'); show('settings'); }], ['bPSettings', () => show('settings')]]) on($(id), 'click', fn);
+  ['bHow', () => { sound.wake(); sound.play('ui'); show('how'); }], ['bSettings', () => { sound.wake(); sound.play('ui'); show('settings'); }], ['bPSettings', () => { sound.play('ui'); settingsFromPause = true; show('pause', false); show('settings'); }]]) on($(id), 'click', fn);   // settings takes the place of the pause panel
 for (const b of document.querySelectorAll('.pwb[data-power]')) on(b, 'click', () => power(b.dataset.power));
-for (const b of document.querySelectorAll('[data-close]')) on(b, 'click', () => { show('how', false); show('settings', false); });
+for (const b of document.querySelectorAll('[data-close]')) on(b, 'click', () => { show('how', false); show('settings', false); if (settingsFromPause) { settingsFromPause = false; if (state === 'paused') show('pause'); } });   // Done brings the pause panel back
 for (const [id, k] of [['oSound', 'sound'], ['oMusic', 'music'], ['oFx', 'fx'], ['oGuide', 'guide']]) on($(id), 'click', () => { prefs[k] = !prefs[k]; save(); applyPrefs(); sound.wake(); sound.play('ui'); });
 // the game's own touch bar (when the site does not provide one)
 const hold = (id, dir) => { const el = $(id); on(el, 'pointerdown', (e) => { e.preventDefault(); sound.wake(); el.classList.add('on'); setSteer(dir); }); for (const ev of ['pointerup', 'pointercancel', 'pointerleave']) on(el, ev, () => { el.classList.remove('on'); if (steer === dir) setSteer(0); }); };
