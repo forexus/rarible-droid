@@ -602,9 +602,19 @@ export async function postGameScore(game: BoardGame, score: number, opts: { win?
   return { ok: !!res?.ok && res.body.ok !== false, newBest: res?.body.newBest === true };
 }
 
-export async function loadGameBoard(game: BoardGame): Promise<{ ok: boolean; note: string; rows: GameBoardRow[] }> {
-  const res = await askBot("POST", "/v1/game-board", { game }).catch(() => null);
-  if (!res?.ok || res.body.ok === false || !Array.isArray(res.body.rows)) return { ok: false, note: text(res?.body.error) || "The board could not be loaded.", rows: [] };
+export type GamePrize = { place: number; discord_id: string; username: string; score: number; points: number };
+/** What the bot says about one day of a daily board. A board day ends at 23:00 UTC. */
+export type DailyBoard = { day: string; today: string; open: boolean; ends: string; prizes: number[]; paidDay: string; paid: GamePrize[] };
+
+/** One game's board: all time, or one day ("daily", today unless a day is given as YYYY-MM-DD). */
+export async function loadGameBoard(game: BoardGame, opts: { period?: "all" | "daily"; day?: string } = {}): Promise<{ ok: boolean; note: string; rows: GameBoardRow[]; daily: DailyBoard | null }> {
+  const body: Record<string, unknown> = { game };
+  if (opts.period === "daily") {
+    body.period = "daily";
+    if (opts.day) body.day = opts.day;
+  }
+  const res = await askBot("POST", "/v1/game-board", body).catch(() => null);
+  if (!res?.ok || res.body.ok === false || !Array.isArray(res.body.rows)) return { ok: false, note: text(res?.body.error) || "The board could not be loaded.", rows: [], daily: null };
   const rows = (res.body.rows as Record<string, unknown>[]).map((r) => ({
     discord_id: text(r.discord_id),
     username: text(r.username) || "collector",
@@ -614,7 +624,22 @@ export async function loadGameBoard(game: BoardGame): Promise<{ ok: boolean; not
     wins: Number(r.wins) || 0,
     plays: Number(r.plays) || 0,
   }));
-  return { ok: true, note: "", rows };
+  if (opts.period !== "daily") return { ok: true, note: "", rows, daily: null };
+  // an older bot answers the all-time board whatever is asked: say so instead of showing it as today's
+  if (res.body.period !== "daily") return { ok: false, note: "Daily boards start once the bot is updated.", rows: [], daily: null };
+  const paid = Array.isArray(res.body.paid)
+    ? (res.body.paid as Record<string, unknown>[]).map((r) => ({ place: Number(r.place) || 0, discord_id: text(r.discord_id), username: text(r.username) || "collector", score: Number(r.score) || 0, points: Number(r.points) || 0 }))
+    : [];
+  const daily: DailyBoard = {
+    day: text(res.body.day),
+    today: text(res.body.today),
+    open: res.body.open === true,
+    ends: text(res.body.ends),
+    prizes: Array.isArray(res.body.prizes) ? (res.body.prizes as unknown[]).map((n) => Number(n) || 0) : [],
+    paidDay: text(res.body.paid_day),
+    paid,
+  };
+  return { ok: true, note: "", rows, daily };
 }
 
 /** Staff: remove a member's records for one game (or "all"). */

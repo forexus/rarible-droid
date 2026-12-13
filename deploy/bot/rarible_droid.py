@@ -5316,7 +5316,7 @@ async def start_http() -> None:
     house_games.register(app, signature_ok, casino_award, profile_row, check_recorded_game_roles)
     import game_boards
     game_boards.register(app, signature_ok=signature_ok, staff_request=staff_request, supabase=supabase, runs=_runs,
-                         shared_read=shared_read, forget=lambda key: _shared_reads.pop(key, None), mem=lambda: MEM.data)
+                         shared_read=shared_read, forget=lambda key: _shared_reads.pop(key, None), mem=lambda: MEM.data, award=award)
     import daily_fortune_http
     daily_fortune_http.register(app, signature_ok, profile_row, supabase)
     # Give back whatever the tables held when the bot last stopped, before anyone can sit down.

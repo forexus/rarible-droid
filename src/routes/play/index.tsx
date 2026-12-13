@@ -104,9 +104,10 @@ const arcade = [
   {
     href: "/play/bust-a-bot",
     title: "Bust-A-Bot",
-    copy: "Bubble arcade. Match three, bank the shot. 1 point for every 100 score.",
-    video: "/games/bust-a-bot/assets/bust-a-bot-promo.mp4",
-    poster: "/games/bust-a-bot/assets/bust-a-bot-poster.jpg",
+    copy: "Crystal ball shooter in 3D. Match three, drop the cluster, beat the clock. Thirty sectors, three lives. 1 point for every 100 score.",
+    poster: "/games/bust-a-bot/assets/bust-a-bot-poster.jpg?v=3d-1",
+    video: "/games/bust-a-bot/assets/bust-a-bot-promo.mp4?v=3d-1",
+    webm: "/games/bust-a-bot/assets/bust-a-bot-promo.webm?v=3d-1",
   },
   { href: "/play/orbit", title: "Orbit Rush", copy: "Spin the ship, break the rocks, grab weapons. 10 points a run.", ...promo("orbit-rush") },
 ] as const;
