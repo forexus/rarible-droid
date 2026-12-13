@@ -1,0 +1,78 @@
+<meta name="theme-color" content="#060a1c"><meta name="description" content="Rariman: thirty mazes, rogue bots, lightning. A 3D maze chase for Rarible Droid.">
+<title>Rariman / Rarible Droid</title><!--ICON-->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Inter:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="../dump-guys/platform-controls.css?v=2">
+<style>
+/*STYLE*/
+</style>
+<div id="app">
+  <canvas id="scene" tabindex="0" aria-label="Rariman. Arrow keys steer through the maze. Space hops over a bot. P pauses."></canvas>
+  <div id="vignette" class="ui"></div><div id="flash" class="ui"></div>
+  <div id="pops"></div>
+
+  <div id="loading" class="ui"><div><div class="bean"></div><h1 class="logo"><span class="l1">RARI</span><span class="l2">MAN</span></h1><p id="loadMsg">Raising the walls</p></div></div>
+
+  <div id="menu" class="ui" hidden><div class="slab">
+    <div class="eyebrow">Thirty mazes · five zones</div>
+    <h1 class="logo"><span class="l1">RARI</span><span class="l2">MAN</span></h1>
+    <p class="tagline">Collect every data bit. Grab a volt core to turn the rogue bots and knock them offline. Hop over trouble, and mind the lightning.</p>
+    <div class="menuBtns">
+      <button class="btn primary" id="bPlay">Play ▸</button>
+      <button class="btn alt" id="bHow">How to play</button>
+      <button class="btn alt" id="bSettings">Settings</button>
+    </div>
+    <div class="stats"><div><b id="sBest">0</b>BEST SCORE</div><div><b id="sSector">–</b>BEST MAZE</div><div><b id="sRuns">0</b>RUNS</div></div>
+    <div class="droid">A <i>Rarible Droid</i> floor game</div>
+  </div></div>
+
+  <div id="how" class="ui" hidden><div class="panel" role="dialog" aria-label="How to play">
+    <button class="btn small alt close" data-close>Got it</button>
+    <h2>How to play</h2>
+    <div class="keys">
+      <span><kbd>←</kbd> <kbd>→</kbd> <kbd>↑</kbd> <kbd>↓</kbd> / <kbd>W</kbd> <kbd>A</kbd> <kbd>S</kbd> <kbd>D</kbd></span><span>Steer. Rariman keeps going and takes the turn as soon as there is one</span>
+      <span><kbd>Space</kbd></span><span>Hop over a bot. The hop takes three seconds to recharge</span>
+      <span><kbd>P</kbd> / <kbd>Esc</kbd></span><span>Pause</span>
+    </div>
+    <p style="margin-top:10px">On a phone: use the bar, or swipe on the maze to steer and tap it to hop.</p>
+    <h3>THE MAZE</h3>
+    <p>Collect <b>every data bit</b> to clear a maze. The four gold <b>volt cores</b> turn the bots blue for a few seconds: run into them to knock them offline for 200, 400, 800 and 1,600. Their cores fly home and they come back. Tunnels lead off one side and back in on the other.</p>
+    <h3>PICKUPS</h3>
+    <p><b>LIGHTNING</b> knocks out every bot near you · <b>FREEZE</b> stops them · <b>MAGNET</b> pulls bits in · <b>TURBO</b> makes you fast · <b>SHIELD</b> takes one hit · <b>BONUS</b> is points.</p>
+    <h3>THE RUN</h3>
+    <p><b>Thirty mazes</b> in five zones; they get bigger, the bots get faster and more of them come. From the second zone a <b>storm</b> rolls in: a red mark on the floor means lightning is about to hit it. Three lives, and an extra one at 15,000.</p>
+  </div></div>
+
+  <div id="settings" class="ui" hidden><div class="panel" role="dialog" aria-label="Settings">
+    <button class="btn small alt close" data-close>Done</button>
+    <h2>Settings</h2>
+    <h3>SOUND</h3><div class="row"><button class="chip on" id="oSound">Effects</button><button class="chip on" id="oMusic">Music</button></div>
+    <h3>PICTURE</h3><div class="row"><button class="chip on" id="oFx">Glow, shake and flashes</button></div>
+  </div></div>
+
+  <div id="hud" class="ui" hidden>
+    <div class="tl"><span class="tag" id="hZone">ZONE 1</span><div class="roundName" id="hName">MAZE 1</div></div>
+    <div class="tr"><div class="counter"><b id="hBits">0</b><span>BITS</span></div><div class="counter"><b id="hScore">0</b><span>SCORE</span></div><button class="iconbtn" id="bPause" aria-label="Pause" title="Pause (P)">❚❚</button></div>
+    <div class="bl"><div class="pw life" id="hLives"><i>●●●</i>LIVES</div><div class="pw hopbox" id="hHop"><i>HOP</i><div id="hHopBar"><div id="hHopFill"></div></div></div><div class="pw power" id="hPower" hidden><i id="hPowerName"></i>ON</div></div>
+    <div class="br"><div class="meter" id="hMeter"><div class="f" id="hMeterF"></div><span id="hMeterT">MAZE 1 / 30</span></div></div>
+  </div>
+  <div id="toast" role="status"></div>
+  <div id="card" class="ui" hidden></div><div id="count" class="ui" hidden></div>
+  <div id="banner" class="ui" hidden></div>
+
+  <div id="results" class="ui" hidden><div class="panel">
+    <div class="resHead"><h2 id="rTitle">Run over</h2><span class="tag" id="rSub"></span></div>
+    <p id="rCopy"></p>
+    <div class="rgrid" id="rGrid"></div>
+    <div class="actions"><button class="btn primary" id="bAgain">Play again ▸</button><button class="btn alt" id="bMenu">Menu</button></div>
+  </div></div>
+
+  <div id="pause" class="ui" hidden><div class="panel">
+    <h2>Paused</h2><p id="pCopy">The maze is on hold. Take your time.</p>
+    <div class="actions"><button class="btn primary" id="bResume">Resume</button><button class="btn alt" id="bPSettings">Settings</button><button class="btn pink" id="bQuit">End run</button></div>
+  </div></div>
+</div>
+<div id="bbTouch" class="dg-platform-controls dg-docked" role="group" aria-label="Rariman touch controls" hidden>
+  <div class="rm-pad"><button class="u" id="tUp" aria-label="Up">↑</button><button class="l" id="tLeft" aria-label="Left">←</button><button class="d" id="tDown" aria-label="Down">↓</button><button class="r" id="tRight" aria-label="Right">→</button></div>
+  <div class="dg-actions rm-actions"><button class="dg-jump" id="tHop" aria-label="Hop"><span>HOP</span></button></div>
+</div>
+<!--SCRIPT-->

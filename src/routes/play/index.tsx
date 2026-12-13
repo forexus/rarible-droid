@@ -38,10 +38,10 @@ const originals = [
   {
     href: "/play/rariman",
     title: "Rariman",
-    copy: "3D maze chase. Clear the grid, knock the bots offline, hop over trouble. 1 point for every 100 score.",
-    poster: "/games/rariman/assets/game-card.jpg",
-    video: "/games/rariman/assets/Rariman-promo.mp4",
-    webm: "/games/rariman/assets/Rariman-promo.webm",
+    copy: "3D maze chase. Thirty mazes, rogue bots, lightning storms and pickups. Knock the bots offline, hop over trouble. Free to play, 1 point for every 500 score.",
+    poster: "/games/rariman/assets/game-card.jpg?v=3d-1",
+    video: "/games/rariman/assets/Rariman-promo.mp4?v=3d-1",
+    webm: "/games/rariman/assets/Rariman-promo.webm?v=3d-1",
   },
   {
     href: "/play/r-stack",
