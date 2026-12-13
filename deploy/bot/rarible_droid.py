@@ -3228,6 +3228,9 @@ _STAKE_GAMES = {
     "R-Snakes": 80,
     "Orbit Rush": 500,
 }
+# Games that pay as the run goes (a cleared level or wave pays right away), so one paid run may
+# bank several times, up to the game's cap in total. The others bank once, when the run ends.
+_PAY_AS_YOU_GO = {"Bust-A-Bot", "Orbit Rush"}
 _EXACT_EARNS = {
     "Klondike clear": 60,
     "FreeCell clear": 80,
@@ -3454,7 +3457,7 @@ def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> st
                 return "That stake was not accepted."
             key = f"{discord_id}|{game}"
             held = [stamp for stamp in _run_stakes.get(key, []) if now - stamp < 3600]
-            if game == "Bust-A-Bot":
+            if game in _PAY_AS_YOU_GO:
                 while held and _run_paid.get(f"{key}|{held[0]}", 0) > 0:
                     _run_paid.pop(f"{key}|{held.pop(0)}", None)
             if held and now - held[-1] < 8:
@@ -3485,7 +3488,7 @@ def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> st
         open_runs = [stamp for stamp in _run_stakes.get(key, []) if now - stamp < 3600]
         if not open_runs:
             return "Start a paid run before banking that score."
-        if game == "Bust-A-Bot":
+        if game in _PAY_AS_YOU_GO:
             stamp = open_runs[0]
             paid_key = f"{key}|{stamp}"
             used = _run_paid.get(paid_key, 0)
