@@ -1,6 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
+import { BustControls } from "@/components/bust-controls";
 import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { useFloor } from "@/lib/store";
@@ -13,6 +14,11 @@ const PAY = 100;
 const CAP = 600;
 const GAME = "rarible-droid-bust-a-bot";
 const HOST = "rarible-droid-host";
+// The number changes with every release of the game, so browsers never keep showing an old copy.
+const GAME_SRC = "/games/bust-a-bot/index.html?embed=1&v=3d-1";
+
+type BustState = { score: number; status: string; level: number };
+type RunStatus = { mode: "menu" | "run" | "pause" | "over"; playing: boolean; power: string; charges: number };
 
 function Page() {
   return (
@@ -20,7 +26,7 @@ function Page() {
       <p className="text-xs font-semibold uppercase tracking-widest text-volt">Solo</p>
       <h1 className="mt-2 font-wordmark text-4xl">Bust-A-Bot</h1>
       <p className="mt-1 max-w-xl text-sm text-mute">
-        Aim, match three, drop the cluster. {STAKE} points a run. Every {PAY} on the board pays 1 point, as soon as a sector clears and again if the run goes on, up to {CAP}.
+        Aim the cannon, match three crystal balls, drop the cluster. Thirty sectors in five zones, each with less time than the last. Every run starts at sector 1 with three lives. {STAKE} points a run. Every {PAY} on the board pays 1 point, as soon as a sector clears, up to {CAP}.
       </p>
       <PauseNote />
       <NeedLink>
@@ -40,18 +46,43 @@ function Cabinet() {
   const banked = useRef(0);
   const [score, setScore] = useState(0);
   const [live, setLive] = useState(false);
-  const [shot, setShot] = useState("normal");
-  const [charges, setCharges] = useState<number | null>(null);
+  // What the game reports. Phones: during a run the game takes the whole screen (no site header or
+  // footer) and the control bar sits in its own strip below it, like Dump Guys.
+  const [status, setStatus] = useState<RunStatus>({ mode: "menu", playing: false, power: "none", charges: 0 });
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(pointer: coarse) and (max-width: 1023px)");
+    const update = () => setPhone(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const full = phone && (status.mode === "run" || status.mode === "pause");
+  const buttons = full && status.mode === "run";
+  useEffect(() => {
+    if (!full) return;
+    const html = document.documentElement;
+    const before = [html.style.overflow, document.body.style.overflow];
+    html.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    return () => {
+      html.style.overflow = before[0];
+      document.body.style.overflow = before[1];
+    };
+  }, [full]);
   const points = useFloor((s) => s.members.find((m) => m.id === "me")?.points ?? 0);
 
-  function tell(command: "start" | "deny") {
-    const frame = frameRef.current?.contentWindow;
-    if (!frame) return;
-    frame.postMessage({ source: HOST, command }, window.location.origin);
+  function api() {
+    return (frameRef.current?.contentWindow as (Window & { BustABot?: { getState: () => BustState; destroy: () => void } }) | null)?.BustABot;
   }
 
+  function tell(command: "start" | "deny" | "site-controls") {
+    frameRef.current?.contentWindow?.postMessage({ source: HOST, command }, window.location.origin);
+  }
+
+  /* Points for the score so far. A cleared sector pays right away; "settle" closes the run. */
   function payout(raw: number, settle: boolean) {
-    if (practiceRef.current) return;
+    if (awarded.current || practiceRef.current) return;
     const due = Math.min(CAP, Math.floor(Math.max(0, raw) / PAY));
     const delta = due - banked.current;
     if (settle) {
@@ -59,7 +90,7 @@ function Cabinet() {
       setLive(false);
     }
     if (delta <= 0) {
-      if (settle && banked.current === 0 && raw > 0) toast("Run over. No points back.");
+      if (settle && banked.current === 0) toast("Run over. No points back.");
       return;
     }
     banked.current = due;
@@ -71,16 +102,19 @@ function Cabinet() {
     function onMessage(event: MessageEvent) {
       if (event.origin !== window.location.origin) return;
       if (event.source !== frameRef.current?.contentWindow) return;
-      const data = event.data as { source?: string; event?: string; score?: number; level?: number; mode?: string; won?: boolean } | null;
+      const data = event.data as { source?: string; event?: string; score?: number; level?: number; won?: boolean; mode?: string; playing?: boolean; power?: string; charges?: number } | null;
       if (!data || data.source !== GAME) return;
-      if (typeof data.score === "number") setScore(data.score);
+      if (typeof data.score === "number" && data.event !== "status") setScore(data.score);
+      if (data.event === "ready" || data.event === "status") {
+        // tell the game this page draws the phone buttons, so it does not draw its own
+        tell("site-controls");
+        if (data.event === "status")
+          setStatus({ mode: data.mode === "run" || data.mode === "pause" || data.mode === "over" ? data.mode : "menu", playing: data.playing === true, power: typeof data.power === "string" ? data.power : "none", charges: Number(data.charges) || 0 });
+        return;
+      }
       if (data.event === "request-start") {
-        const api = (frameRef.current?.contentWindow as (Window & { BustAMove?: { getState: () => { score: number; status: string } } }) | null)?.BustAMove;
-        const prev = api?.getState();
-        if (prev && prev.status !== "playing" && !awarded.current) payout(prev.score, true);
         if (practiceRef.current) {
           awarded.current = true;
-          banked.current = 0;
           setLive(true);
           setScore(0);
           tell("start");
@@ -99,46 +133,23 @@ function Cabinet() {
         tell("start");
         return;
       }
-      if (data.event === "menu") {
-        payout(Number(data.score) || 0, true);
+      if (data.event === "levelclear") {
+        payout(Number(data.score) || 0, false);
         return;
       }
+      // The game reports "gameover" once per run: out of lives, ended from the pause menu, or all 30 sectors cleared.
       if (data.event === "gameover") {
-        const continuing = data.won === true && data.mode === "arcade" && Number(data.level) < 12;
-        payout(Number(data.score) || 0, !continuing);
-        if (!continuing && !practiceRef.current) void postGameScore("bust-a-bot", Math.floor(Number(data.score)));
+        const total = Math.max(0, Math.floor(Number(data.score) || 0));
+        if (!practiceRef.current && !awarded.current) void postGameScore("bust-a-bot", total);
+        payout(total, true);
       }
     }
     window.addEventListener("message", onMessage);
     return () => {
       window.removeEventListener("message", onMessage);
-      const frame = frameRef.current?.contentWindow as (Window & { BustAMove?: { getState: () => { score: number; status: string } } }) | null;
-      const state = frame?.BustAMove?.getState();
-      if (state && state.status !== "menu" && state.score > 0) payout(state.score, true);
-    };
-  }, []);
-
-  useEffect(() => {
-    const frame = frameRef.current;
-    const mq = window.matchMedia("(max-width: 1023px)");
-    function send() {
-      frameRef.current?.contentWindow?.postMessage({ source: HOST, command: "touch-dock", on: mq.matches }, window.location.origin);
-    }
-    function read() {
-      const api = (frameRef.current?.contentWindow as (Window & { BustABot?: { getState: () => { charges?: number; power?: string } } }) | null)?.BustABot;
-      const next = api?.getState();
-      if (!next) return;
-      if (typeof next.charges === "number") setCharges(next.charges);
-      if (next.power) setShot(next.power);
-    }
-    const timer = window.setInterval(read, 400);
-    mq.addEventListener("change", send);
-    frame?.addEventListener("load", send);
-    send();
-    return () => {
-      window.clearInterval(timer);
-      mq.removeEventListener("change", send);
-      frame?.removeEventListener("load", send);
+      const state = api()?.getState();
+      if (state && (state.status === "playing" || state.status === "paused") && state.score > 0) payout(state.score, true);
+      api()?.destroy();
     };
   }, []);
 
@@ -153,52 +164,18 @@ function Cabinet() {
         </span>
         <span className="text-mute">{practice ? "Practice. Points stay put." : `${formatPts(points)} on your account`}</span>
       </div>
-      <iframe
-        ref={frameRef}
-        src="/games/bust-a-bot/index.html?embed=1&v=points"
-        title="Bust-A-Bot"
-        allow="autoplay; fullscreen"
-        className="block h-[920px] w-full rounded-card border border-line bg-ink sm:h-[1000px]"
-      />
-      <div className="play-dock shots" aria-label="Shot controls">
-        <button
-          type="button"
-          className="wide"
-          onPointerDown={(e) => {
-            e.preventDefault();
-            (frameRef.current?.contentWindow as (Window & { BustABot?: { swapBubbles: () => void } }) | null)?.BustABot?.swapBubbles();
-          }}
-          aria-label={charges == null ? "Swap bubbles" : `Swap bubbles, ${charges} charges`}
-        >
-          SWAP
-          <br />
-          {charges ?? "–"}
-        </button>
-        {(
-          [
-            ["normal", "GLASS"],
-            ["thunder", "BOLT"],
-            ["color", "COLOR"],
-            ["nova", "NOVA"],
-            ["fire", "FLARE"],
-            ["water", "TIDE"],
-          ] as const
-        ).map(([id, label]) => (
-          <button
-            key={id}
-            type="button"
-            className={shot === id ? "wide on" : "wide"}
-            disabled={id !== "normal" && charges === 0}
-            onPointerDown={(e) => {
-              e.preventDefault();
-              (frameRef.current?.contentWindow as (Window & { BustABot?: { choose: (name: string) => void } }) | null)?.BustABot?.choose(id);
-              setShot(id);
-            }}
-          >
-            {label}
-          </button>
-        ))}
+      {/* The box keeps the game's place in the page while the game itself is lifted to full screen. */}
+      <div style={{ height: phone ? "max(460px, calc(100svh - 56px - 88px - 70px - env(safe-area-inset-bottom, 0px)))" : "max(640px, calc(100svh - 210px))" }}>
+        <iframe
+          ref={frameRef}
+          src={GAME_SRC}
+          title="Bust-A-Bot"
+          allow="autoplay; fullscreen"
+          className={full ? "fixed inset-x-0 top-0 z-50 w-full bg-ink" : "block h-full w-full rounded-card border border-line bg-ink"}
+          style={full ? { height: buttons ? "calc(100dvh - 150px - env(safe-area-inset-bottom, 0px))" : "100dvh" } : undefined}
+        />
       </div>
+      <BustControls frame={frameRef} active={phone && status.mode === "run"} docked={full} power={status.power} charges={status.charges} />
     </div>
   );
 }
