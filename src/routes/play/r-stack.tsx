@@ -9,7 +9,7 @@ import { useGameRun, postGameScore } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/r-stack")({ component: Page });
 
-const PAY = 300;
+const PAY = 100;
 const CAP = 400;
 const GAME = "rarible-droid-r-stack";
 const HOST = "rarible-droid-host";

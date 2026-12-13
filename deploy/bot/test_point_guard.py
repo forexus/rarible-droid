@@ -60,10 +60,10 @@ class PointGuardTest(unittest.TestCase):
         self.assertIsNotNone(bot.client_point_gate("3", "earn", 1001, "R-Ari"))
 
     def test_table_wins_pay(self) -> None:
-        self.assertIsNone(bot.client_point_gate("5", "earn", 25, "R-Pool"))
+        self.assertIsNone(bot.client_point_gate("5", "earn", 200, "R-Pool"))      # a win
         self.assertIsNone(bot.client_point_gate("5", "earn", 200, "R-Snooker"))
         self.assertIsNotNone(bot.client_point_gate("5", "earn", 201, "R-Snooker"))
-        self.assertIsNotNone(bot.client_point_gate("5", "earn", 101, "R-Pool"))
+        self.assertIsNotNone(bot.client_point_gate("15", "earn", 25, "R-Pool"))     # the old prizes are gone
         self.assertIsNotNone(bot.client_point_gate("6", "earn", 26, "Solvable"))
         self.assertIsNone(bot.client_point_gate("6", "earn", 10, "Solvable"))
         self.assertIsNone(bot.client_point_gate("6", "earn", 25, "Solvable"))
@@ -103,18 +103,33 @@ class PointGuardTest(unittest.TestCase):
         self.assertIsNotNone(bot.client_point_gate("8", "earn", 501, "Orbit Rush"))
         self.assertIsNone(bot.client_point_gate("8", "earn", 500, "Orbit Rush"))
         self.assertIsNone(bot.client_point_gate("8", "spend", -10, "R-Snakes"))
-        self.assertIsNotNone(bot.client_point_gate("8", "earn", 81, "R-Snakes"))
+        self.assertIsNotNone(bot.client_point_gate("8", "earn", 201, "R-Snakes"))
 
-    def test_a_pinball_game_pays_at_most_1000(self) -> None:
-        # one game's payout arrives in steps of 10 when it ends: 100 steps fit, the 101st does not
-        for _ in range(100):
+    def test_a_pinball_game_pays_at_most_500(self) -> None:
+        # one game's payout arrives in steps of 10 when it ends: 50 steps fit, the 51st does not
+        for _ in range(50):
             self.assertIsNone(bot.client_point_gate("12", "earn", 10, "Pinball"))
-        self.assertIn("at most 1,000", bot.client_point_gate("12", "earn", 10, "Pinball"))
+        self.assertIn("at most 500", bot.client_point_gate("12", "earn", 10, "Pinball"))
         self.assertIsNotNone(bot.client_point_gate("12", "earn", 20, "Pinball"))
         # the next game, after the window, pays again
         later = bot.time.time() + bot.PINBALL_GAME_GAP + 1
         with mock.patch.object(bot.time, "time", return_value=later):
             self.assertIsNone(bot.client_point_gate("12", "earn", 10, "Pinball"))
+
+    def test_pool_and_snooker_pay_200_for_a_win_and_50_for_a_loss(self) -> None:
+        for game in ("R-Pool", "R-Snooker"):
+            for bad in (25, 100, 150, 201, 49):
+                self.assertIsNotNone(bot.client_point_gate("13", "earn", bad, game), (game, bad))
+            self.assertIsNone(bot.client_point_gate("13", "earn", 200, game))
+            self.assertIsNotNone(bot.client_point_gate("13", "earn", 50, game))   # a second game cannot end within two minutes
+            later = bot.time.time() + bot.CUE_GAME_GAP + 1
+            with mock.patch.object(bot.time, "time", return_value=later):
+                self.assertIsNone(bot.client_point_gate("13", "earn", 50, game))
+
+    def test_r_snakes_run_pays_up_to_200(self) -> None:
+        self.assertIsNone(bot.client_point_gate("14", "spend", -10, "R-Snakes"))
+        self.assertIsNotNone(bot.client_point_gate("14", "earn", 201, "R-Snakes"))
+        self.assertIsNone(bot.client_point_gate("14", "earn", 200, "R-Snakes"))
 
     def test_orbit_rush_pays_wave_by_wave_up_to_its_cap(self) -> None:
         # The 3D Orbit Rush banks after each cleared wave: several payments in one paid run are fine,

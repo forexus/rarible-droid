@@ -48,7 +48,7 @@ const originals = [
   {
     href: "/play/r-stack",
     title: "R-Stack",
-    copy: "Glass blocks on a turning drum. Fill a ring of twenty-four and it shatters. Thirty levels in five zones, faster every level. Free to play, 1 point for every 300 score.",
+    copy: "Glass blocks on a turning drum. Fill a ring of twenty-four and it shatters. Thirty levels in five zones, faster every level. Free to play, 1 point for every 100 score.",
     poster: "/games/r-stack/assets/game-card.jpg?v=3d-2",
     video: "/games/r-stack/assets/R-Stack-promo.mp4?v=3d-2",
     webm: "/games/r-stack/assets/R-Stack-promo.webm?v=3d-2",
@@ -56,7 +56,7 @@ const originals = [
   {
     href: "/play/snakes",
     title: "R-Snakes",
-    copy: "Chase cam, walls you can climb. Thirty sectors in five worlds, three lives. Clear the nodes before the reactor blows. 10 points a run.",
+    copy: "Chase cam, walls you can climb. Thirty sectors in five worlds, three lives. Clear the nodes before the reactor blows. 10 points a run, 1 point for every 25 score, up to 200.",
     poster: "/games/r-snakes/assets/r-snakes-poster.jpg?v=2.2.1",
     video: "/games/r-snakes/assets/r-snakes-promo.mp4?v=2.2.1",
     webm: "/games/r-snakes/assets/r-snakes-promo.webm?v=2.2.1",
@@ -75,7 +75,7 @@ const arcade = [
   {
     href: "/play/pinball",
     title: "Pinball",
-    copy: "Six drops on a Rarible table. 10 points for every 1,000,000 score, up to 1,000 a game.",
+    copy: "Six drops on a Rarible table. 10 points for every 10,000,000 score, up to 500 a game.",
     poster: "/games/pinball/assets/game-card.jpg?v=play",
     video: "/games/pinball/assets/Pinball-promo.mp4?v=play",
     webm: "/games/pinball/assets/Pinball-promo.webm?v=play",
@@ -99,7 +99,7 @@ const arcade = [
   {
     href: "/play/orbit",
     title: "Orbit Rush",
-    copy: "Asteroids in 3D. Break the rocks, grab eight weapons, chain lightning, bombs and five bosses. Thirty waves, three ships. 10 points a run, 1 point for every 1,000 score.",
+    copy: "Asteroids in 3D. Break the rocks, grab eight weapons, chain lightning, bombs and five bosses. Thirty waves, three ships. 10 points a run, 1 point for every 250 score.",
     poster: "/games/orbit-rush/assets/game-card.jpg?v=3d-1",
     video: "/games/orbit-rush/assets/Orbit-Rush-promo.mp4?v=3d-1",
     webm: "/games/orbit-rush/assets/Orbit-Rush-promo.webm?v=3d-1",
@@ -110,7 +110,7 @@ const relax = [
   {
     href: "/play/r-pool",
     title: "R-Pool",
-    copy: "8-ball in full 3D with real spin. Beat the Droid to the 8-ball. 25, 50 or 100 points for a win.",
+    copy: "8-ball in full 3D with real spin. Beat the Droid to the 8-ball. 200 points for a win, 50 for a loss.",
     poster: "/games/r-pool/poster.jpg?v=relax",
     video: "/games/r-pool/thumbnail.mp4?v=relax",
     webm: "/games/r-pool/thumbnail.webm?v=relax",
@@ -118,7 +118,7 @@ const relax = [
   {
     href: "/play/r-snooker",
     title: "R-Snooker",
-    copy: "Full 3D snooker on a 12 ft table. Red, colour, repeat. 25 to 200 points when you beat the Droid.",
+    copy: "Full 3D snooker on a 12 ft table. Red, colour, repeat. 200 points for a win, 50 for a loss.",
     poster: "/games/r-snooker/poster.jpg?v=relax",
     video: "/games/r-snooker/thumbnail.mp4?v=relax",
     webm: "/games/r-snooker/thumbnail.webm?v=relax",

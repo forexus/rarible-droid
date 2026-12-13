@@ -9,8 +9,8 @@ import { useGameRun, postGameScore } from "@/lib/floor-api";
 export const Route = createFileRoute("/play/pinball")({ component: Page });
 
 const STEP = 10;
-const PER_MILLION = 10;
-const CAP = 1000; // the most one game pays, like the per-run caps of the other games
+const PER_TEN_MILLION = 10;
+const CAP = 500; // the most one game pays, like the per-run caps of the other games
 
 function Game() {
   useGameRun("Pinball");
@@ -29,7 +29,7 @@ function Game() {
         given.current = 0;
       }
       const score = Math.floor(Number(data.score));
-      const target = Number.isFinite(score) ? Math.min(CAP, Math.floor(score / 1_000_000) * PER_MILLION) : 0;
+      const target = Number.isFinite(score) ? Math.min(CAP, Math.floor(score / 10_000_000) * PER_TEN_MILLION) : 0;
       if (target <= given.current || practiceRef.current) {
         given.current = Math.max(given.current, target);
         return;
@@ -83,7 +83,7 @@ function Page() {
       <p className="text-xs font-semibold uppercase tracking-widest text-volt">Arcade</p>
       <h1 className="mt-1 font-wordmark text-4xl">Pinball</h1>
       <p className="mt-2 max-w-xl text-sm text-mute">
-        A black-and-yellow Rarible table. Six drops, multiballs, and the Grand Mint. Every 1,000,000 score pays 10 points when the game ends, up to 1,000 points a game.
+        A black-and-yellow Rarible table. Six drops, multiballs, and the Grand Mint. Every 10,000,000 score pays 10 points when the game ends, up to 500 points a game.
       </p>
       <NeedLink>
         <Game />
