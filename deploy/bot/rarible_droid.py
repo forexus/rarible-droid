@@ -3231,6 +3231,8 @@ _STAKE_GAMES = {
 # Games that pay as the run goes (a cleared level or wave pays right away), so one paid run may
 # bank several times, up to the game's cap in total. The others bank once, when the run ends.
 _PAY_AS_YOU_GO = {"Bust-A-Bot", "Orbit Rush"}
+PINBALL_GAME_CAP = 1000   # the most one Pinball game pays (10 points per 1,000,000 score)
+PINBALL_GAME_GAP = 60     # seconds: payments of one game arrive together when it ends
 _EXACT_EARNS = {
     "Klondike clear": 60,
     "FreeCell clear": 80,
@@ -3481,6 +3483,11 @@ def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> st
     if reason == "Pinball":
         if delta != 10:
             return "That Pinball score was not accepted."
+        # A game pays everything when it ends, in steps of 10, and at most PINBALL_GAME_CAP. A real
+        # game cannot end twice within PINBALL_GAME_GAP, so more than that in the window is refused.
+        recent = sum(d for at, d, r in history if r == "Pinball" and now - at < PINBALL_GAME_GAP)
+        if recent + delta > PINBALL_GAME_CAP:
+            return f"A Pinball game pays at most {PINBALL_GAME_CAP:,} points."
     elif (stake := _stake_reason(reason)):
         game, partial = stake
         cap = _STAKE_GAMES[game]

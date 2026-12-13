@@ -75,7 +75,7 @@ const arcade = [
   {
     href: "/play/pinball",
     title: "Pinball",
-    copy: "Six drops on a Rarible table. 10 points for every 1,000,000 score.",
+    copy: "Six drops on a Rarible table. 10 points for every 1,000,000 score, up to 1,000 a game.",
     poster: "/games/pinball/assets/game-card.jpg?v=play",
     video: "/games/pinball/assets/Pinball-promo.mp4?v=play",
     webm: "/games/pinball/assets/Pinball-promo.webm?v=play",
