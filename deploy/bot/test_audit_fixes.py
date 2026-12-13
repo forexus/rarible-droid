@@ -73,7 +73,7 @@ class RouletteSpotTest(unittest.TestCase):
     def test_only_table_spots(self) -> None:
         wheel = rooms.Roulette()
         for bad in ("sp-a-b", "sp-1-36", "n99", "st-35", "cr-36", "sx-34", "", "x" * 40):
-            self.assertEqual(wheel.place("1", "A", bad, 10, 1000), "Bad bet.", bad)
+            self.assertEqual(wheel.place("1", "A", bad, 100, 1000), "Bad bet.", bad)
         for good in ("n0", "red", "sp-0-3", "sp-1-2", "sp-1-4", "cr-1", "st-34", "sx-31", "ff"):
             self.assertIn(good, rooms.SPOTS)
 

@@ -1,0 +1,126 @@
+<title>Droid Roulette 3D</title>
+<!--ICON-->
+<style>
+:root { --volt: #fbf000; --cyan: #ff1f2e; --ink: #05060a; --panel: #1c070be8; --line: #5a2530; --red: #d4121f; --dim: #bfb3b3; --display: "Arial Black", "Segoe UI Black", system-ui, sans-serif; }
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+html, body { margin: 0; height: 100%; background: var(--ink); color: #fff; font: 14px/1.35 system-ui, -apple-system, "Segoe UI", sans-serif; overflow: hidden; overscroll-behavior: none; user-select: none; -webkit-user-select: none; touch-action: manipulation; }
+#app { position: fixed; inset: 0; }
+canvas#gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+.ui { position: absolute; inset: 0; pointer-events: none; }
+.ui > * { pointer-events: auto; }
+[hidden] { display: none !important; }
+.btn { font: 800 15px var(--display); letter-spacing: .08em; text-transform: uppercase; border: 2px solid #fff; background: #1c070bcc; color: #fff; border-radius: 12px; padding: .8em 1.3em; cursor: pointer; transition: transform .08s, filter .12s, background .12s; }
+.btn:hover { filter: brightness(1.2); } .btn:active { transform: translateY(2px) scale(.98); }
+.btn.go { background: var(--volt); border-color: var(--volt); color: #1c070b; box-shadow: 0 5px 0 #a89f00, 0 0 30px #fbf00055; }
+.btn.cy { border-color: var(--cyan); color: var(--cyan); }
+.btn.red { border-color: var(--red); color: var(--red); }
+.btn:disabled { opacity: .4; pointer-events: none; }
+.btn:focus-visible, input:focus-visible { outline: 3px solid var(--cyan); outline-offset: 2px; }
+/* menu */
+#menu { display: flex; flex-direction: column; justify-content: center; padding: max(24px, env(safe-area-inset-top)) 28px 24px max(34px, env(safe-area-inset-left)); background: linear-gradient(90deg, #05060af2 0%, #05060ab0 38%, transparent 70%); }
+.kicker { font: 800 11px var(--display); letter-spacing: .5em; color: var(--cyan); }
+.logo { font: 900 clamp(38px, 8vw, 84px)/.92 var(--display); margin: .12em 0 .2em; text-shadow: 0 6px 0 #0008; }
+.logo span { color: var(--volt); display: block; text-shadow: 0 6px 0 #a89f00, 0 0 40px #fbf00066; }
+.tag { max-width: 380px; color: #f1ecec; font-size: 16px; margin: 0 0 22px; }
+.menuBtns { display: flex; flex-direction: column; gap: 10px; align-items: flex-start; } .menuBtns .btn { min-width: 270px; text-align: left; }
+.btn small { display: block; font: 600 11px system-ui; letter-spacing: .02em; text-transform: none; opacity: .8; margin-top: 3px; }
+.seg { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; margin: 4px 0 8px; } .seg button { font: 800 13px var(--display); letter-spacing: .04em; text-transform: uppercase; padding: .8em .4em; border-radius: 12px; border: 2px solid var(--line); background: #05060a; color: #f1ecec; cursor: pointer; } .seg button.on { border-color: var(--volt); background: var(--volt); color: #1c070b; } .seg button:disabled { opacity: .4; cursor: not-allowed; }
+.card p.note { font-size: 13px; color: var(--dim); min-height: 2.6em; margin: 0 0 4px; }
+.badge { display: inline-block; margin-top: 18px; font: 700 11px system-ui; letter-spacing: .12em; color: #fff; background: #c8102e; padding: 4px 9px; border-radius: 99px; }
+.card { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: min(440px, calc(100% - 28px)); max-height: calc(100% - 28px); overflow: auto; background: var(--panel); border: 1px solid var(--line); border-radius: 18px; padding: 22px; backdrop-filter: blur(14px); -webkit-backdrop-filter: blur(14px); box-shadow: 0 20px 60px #000a; }
+.card h2 { font: 900 24px var(--display); margin: 0 0 12px; letter-spacing: .04em; } .card p { color: #f1ecec; margin: 0 0 12px; }
+.card .row { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
+.card input[type=text] { flex: 1; min-width: 120px; font: 800 20px var(--display); letter-spacing: .3em; text-transform: uppercase; background: #05060a; border: 2px solid var(--line); color: #fff; border-radius: 12px; padding: .5em .7em; }
+.card label { display: flex; gap: 10px; align-items: center; color: #f1ecec; margin: 10px 0; cursor: pointer; } .card input[type=checkbox] { width: 20px; height: 20px; accent-color: var(--volt); }
+.card ul { margin: 0 0 10px; padding-left: 18px; color: #f1ecec; } .card li { margin: 4px 0; } .card b { color: var(--volt); }
+/* hud */
+#top { position: absolute; left: max(10px, env(safe-area-inset-left)); right: max(10px, env(safe-area-inset-right)); top: max(10px, env(safe-area-inset-top)); display: flex; justify-content: space-between; align-items: flex-start; gap: 8px; pointer-events: none; }
+#top > * { pointer-events: auto; }
+#info { background: #1c070bc0; border: 1px solid var(--line); border-radius: 12px; padding: 7px 11px; font-size: 12px; color: var(--dim); backdrop-filter: blur(8px); }
+#info b { color: #fff; font: 800 12px var(--display); letter-spacing: .08em; } #info .code { color: var(--volt); cursor: pointer; text-decoration: underline dotted; }
+.icons { display: flex; gap: 6px; } .icon { width: 42px; height: 42px; border-radius: 12px; border: 1px solid var(--line); background: #1c070bc0; color: #fff; font-size: 17px; cursor: pointer; backdrop-filter: blur(8px); } .icon.off { opacity: .45; }
+#banner { position: absolute; left: 50%; top: 17%; transform: translateX(-50%); text-align: center; pointer-events: none; width: 92%; }
+#banner .big { font: 900 clamp(30px, 7vw, 64px) var(--display); letter-spacing: .12em; color: var(--volt); text-shadow: 0 4px 0 #0009, 0 0 40px #fbf00088; opacity: 0; }
+#banner .big.show { animation: pop 1.9s cubic-bezier(.2, 1.4, .3, 1) both; }
+#banner .sub { margin-top: 4px; display: inline-block; font: 700 clamp(13px, 2.6vw, 18px) system-ui; background: #1c070be0; border: 1px solid var(--volt); border-radius: 99px; padding: 6px 16px; opacity: 0; transition: opacity .3s; } #banner .sub.show { opacity: 1; }
+@keyframes pop { 0% { opacity: 0; transform: scale(.4); filter: blur(8px); } 14% { opacity: 1; transform: scale(1.12); filter: none; } 22% { transform: scale(1); } 78% { opacity: 1; } 100% { opacity: 0; transform: scale(1.06); } }
+#bar { position: absolute; left: 0; right: 0; bottom: 0; padding: 8px max(10px, env(safe-area-inset-right)) max(10px, env(safe-area-inset-bottom)) max(10px, env(safe-area-inset-left)); background: linear-gradient(0deg, #05060af5 55%, transparent); display: flex; flex-direction: column; align-items: center; gap: 7px; pointer-events: none; }
+#bar > * { pointer-events: auto; }
+#mine { font: 700 13px system-ui; color: #f1ecec; background: #1c070bd0; border: 1px solid var(--line); border-radius: 99px; padding: 4px 14px; } #mine b { color: var(--volt); }
+#phase { font: 800 12px var(--display); letter-spacing: .14em; text-transform: uppercase; color: var(--volt); text-shadow: 0 2px 0 #000a; } #phase.shut { color: #ff5a5a; }
+#clock { width: min(560px, 100%); height: 5px; border-radius: 5px; background: #ffffff1c; overflow: hidden; } #clock i { display: block; height: 100%; width: 100%; background: var(--volt); transform-origin: left; } #clock.low i { background: var(--red); } #clock.shut i { background: #ffffff55; }
+#betRow { width: min(560px, 100%); display: flex; gap: 8px; align-items: center; justify-content: center; }
+#betRow .btn { padding: .78em .5em; font-size: clamp(11px, 3vw, 13px); flex: 1; white-space: nowrap; }
+.chipB { flex: none; width: 54px; height: 54px; border-radius: 50%; border: 4px dashed #111; background: var(--volt); font: 900 14px var(--display); color: #111; display: grid; place-items: center; box-shadow: 0 3px 0 #0008, inset 0 0 0 3px #0003, 0 0 22px #fbf00055; }
+#hist { position: absolute; left: 50%; top: calc(max(10px, env(safe-area-inset-top)) + 2px); transform: translateX(-50%); display: flex; gap: 4px; align-items: center; background: #1c070bc0; border: 1px solid var(--line); border-radius: 12px; padding: 5px 7px; backdrop-filter: blur(8px); max-width: calc(100% - 330px); overflow: hidden; }
+#hist span { flex: none; width: 26px; height: 26px; border-radius: 7px; display: grid; place-items: center; font: 900 12px var(--display); }
+#hist span:first-child { width: 32px; height: 32px; font-size: 15px; box-shadow: 0 0 0 2px #fff, 0 0 16px #fbf00088; }
+#hist em { font: 700 11px system-ui; color: var(--dim); font-style: normal; padding: 0 6px; white-space: nowrap; }
+.c-yellow { background: var(--volt); color: #141200; } .c-black { background: #0b0b10; color: #fff; box-shadow: inset 0 0 0 1px #ffffff40; } .c-green { background: #0e9a4d; color: #fff; }
+#players { position: absolute; left: max(10px, env(safe-area-inset-left)); top: calc(max(10px, env(safe-area-inset-top)) + 58px); display: flex; flex-direction: column; gap: 4px; pointer-events: none; max-width: 190px; }
+.pl { display: flex; align-items: center; gap: 7px; background: #1c070bc0; border: 1px solid var(--line); border-radius: 99px; padding: 3px 10px 3px 6px; font: 700 12px system-ui; }
+.pl i { flex: none; width: 12px; height: 12px; border-radius: 50%; border: 2px dashed #0009; } .pl span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; } .pl b { margin-left: auto; color: var(--volt); font: 800 11px var(--display); padding-left: 6px; }
+#views { position: absolute; right: max(10px, env(safe-area-inset-right)); top: calc(max(10px, env(safe-area-inset-top)) + 52px); display: flex; flex-direction: column; gap: 6px; }
+.view { font: 800 11px var(--display); letter-spacing: .08em; text-transform: uppercase; padding: 9px 12px; min-width: 92px; border-radius: 11px; border: 1px solid var(--line); background: #1c070bd0; color: #fff; cursor: pointer; backdrop-filter: blur(8px); }
+.view.on { background: var(--volt); border-color: var(--volt); color: #1c070b; }
+#tip { position: absolute; transform: translate(-50%, -100%); margin-top: -26px; background: #000d; border: 1px solid var(--volt); border-radius: 10px; padding: 5px 11px; font: 700 12px system-ui; white-space: nowrap; pointer-events: none; opacity: 0; transition: opacity .12s; } #tip.show { opacity: 1; } #tip b { color: var(--volt); }
+#call { position: absolute; transform: translate(-50%, -50%); width: 92px; height: 92px; border-radius: 22px; display: grid; place-items: center; font: 900 46px var(--display); pointer-events: none; opacity: 0; box-shadow: 0 0 0 4px #fff, 0 12px 40px #000c, 0 0 60px #fbf00066; } #call.show { animation: callIn 4.2s cubic-bezier(.2, 1.4, .3, 1) both; }
+@keyframes callIn { 0% { opacity: 0; transform: translate(-50%, -50%) scale(.3) rotate(-14deg); } 8% { opacity: 1; transform: translate(-50%, -50%) scale(1.12); } 13% { transform: translate(-50%, -50%) scale(1); } 86% { opacity: 1; } 100% { opacity: 0; transform: translate(-50%, -50%) scale(.9); } }
+.pay { position: absolute; transform: translate(-50%, -50%); font: 900 15px var(--display); color: var(--volt); text-shadow: 0 2px 0 #000, 0 0 14px #fbf000aa; pointer-events: none; animation: rise 1.9s ease-out both; }
+@keyframes rise { 0% { opacity: 0; margin-top: 8px; } 12% { opacity: 1; } 75% { opacity: 1; } 100% { opacity: 0; margin-top: -46px; } }
+#toast { position: absolute; left: 50%; bottom: 168px; transform: translateX(-50%); background: #1c070bf0; border: 1px solid var(--cyan); color: #fff; border-radius: 99px; padding: 7px 16px; font-weight: 600; opacity: 0; transition: opacity .25s; pointer-events: none; max-width: 92%; text-align: center; } #toast.show { opacity: 1; }
+#load { position: absolute; inset: 0; display: grid; place-items: center; background: var(--ink); font: 800 14px var(--display); letter-spacing: .4em; color: var(--volt); z-index: 9; transition: opacity .5s; }
+canvas#gl { touch-action: none; } canvas#gl.bet { cursor: pointer; }
+@media (max-width: 760px) { #hist { top: calc(max(10px, env(safe-area-inset-top)) + 52px); max-width: calc(100% - 20px); padding: 4px 6px; } #hist span { width: 23px; height: 23px; font-size: 11px; } #hist span:first-child { width: 27px; height: 27px; font-size: 13px; } #hist em { display: none; } #players { top: auto; bottom: calc(150px + env(safe-area-inset-bottom)); flex-direction: column-reverse; max-width: 150px; } #players .pl:nth-child(n+4) { display: none; } .pl { font-size: 11px; padding: 2px 8px 2px 5px; } #views { top: auto; bottom: calc(150px + env(safe-area-inset-bottom)); flex-direction: row; } .view { min-width: 0; padding: 8px 10px; } #call { width: 76px; height: 76px; font-size: 38px; } #banner { top: 20%; } }
+@media (max-width: 640px) { .menuBtns .btn { min-width: 0; width: 100%; } #menu { background: linear-gradient(0deg, #05060af5 0%, #05060ab8 60%, #05060a66 100%); justify-content: flex-end; padding-bottom: 34px; } .tag { font-size: 14px; margin-bottom: 14px; } }
+@media (max-height: 520px) { .logo { font-size: 44px; } .tag { display: none; } .menuBtns { flex-direction: row; flex-wrap: wrap; } .menuBtns .btn { min-width: 0; padding: .6em 1em; } #mine { display: none; } .chipB { width: 44px; height: 44px; font-size: 12px; } #players { display: none; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; } }
+</style>
+<div id="app">
+  <canvas id="gl"></canvas>
+  <div id="hud" class="ui" hidden>
+    <div id="banner"><div class="big" id="bBig"></div><br><div class="sub" id="bSub"></div></div>
+    <div id="call"></div>
+    <div id="pays"></div>
+    <div id="top">
+      <div id="info"></div>
+      <div class="icons"><button class="icon" id="iMusic" aria-label="Music">♪</button><button class="icon" id="iSfx" aria-label="Sound effects">🔊</button><button class="icon" id="iHelp" aria-label="How to play">?</button><button class="icon" id="iLeave" aria-label="Leave table">✕</button></div>
+    </div>
+    <div id="hist" aria-label="Last numbers"></div>
+    <div id="players"></div>
+    <div id="views" role="group" aria-label="Camera"><button class="view on" id="vTable" aria-pressed="true">Table</button><button class="view" id="vWheel" aria-pressed="false">Wheel</button></div>
+    <div id="tip"></div>
+    <div id="bar">
+      <div id="mine"></div>
+      <div id="phase" aria-live="polite"></div>
+      <div id="clock"><i></i></div>
+      <div id="betRow"><div class="chipB" aria-label="Every chip is 100 points">100</div><button class="btn" id="bUndo">Undo</button><button class="btn red" id="bClear">Clear</button><button class="btn go" id="bRepeat">Rebet</button></div>
+    </div>
+  </div>
+  <div id="menu" class="ui">
+    <div class="kicker">RARIBLE ORIGINALS</div>
+    <h1 class="logo">DROID<span>ROULETTE</span></h1>
+    <p class="tag" id="mTag">One wheel, one table, every player on the same spin. Put 100-point chips on a number, a line, a corner or the outside, and watch the ball find its pocket.</p>
+    <div class="menuBtns">
+      <button class="btn go" id="bSit">Take a seat ▸<small id="sitSub">Every chip is 100 Discord points</small></button>
+      <button class="btn" id="bHow">How to play</button>
+    </div>
+    <div><span class="badge">EUROPEAN WHEEL · ONE ZERO · A NUMBER PAYS 35 TO 1</span></div>
+  </div>
+  <div id="how" class="ui" hidden><div class="card">
+    <h2>How to play</h2>
+    <ul>
+      <li>Everyone plays the <b>same wheel</b>. Betting is open for <b>20 seconds</b>, then the ball is spun and the number it lands on pays.</li>
+      <li>Every chip is <b>100 points</b>. Tap the felt to put one chip on a spot, on as many spots as you like. Tap your chip again to take it back.</li>
+      <li><b>On a number</b> pays 35 to 1. <b>On the line between two numbers</b> (split) 17 to 1. <b>On the bottom line under a column of three</b> (street) 11 to 1. <b>On a crossing of four</b> (corner) 8 to 1. <b>On the bottom line between two columns</b> (six line) 5 to 1.</li>
+      <li>Round the <b>0</b>: the lines next to it are splits with 1, 2 and 3, the crossings are the trios 0-1-2 and 0-2-3 (11 to 1), and the bottom corner is the first four, 0 to 3 (8 to 1).</li>
+      <li><b>Dozens</b> and the <b>2 to 1</b> columns pay 2 to 1. <b>Yellow, black, odd, even, 1 to 18</b> and <b>19 to 36</b> pay 1 to 1. Yellow is this table's red.</li>
+      <li><b>Undo</b> takes back your last chip, <b>Clear</b> takes back all of them, <b>Rebet</b> puts down the same chips as your last spin.</li>
+      <li id="hLimit">Winnings count toward the <b>daily limit of 20,000 points</b> from games. A win is paid up to the limit, and once you have reached it the table takes no more of your bets until the next day.</li>
+    </ul>
+    <div class="row"><button class="btn go" id="hBack">Got it</button></div>
+  </div></div>
+  <div id="toast"></div>
+  <div id="load">LOADING THE TABLE</div>
+</div>
+<!--SCRIPT-->
