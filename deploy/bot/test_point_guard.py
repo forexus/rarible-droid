@@ -1,4 +1,5 @@
 import unittest
+from unittest import mock
 import unittest.mock
 
 import rarible_droid as bot
@@ -103,6 +104,17 @@ class PointGuardTest(unittest.TestCase):
         self.assertIsNone(bot.client_point_gate("8", "earn", 500, "Orbit Rush"))
         self.assertIsNone(bot.client_point_gate("8", "spend", -10, "R-Snakes"))
         self.assertIsNotNone(bot.client_point_gate("8", "earn", 81, "R-Snakes"))
+
+    def test_a_pinball_game_pays_at_most_1000(self) -> None:
+        # one game's payout arrives in steps of 10 when it ends: 100 steps fit, the 101st does not
+        for _ in range(100):
+            self.assertIsNone(bot.client_point_gate("12", "earn", 10, "Pinball"))
+        self.assertIn("at most 1,000", bot.client_point_gate("12", "earn", 10, "Pinball"))
+        self.assertIsNotNone(bot.client_point_gate("12", "earn", 20, "Pinball"))
+        # the next game, after the window, pays again
+        later = bot.time.time() + bot.PINBALL_GAME_GAP + 1
+        with mock.patch.object(bot.time, "time", return_value=later):
+            self.assertIsNone(bot.client_point_gate("12", "earn", 10, "Pinball"))
 
     def test_orbit_rush_pays_wave_by_wave_up_to_its_cap(self) -> None:
         # The 3D Orbit Rush banks after each cleared wave: several payments in one paid run are fine,
