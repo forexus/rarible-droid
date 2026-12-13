@@ -104,6 +104,19 @@ class PointGuardTest(unittest.TestCase):
         self.assertIsNone(bot.client_point_gate("8", "spend", -10, "R-Snakes"))
         self.assertIsNotNone(bot.client_point_gate("8", "earn", 81, "R-Snakes"))
 
+    def test_orbit_rush_pays_wave_by_wave_up_to_its_cap(self) -> None:
+        # The 3D Orbit Rush banks after each cleared wave: several payments in one paid run are fine,
+        # up to 500 in total; after that, or with no paid run open, payment is refused.
+        self.assertIsNotNone(bot.client_point_gate("11", "earn", 3, "Orbit Rush"))
+        self.assertIsNone(bot.client_point_gate("11", "spend", -10, "Orbit Rush"))
+        for delta in (2, 3, 5, 40, 150):
+            self.assertIsNone(bot.client_point_gate("11", "earn", delta, "Orbit Rush"), delta)
+        self.assertIsNone(bot.client_point_gate("11", "earn", 300, "Orbit Rush"))       # 500 in all: the run is closed
+        self.assertIsNotNone(bot.client_point_gate("11", "earn", 1, "Orbit Rush"))
+        self.assertIsNone(bot.client_point_gate("11", "spend", -10, "Orbit Rush"))      # a new run opens a new 500
+        self.assertIsNone(bot.client_point_gate("11", "earn", 4, "Orbit Rush"))
+        self.assertIsNotNone(bot.client_point_gate("11", "earn", 497, "Orbit Rush"))
+
 
 
     def test_browser_can_no_longer_claim_slots_or_table_wins(self) -> None:
