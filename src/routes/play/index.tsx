@@ -13,6 +13,8 @@ const promo = (id: string, v = ""): Pick<Card, "video" | "webm" | "poster"> => (
   webm: `/game-promos/media/${id}.webm${v && "?v=" + v}`,
   poster: `/game-promos/media/${id}.jpg${v && "?v=" + v}`,
 });
+// a card with a picture only
+const picture = (id: string, v: string): Pick<Card, "poster"> => ({ poster: `/game-promos/media/${id}.jpg?v=${v}` });
 
 const dailyQuests = [
   { href: "/play/daily-fortune", title: "Daily Fortune", copy: "One free spin every 24 hours. 36 prizes. A 10,000-point grand fortune.", poster: "/games/daily-fortune/assets/game-card.jpg?v=3", video: "/games/daily-fortune/assets/Daily-Fortune-promo.mp4?v=3", webm: "/games/daily-fortune/assets/Daily-Fortune-promo.webm?v=3" },
@@ -65,8 +67,8 @@ const casino = [
   { href: "/play/poker", title: "Poker", copy: "No-limit hold'em in 3D. Beat the droids for 200 points a hand, or open a table for friends.", ...promo("poker", "3") },
   { href: "/play/blackjack", title: "Blackjack", copy: "Casino blackjack in 3D. Beat the dealer for 50 points a round, or open a table for friends.", ...promo("blackjack", "3") },
   { href: "/play/roulette", title: "Roulette", copy: "European wheel. The ball stops on the number. Yellow is red.", ...promo("roulette") },
-  { href: "/play/slots", title: "Rarible Slots", copy: "Three reels. Middle line pays. Hold a reel after a miss.", ...promo("rarible-slots") },
-  { href: "/play/tictactoe", title: "Tic-Tac-Toe", copy: "Poker on a 3×3 grid. Two hole cards, best line wins.", ...promo("tic-tac-toe") },
+  { href: "/play/slots", title: "Rarible Slots", copy: "Three reels. Middle line pays. Hold a reel after a miss.", ...picture("rarible-slots", "4") },
+  { href: "/play/tictactoe", title: "Tic-Tac-Toe", copy: "Poker on a 3×3 grid. Two hole cards, best line wins.", ...picture("tic-tac-toe", "4") },
 ] as const;
 
 const arcade = [
@@ -121,9 +123,9 @@ const relax = [
     video: "/games/r-snooker/thumbnail.mp4?v=relax",
     webm: "/games/r-snooker/thumbnail.webm?v=relax",
   },
-  { href: "/play/klondike", title: "Solitaire", copy: "Klondike. Clear the deck for points.", ...promo("solitaire") },
-  { href: "/play/freecell", title: "FreeCell", copy: "Four cells. Build home by suit.", ...promo("freecell") },
-  { href: "/play/tripeaks", title: "TriPeaks Solitaire", copy: "Three peaks. One rank either way.", ...promo("tripeaks-solitaire") },
+  { href: "/play/klondike", title: "Solitaire", copy: "Klondike. Clear the deck for points.", ...picture("solitaire", "4") },
+  { href: "/play/freecell", title: "FreeCell", copy: "Four cells. Build home by suit.", ...picture("freecell", "4") },
+  { href: "/play/tripeaks", title: "TriPeaks Solitaire", copy: "Three peaks. One rank either way.", ...picture("tripeaks-solitaire", "4") },
 ] as const;
 
 function PlayPage() {
@@ -211,7 +213,7 @@ function CardPreview({ video, webm, poster }: { video?: string; webm?: string; p
   }, [motion, video, webm]);
   return (
     <span className="block aspect-[16/9] bg-ink">
-      {motion ? (
+      {motion && (video || webm) ? (
         <video ref={ref} className="pointer-events-none h-full w-full object-cover" poster={poster} muted loop playsInline preload="none" aria-hidden>
           {video ? <source data-src={video} type="video/mp4" /> : null}
           {webm ? <source data-src={webm} type="video/webm" /> : null}
