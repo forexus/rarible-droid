@@ -66,7 +66,7 @@ const originals = [
 const casino = [
   { href: "/play/poker", title: "Poker", copy: "No-limit hold'em in 3D. Beat the droids for 200 points a hand, or open a table for friends.", ...promo("poker", "3") },
   { href: "/play/blackjack", title: "Blackjack", copy: "Casino blackjack in 3D. Beat the dealer for 50 points a round, or open a table for friends.", ...promo("blackjack", "3") },
-  { href: "/play/roulette", title: "Roulette", copy: "A 3D table with one wheel for everyone. Every chip is 100 points. Yellow is red.", ...promo("roulette") },
+  { href: "/play/roulette", title: "Roulette", copy: "A 3D table with one wheel for everyone. Every chip is 100 points. Yellow is red.", ...promo("roulette", "3") },
   { href: "/play/slots", title: "Rarible Slots", copy: "Three reels. Middle line pays. Hold a reel after a miss.", ...picture("rarible-slots", "4") },
   { href: "/play/tictactoe", title: "Tic-Tac-Toe", copy: "Poker on a 3×3 grid. Two hole cards, best line wins.", ...picture("tic-tac-toe", "4") },
 ] as const;

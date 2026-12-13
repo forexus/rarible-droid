@@ -8,7 +8,7 @@ import { BET, SPOTS, mult, label, colourOf, covers, PracticeWheel } from './rule
 const $ = (id) => document.getElementById(id);
 const Q = new URLSearchParams(location.search);
 const embedded = Q.has('embed') && window.parent !== window;
-const manual = Q.has('manual');                       // tests and filming step the clock by hand
+const manual = Q.has('manual') || Q.has('film');     // tests and filming step the clock by hand
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
 const scene = new Scene3D($('gl'));
 let sim = 0;
@@ -265,8 +265,46 @@ function frame(now) {
 window.DroidRoulette.step = (seconds, draw = true) => { let left = seconds; while (left > 1e-6) { const dt = Math.min(1 / 30, left); left -= dt; if (S.practice && S.net) take(S.practice.act('state')); step(dt); } if (draw) scene.render(); };
 window.DroidRoulette.sit = sit; window.DroidRoulette.toggle = toggle;
 
+// ---------- filming (used only to make the promo video: index.html?film) ----------
+// An eight-second spin played to a script, with the camera on rails. DroidRoulette.film(t) advances
+// to time t one frame at a time and returns that frame as a JPEG.
+function filmKit() {
+  const P = (x, y, z) => scene.camPos.clone().set(x, y, z), mix = (a, b, k) => a + (b - a) * k, sm = (x) => x * x * (3 - 2 * x);
+  const mine = {}, others = [{ bets: {} }, { bets: {} }];
+  const put = (t, who, spot) => [t, () => { (who < 0 ? mine : others[who].bets)[spot] = BET; scene.setBets(mine, others); }];
+  const script = [
+    put(0.15, -1, 'n17'), put(0.4, 0, 'red'), put(0.6, -1, 'sp-17-20'), put(0.8, 1, 'n8'), put(1.0, -1, 'cr-13'), put(1.2, 0, 'd3'), put(1.35, -1, 'black'), put(1.5, 1, 'sp-29-32'),
+    put(1.65, -1, 'd2'), put(1.8, 0, 'n26'), put(1.95, -1, 'st-16'), put(2.1, 1, 'even'), put(2.2, -1, 'n32'),
+    [2.3, () => scene.spinTo(17, 3.65)],
+    [6.25, () => { scene.settle(17); scene.celebrate(true); }],
+  ];
+  const cam = (t) => {
+    if (t < 2.4) { const k = sm(t / 2.4); return { pos: P(mix(0.15, 0.6, k), mix(1.3, 1.2, k), mix(1.02, 0.88, k)), tgt: P(mix(0.35, 0.5, k), 0.76, -0.05), fov: 40 }; }
+    if (t < 6.2) { const k = sm((t - 2.4) / 3.8), a = mix(0.25, 1.0, k), r = mix(1.0, 0.7, k); return { pos: P(-0.98 + Math.sin(a) * r, mix(1.5, 1.24, k), Math.cos(a) * r), tgt: P(-0.98, 0.8, 0), fov: 38 }; }
+    const k = sm((t - 6.2) / 1.8); return { pos: P(mix(0.55, 0.35, k), mix(1.2, 1.55, k), mix(0.75, 1.35, k)), tgt: P(mix(0.36, 0.3, k), 0.77, mix(-0.1, 0, k)), fov: 40 };
+  };
+  let at = 0, next = 0, started = false;
+  return (t, render = true) => {
+    if (!started) {
+      started = true;
+      for (const id of ['menu', 'hud', 'how', 'toast', 'load']) show(id, false);
+      scene.setDemo(false); scene.rest(5); scene.setBets({}, []);
+      // the left third of the picture is left for the title, so the action is framed to the right
+      scene.camera.setViewOffset(scene.w * 1.34, scene.h, 0, 0, scene.w, scene.h);
+    }
+    const dt = 1 / 30;
+    while (at < t - 1e-6) {
+      while (next < script.length && script[next][0] <= at + 1e-6) script[next++][1]();
+      scene.filmCam = cam(at); scene.update(dt); at += dt;
+    }
+    if (!render) return '';
+    scene.render(); return $('gl').toDataURL('image/jpeg', 0.92);
+  };
+}
+
 (async () => {
   await scene.init();
+  if (Q.has('film')) { scene.resize(); window.DroidRoulette.film = filmKit(); show('load', false); return; }
   if (S.practice) { $('sitSub').textContent = 'Practice wheel with play chips'; show('hLimit', false); S.points = S.practice.points; }
   addEventListener('resize', () => scene.resize());
   if (window.ResizeObserver) new ResizeObserver(() => scene.resize()).observe($('gl'));

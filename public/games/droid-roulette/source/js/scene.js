@@ -393,7 +393,7 @@ export class Scene3D {
     const c = this.winCell; if (!c) return;
     if (big) { this.beam.visible = true; this.beam.position.set(c.x, FELT_Y, c.z); this.beamT = 0; }
     for (let i = 0; i < (big ? 5 : 2); i++) this.burst(V(c.x + (Math.random() - 0.5) * 0.3, FELT_Y + 0.05, c.z + (Math.random() - 0.5) * 0.2), i % 2 ? 0xffffff : 0xfbf000, 40, big ? 1.5 : 1);
-    this.ringAt(V(c.x, FELT_Y + 0.004, c.z), 0xffffff, big ? 0.9 : 0.55); this.shake = big ? 0.35 : 0.15;
+    this.ringAt(V(c.x, FELT_Y + 0.004, c.z), 0xfbf000, big ? 0.6 : 0.4); this.shake = big ? 0.35 : 0.15;
   }
 
   update(dt) {
@@ -457,7 +457,8 @@ export class Scene3D {
     let pos, tgt, fov, up2 = V(0, 1, 0);
     if (this.demo) { const a = t * 0.07 + 0.5; pos = V(Math.sin(a) * 3.3, 1.75 + Math.sin(t * 0.11) * 0.2, Math.cos(a) * 3.0); tgt = V(-0.25, 0.82, 0); fov = this.tall ? 58 : 40; }
     else { const v = this.views[this.view] || this.views.table; pos = v.pos; tgt = v.tgt; fov = v.fov; if (v.up) up2 = v.up; }
-    const k = Math.min(1, dt * (this.demo ? 1.2 : 3.2));
+    let k = Math.min(1, dt * (this.demo ? 1.2 : 3.2));
+    if (this.filmCam) { pos = this.filmCam.pos; tgt = this.filmCam.tgt; fov = this.filmCam.fov; up2 = V(0, 1, 0); k = 1; }   // filming: the camera is on rails
     this.camPos.lerp(pos, k); this.camTgt.lerp(tgt, k); this.camFov += (fov - this.camFov) * k; this.camUp.lerp(up2, k).normalize();
     this.shake = Math.max(0, this.shake - dt * 1.2); const sh = this.shake * 0.012;
     this.camera.position.copy(this.camPos).add(V((Math.random() - 0.5) * sh, (Math.random() - 0.5) * sh, 0));
