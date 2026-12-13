@@ -179,7 +179,7 @@ function ProfilePage() {
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 className="font-wordmark text-2xl">Discord roles</h2>
-              <p className="mt-1 text-sm text-mute">From the Rarible server or NFTs in a saved wallet. A role can unlock a raffle. It does not change points.</p>
+              <p className="mt-1 text-sm text-mute">From the Rarible server or NFTs in a saved wallet. A role can unlock raffles, and some roles pay points once.</p>
             </div>
             <Button variant="ghost" disabled={checking || !hasWallet(me)} onClick={checkDiscordRoles}>
               {checking ? "Checking…" : "Check roles"}
