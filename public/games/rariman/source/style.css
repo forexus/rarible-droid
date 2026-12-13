@@ -1,0 +1,11 @@
+/* ---------- Rariman (on top of the Bust-A-Bot styles) ---------- */
+#scene { touch-action: none; }
+#hLives { border-color: rgba(251, 240, 0, .55); color: var(--yellow); } #hLives i { color: var(--yellow); text-shadow: 0 0 10px rgba(251, 240, 0, .7); }
+.pw.hopbox { min-width: 86px; } .pw.hopbox i { font-size: 13px; letter-spacing: .12em; color: var(--yellow); text-shadow: 0 0 10px rgba(251, 240, 0, .7); white-space: nowrap; }
+#hHopBar { width: 100%; height: 5px; margin-top: 4px; border-radius: 3px; background: rgba(255, 255, 255, .12); overflow: hidden; } #hHopFill { height: 100%; width: 100%; background: var(--yellow); box-shadow: 0 0 8px var(--yellow); }
+.pw.power { min-width: 0; padding: 0 12px; border-color: var(--cyan); color: var(--cyan); } .pw.power i { font-size: 12px; letter-spacing: .12em; color: #fff; text-shadow: 0 0 10px var(--cyan); white-space: nowrap; }
+.rm-pad { display: grid; grid-template-columns: repeat(3, 58px); grid-template-rows: 62px 62px; gap: 8px; height: 132px; }
+.rm-pad button { border: 1px solid #2f5d93; border-radius: 12px; background: #14204a; color: #38e8ff; font: 400 28px/1 system-ui, -apple-system, "Segoe UI", sans-serif; padding: 0; cursor: pointer; touch-action: none; }
+.rm-pad button.on { background: #38e8ff; color: #06102a; border-color: #38e8ff; } .rm-pad .u { grid-column: 2; grid-row: 1; } .rm-pad .l { grid-column: 1; grid-row: 2; } .rm-pad .d { grid-column: 2; grid-row: 2; } .rm-pad .r { grid-column: 3; grid-row: 2; }
+.dg-actions.rm-actions { grid-template-columns: 150px; grid-template-rows: 128px; } .rm-actions .dg-jump span { font-size: 15px; }
+@media (max-width: 380px) { .rm-pad { grid-template-columns: repeat(3, 52px); } .dg-actions.rm-actions { grid-template-columns: 124px; } }
