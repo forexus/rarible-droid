@@ -1,0 +1,82 @@
+<meta name="theme-color" content="#060a1c"><meta name="description" content="R-Stack: falling glass blocks on a turning drum, for Rarible Droid. Thirty levels in five zones.">
+<title>R-Stack / Rarible Droid</title><!--ICON-->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Inter:wght@500;600;700&display=swap">
+<link rel="stylesheet" href="../dump-guys/platform-controls.css?v=2">
+<style>
+/*STYLE*/
+</style>
+<div id="app">
+  <canvas id="scene" tabindex="0" aria-label="R-Stack. Left and right arrows turn the drum under the falling piece. Up rotates the piece, down drops it faster, Space drops it at once, C holds it. P pauses."></canvas>
+  <div id="vignette" class="ui"></div><div id="flash" class="ui"></div>
+  <div id="pops"></div>
+
+  <div id="loading" class="ui"><div><div class="bean"></div><h1 class="logo"><span class="l1">R-</span><span class="l2">STACK</span></h1><p id="loadMsg">Cutting the glass</p></div></div>
+
+  <div id="menu" class="ui" hidden><div class="slab">
+    <div class="eyebrow">Thirty levels · five zones</div>
+    <h1 class="logo"><span class="l1">R-</span><span class="l2">STACK</span></h1>
+    <p class="tagline">Glass blocks fall onto a turning drum. Turn it, fill a whole ring and watch it shatter. There are no side walls, only the top.</p>
+    <div class="menuBtns">
+      <button class="btn primary" id="bPlay">Play ▸</button>
+      <button class="btn alt" id="bHow">How to play</button>
+      <button class="btn alt" id="bSettings">Settings</button>
+    </div>
+    <div class="stats"><div><b id="sBest">0</b>BEST SCORE</div><div><b id="sSector">–</b>BEST LEVEL</div><div><b id="sRuns">0</b>RUNS</div></div>
+    <div class="droid">A <i>Rarible Droid</i> floor game</div>
+  </div></div>
+
+  <div id="how" class="ui" hidden><div class="panel" role="dialog" aria-label="How to play">
+    <button class="btn small alt close" data-close>Got it</button>
+    <h2>How to play</h2>
+    <div class="keys">
+      <span><kbd>←</kbd> <kbd>→</kbd> / <kbd>A</kbd> <kbd>D</kbd></span><span>Turn the drum under the falling piece. It goes all the way round</span>
+      <span><kbd>↑</kbd> / <kbd>X</kbd> · <kbd>Z</kbd></span><span>Rotate the piece, clockwise or the other way</span>
+      <span><kbd>↓</kbd> / <kbd>S</kbd></span><span>Hold to drop faster</span>
+      <span><kbd>Space</kbd></span><span>Drop at once. The faint outline shows where it will land</span>
+      <span><kbd>C</kbd> / <kbd>Shift</kbd></span><span>Hold the piece for later, once per piece</span>
+      <span><kbd>P</kbd> / <kbd>Esc</kbd></span><span>Pause</span>
+    </div>
+    <p style="margin-top:10px">On a phone: use the bar, or tap the drum to rotate, drag sideways to turn it and flick down to drop.</p>
+    <h3>THE RUN</h3>
+    <p>Fill all <b>twenty-four blocks of a ring</b> and it shatters; everything above comes down. Every <b>four rings</b> is a level and the pieces fall faster. There are <b>thirty levels</b> in five zones. The run ends when a block is left above the red line, or when you clear level 30.</p>
+    <h3>SCORE</h3>
+    <p>One ring pays 100, two 300, three 500 and four at once 800, times your level. Four at once twice in a row pays half as much again. Clearing with piece after piece builds a combo. A fast drop pays a little for every row.</p>
+  </div></div>
+
+  <div id="settings" class="ui" hidden><div class="panel" role="dialog" aria-label="Settings">
+    <button class="btn small alt close" data-close>Done</button>
+    <h2>Settings</h2>
+    <h3>SOUND</h3><div class="row"><button class="chip on" id="oSound">Effects</button><button class="chip on" id="oMusic">Music</button></div>
+    <h3>PICTURE</h3><div class="row"><button class="chip on" id="oFx">Glow, shake and flashes</button></div>
+    <h3>HELP</h3><div class="row"><button class="chip on" id="oGuide">Landing outline</button></div>
+  </div></div>
+
+  <div id="hud" class="ui" hidden>
+    <div class="tl"><span class="tag" id="hZone">ZONE 1</span><div class="roundName" id="hName">LEVEL 1</div><canvas id="radar" width="240" height="160" aria-label="The whole drum, unrolled"></canvas></div>
+    <div class="tr"><div class="counter"><b id="hRings">0</b><span>RINGS</span></div><div class="counter"><b id="hScore">0</b><span>SCORE</span></div><button class="iconbtn" id="bPause" aria-label="Pause" title="Pause (P)">❚❚</button></div>
+    <div class="bl"><div class="slot"><canvas id="cHold" width="96" height="64"></canvas>HOLD</div><div class="slot next"><canvas id="cNext" width="228" height="64"></canvas>NEXT</div></div>
+    <div class="br"><div class="meter" id="hMeter"><div class="f" id="hMeterF"></div><span id="hMeterT">LEVEL</span></div></div>
+  </div>
+  <div id="toast" role="status"></div>
+
+  <div id="card" class="ui" hidden><div class="inner"><div class="kind" id="cKind">ZONE 1</div><div class="title" id="cTitle">LEVEL 1</div><div class="desc" id="cDesc"></div><div class="roundNo" id="cRound"></div></div></div>
+  <div id="count" class="ui" hidden></div>
+  <div id="banner" class="ui" hidden></div>
+
+  <div id="results" class="ui" hidden><div class="panel">
+    <div class="resHead"><h2 id="rTitle">Run over</h2><span class="tag" id="rSub"></span></div>
+    <p id="rCopy"></p>
+    <div class="rgrid" id="rGrid"></div>
+    <div class="actions"><button class="btn primary" id="bAgain">Play again ▸</button><button class="btn alt" id="bMenu">Menu</button></div>
+  </div></div>
+
+  <div id="pause" class="ui" hidden><div class="panel">
+    <h2>Paused</h2><p id="pCopy">The drum is on hold. Take your time.</p>
+    <div class="actions"><button class="btn primary" id="bResume">Resume</button><button class="btn alt" id="bPSettings">Settings</button><button class="btn pink" id="bQuit">End run</button></div>
+  </div></div>
+</div>
+<div id="bbTouch" class="dg-platform-controls dg-docked" role="group" aria-label="R-Stack touch controls" hidden>
+  <div class="bb-pad"><button id="tLeft" aria-label="Turn left (hold)"><b>←</b>LEFT</button><button id="tRight" aria-label="Turn right (hold)"><b>→</b>RIGHT</button></div>
+  <div class="dg-actions bb-actions"><button class="dg-dive" id="tHold" aria-label="Hold the piece"><span>HOLD</span></button><button id="tDrop" aria-label="Drop at once"><span>DROP</span></button><button class="dg-jump" id="tRotate" aria-label="Rotate the piece"><span>ROTATE</span></button></div>
+</div>
+<!--SCRIPT-->

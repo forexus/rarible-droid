@@ -45,10 +45,10 @@ const originals = [
   {
     href: "/play/r-stack",
     title: "R-Stack",
-    copy: "Turn the drum. Clear the ring. 1 point for every 100 score.",
-    poster: "/games/r-stack/assets/game-card.jpg?v=24-20261027",
-    video: "/games/r-stack/assets/R-Stack-promo.mp4?v=24-20261027",
-    webm: "/games/r-stack/assets/R-Stack-promo.webm?v=24-20261027",
+    copy: "Glass blocks on a turning drum. Fill a ring of twenty-four and it shatters. Thirty levels in five zones, faster every level. Free to play, 1 point for every 300 score.",
+    poster: "/games/r-stack/assets/game-card.jpg?v=3d-1",
+    video: "/games/r-stack/assets/R-Stack-promo.mp4?v=3d-1",
+    webm: "/games/r-stack/assets/R-Stack-promo.webm?v=3d-1",
   },
   {
     href: "/play/snakes",
