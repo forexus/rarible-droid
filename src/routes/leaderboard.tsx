@@ -13,15 +13,15 @@ type Tab = "weekly" | BoardGame;
 type Period = "daily" | "all";
 const TABS: { key: Tab; label: string; kicker: string }[] = [{ key: "weekly", label: "Weekly", kicker: "Points" }, ...BOARD_GAMES.map((g) => ({ ...g, kicker: "Game" }))];
 const PERIODS: { key: Period; label: string }[] = [
-  { key: "daily", label: "Today" },
   { key: "all", label: "All time" },
+  { key: "daily", label: "Today" },
 ];
 const isTab = (value: unknown): value is Tab => typeof value === "string" && TABS.some((t) => t.key === value);
 
 export const Route = createFileRoute("/leaderboard")({
   validateSearch: (search: Record<string, unknown>): { game?: Tab; period?: Period } => ({
     game: isTab(search.game) && search.game !== "weekly" ? search.game : undefined,
-    period: search.period === "all" ? "all" : undefined,
+    period: search.period === "daily" ? "daily" : undefined,     // a game board opens on All time; Today is in the address only when it is picked
   }),
   component: BoardPage,
 });
@@ -42,7 +42,7 @@ function BoardPage() {
       {tab === "weekly" ? (
         <WeeklyBoard />
       ) : (
-        <GameBoard game={tab} period={period ?? "daily"} key={tab} onPeriod={(next) => void navigate({ search: { game: tab, period: next === "all" ? "all" : undefined }, replace: true })} />
+        <GameBoard game={tab} period={period ?? "all"} key={tab} onPeriod={(next) => void navigate({ search: { game: tab, period: next === "daily" ? "daily" : undefined }, replace: true })} />
       )}
     </Shell>
   );

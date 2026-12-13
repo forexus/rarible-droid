@@ -35,6 +35,7 @@ GAMES: dict[str, dict[str, Any]] = {
     "pinball": {"label": "Pinball", "run": "Pinball", "per_sec": 2_000_000, "max": 10_000_000_000},
     "bust-a-bot": {"label": "Bust-A-Bot", "run": "Bust-A-Bot", "per_sec": 600, "max": 3_000_000},
     "r-ari": {"label": "R-Ari", "run": "R-Ari", "per_sec": 2_500, "max": 6_000_000},
+    "orbit-rush": {"label": "Orbit Rush", "run": "Orbit Rush", "per_sec": 3_000, "max": 5_000_000},
 }
 MIN_RUN = 10          # seconds a game must have been open before a score counts
 GAP = 10              # seconds between two scores for the same game

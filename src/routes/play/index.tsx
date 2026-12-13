@@ -70,22 +70,6 @@ const casino = [
 
 const arcade = [
   {
-    href: "/play/r-pool",
-    title: "R-Pool",
-    copy: "8-ball in full 3D with real spin. Beat the Droid to the 8-ball. 25, 50 or 100 points for a win.",
-    poster: "/games/r-pool/poster.jpg?v=arcade",
-    video: "/games/r-pool/thumbnail.mp4?v=arcade",
-    webm: "/games/r-pool/thumbnail.webm?v=arcade",
-  },
-  {
-    href: "/play/r-snooker",
-    title: "R-Snooker",
-    copy: "Full 3D snooker on a 12 ft table. Red, colour, repeat. 25 to 200 points when you beat the Droid.",
-    poster: "/games/r-snooker/poster.jpg?v=arcade",
-    video: "/games/r-snooker/thumbnail.mp4?v=arcade",
-    webm: "/games/r-snooker/thumbnail.webm?v=arcade",
-  },
-  {
     href: "/play/pinball",
     title: "Pinball",
     copy: "Six drops on a Rarible table. 10 points for every 1,000,000 score.",
@@ -120,6 +104,22 @@ const arcade = [
 ] as const;
 
 const relax = [
+  {
+    href: "/play/r-pool",
+    title: "R-Pool",
+    copy: "8-ball in full 3D with real spin. Beat the Droid to the 8-ball. 25, 50 or 100 points for a win.",
+    poster: "/games/r-pool/poster.jpg?v=arcade",
+    video: "/games/r-pool/thumbnail.mp4?v=arcade",
+    webm: "/games/r-pool/thumbnail.webm?v=arcade",
+  },
+  {
+    href: "/play/r-snooker",
+    title: "R-Snooker",
+    copy: "Full 3D snooker on a 12 ft table. Red, colour, repeat. 25 to 200 points when you beat the Droid.",
+    poster: "/games/r-snooker/poster.jpg?v=arcade",
+    video: "/games/r-snooker/thumbnail.mp4?v=arcade",
+    webm: "/games/r-snooker/thumbnail.webm?v=arcade",
+  },
   { href: "/play/klondike", title: "Solitaire", copy: "Klondike. Clear the deck for points.", ...promo("solitaire") },
   { href: "/play/freecell", title: "FreeCell", copy: "Four cells. Build home by suit.", ...promo("freecell") },
   { href: "/play/tripeaks", title: "TriPeaks Solitaire", copy: "Three peaks. One rank either way.", ...promo("tripeaks-solitaire") },
