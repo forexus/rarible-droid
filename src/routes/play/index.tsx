@@ -96,10 +96,10 @@ const arcade = [
   {
     href: "/play/r-ari",
     title: "R-Ari",
-    copy: "Aim true. Break the chain. 1 point for every 1,000 score.",
-    poster: "/games/r-ari/assets/game-card.jpg",
-    video: "/games/r-ari/assets/R-Ari-promo.mp4",
-    webm: "/games/r-ari/assets/R-Ari-promo.webm",
+    copy: "Marble shooter in 3D. Break the chain before it reaches the core. Thirty stages, five bosses, three lives. 1 point for every 1,000 score.",
+    poster: "/games/r-ari/assets/game-card.jpg?v=3d-1",
+    video: "/games/r-ari/assets/R-Ari-promo.mp4?v=3d-1",
+    webm: "/games/r-ari/assets/R-Ari-promo.webm?v=3d-1",
   },
   {
     href: "/play/bust-a-bot",

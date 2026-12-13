@@ -59,6 +59,16 @@ export class Sound {
       case 'go': this.chime(this.note(5), .18, 0, .6); this.chime(this.note(7), .14, .05, .6); break;
       case 'win': [0, 2, 4, 5, 7, 9].forEach((s, i) => this.chime(this.note(s), .16, i * .09, .8)); this.noise({ at: .5, dur: .9, vol: .08, freq: 8000, q: .5, echo: true }); this.tone(ROOTS[this.zone] / 2, { dur: 1.2, vol: .22, type: 'triangle' }); break;
       case 'lose': [7, 5, 3, 1, 0].forEach((s, i) => this.tone(this.note(s) / 2, { at: i * .13, dur: .4, vol: .16, type: 'sawtooth', to: this.note(s) / 2.2 })); this.noise({ dur: .9, vol: .25, freq: 1800, to: 120, type: 'lowpass' }); break;
+      case 'miss': this.tone(300, { to: 140, dur: .12, vol: .06, type: 'triangle' }); break;
+      case 'slow': this.tone(900, { to: 200, dur: .7, vol: .14, type: 'triangle', echo: true }); this.chime(this.note(1), .1, .1, .8); break;
+      case 'reverse': for (let i = 0; i < 5; i++) this.chime(this.note(8 - i * 2), .1, i * .06, .35); break;
+      case 'freeze': this.noise({ dur: .5, vol: .18, freq: 9000, to: 2500, q: 2, echo: true }); this.tone(1800, { to: 300, dur: .5, vol: .12, type: 'square' }); break;
+      case 'boss-charge': this.tone(110, { to: 880, dur: 1.1, vol: .13, type: 'sawtooth', echo: true }); break;
+      case 'boss-hit': this.tone(180, { to: 60, dur: .25, vol: .4 }); this.noise({ dur: .2, vol: .25, freq: 1400, q: .7 }); this.chime(520, .12, 0, .3); break;
+      case 'boss-block': this.chime(2600, .12, 0, .2); this.tone(700, { to: 500, dur: .08, vol: .12, type: 'square' }); break;
+      case 'boss-attack': this.tone(90, { to: 45, dur: .5, vol: .4, type: 'sawtooth' }); this.noise({ dur: .4, vol: .2, freq: 600, to: 150, type: 'lowpass' }); break;
+      case 'boss-berserk': for (let i = 0; i < 3; i++) this.tone(220 * Math.pow(2, i / 3), { at: i * .12, dur: .3, vol: .2, type: 'sawtooth', echo: true }); break;
+      case 'boss-dead': this.tone(140, { to: 28, dur: 1.2, vol: .55 }); this.noise({ dur: 1.1, vol: .35, freq: 900, to: 60, type: 'lowpass', echo: true }); [0, 2, 4, 7, 9].forEach((n, i) => this.chime(this.note(n), .14, .3 + i * .08, .9)); break;
       case 'life': this.chime(this.note(4), .14, 0, .5); this.chime(this.note(7), .14, .1, .5); this.chime(this.note(9), .14, .2, .7); break;
     }
   }

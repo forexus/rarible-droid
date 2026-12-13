@@ -585,6 +585,7 @@ export const BOARD_GAMES = [
   { key: "r-snakes", label: "R-Snakes" },
   { key: "pinball", label: "Pinball" },
   { key: "bust-a-bot", label: "Bust-A-Bot" },
+  { key: "r-ari", label: "R-Ari" },
 ] as const;
 export type BoardGame = (typeof BOARD_GAMES)[number]["key"];
 export type GameBoardRow = { discord_id: string; username: string; avatar_url: string; country: string | null; best: number; wins: number; plays: number };

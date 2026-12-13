@@ -7,7 +7,6 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { ShaderPass } from 'three/addons/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
-import glb from '../models.glb';
 import { ROW_H, WALL, TOP, key } from './engine.js';
 
 export const BALL_COLORS = [0xfbf000, 0x22d3ff, 0xb76bff, 0x3dff8a, 0xff8a1f, 0xff3355];
@@ -42,8 +41,8 @@ const FINAL_PASS = {
 const rnd = (a = 1, b) => (b === undefined ? Math.random() * a : a + Math.random() * (b - a));
 
 export class View {
-  constructor(canvas) {
-    this.canvas = canvas;
+  constructor(canvas, glb) {
+    this.canvas = canvas; this.glb = glb;
     const coarse = matchMedia('(pointer: coarse)').matches;
     this.quality = coarse ? 1 : 2;       // 0 plain, 1 phone, 2 desktop
     this.fx = true; this.guide = true; this.pin = /[?&]capture/.test(location.search);   // filming keeps the quality fixed
@@ -97,6 +96,7 @@ export class View {
     this.warmMat = new THREE.MeshBasicMaterial({ color: new THREE.Color(0xfbf000).multiplyScalar(1.6), toneMapped: false });
     const mats = { Metal: metal, MetalLight: light, Glow: this.glowMat, GlowWarm: this.warmMat };
     this.parts = {}; this.geo = {};
+    const glb = this.glb;
     this.ready = new Promise((resolve, reject) => new GLTFLoader().parse(glb.buffer.slice(glb.byteOffset, glb.byteOffset + glb.byteLength), '', (gltf) => {
       gltf.scene.traverse((o) => { if (o.isMesh && mats[o.material.name]) o.material = mats[o.material.name]; });
       for (const name of ['Frame', 'FrameGlow', 'CannonBase', 'CannonBaseGlow', 'CannonBarrel', 'CannonBarrelGlow', 'Press', 'PressGlow', 'Gem', 'Shard']) this.parts[name] = gltf.scene.getObjectByName(name);
@@ -108,16 +108,19 @@ export class View {
       this.scene.add(this.arena, this.barrel, this.press);
       this.finishBalls(); resolve();
     }, reject));
-    // a dark glass wall behind the field, so the balls read clearly against the galaxy
-    this.wallMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uColor: { value: new THREE.Color(0x22d3ff) }, uTime: { value: 0 }, uLine: { value: 0 }, uHot: { value: 0 } },
+    this.makeWall(WALL * 2, 15.4, 5.9);
+  }
+  /* A dark glass wall behind the field, so the balls read clearly against the galaxy. */
+  makeWall(width, height, y) {
+    this.wallMat = new THREE.ShaderMaterial({ transparent: true, depthWrite: false, uniforms: { uColor: { value: new THREE.Color(0x22d3ff) }, uTime: { value: 0 }, uLine: { value: 0 }, uHot: { value: 0 }, uHalf: { value: width / 2 } },
       vertexShader: 'varying vec2 vP;void main(){vP=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
-      fragmentShader: `varying vec2 vP;uniform vec3 uColor;uniform float uTime,uLine,uHot;
+      fragmentShader: `varying vec2 vP;uniform vec3 uColor;uniform float uTime,uLine,uHot,uHalf;
       float hex(vec2 p){p.x*=1.1547;p.y+=mod(floor(p.x),2.)*.5;p=abs(fract(p)-.5);return abs(max(p.x*1.5+p.y,p.y*2.)-1.);}
       void main(){vec2 p=vP;float g=smoothstep(.06,.0,hex(p*.8));float scan=.5+.5*sin(p.y*1.4-uTime*1.2);
-       vec3 col=vec3(.012,.016,.035)+uColor*(g*.1*(.4+.6*scan));float edge=smoothstep(4.1,4.5,abs(p.x));col+=uColor*edge*.12;
+       vec3 col=vec3(.012,.016,.035)+uColor*(g*.1*(.4+.6*scan));float edge=smoothstep(uHalf-.4,uHalf,abs(p.x));col+=uColor*edge*.12;
        float line=exp(-abs(p.y-uLine)*7.);col+=vec3(1.,.12,.2)*line*(.35+uHot*.9*(.6+.4*sin(uTime*9.)));
        gl_FragColor=vec4(col,.62+g*.1+line*.2);}` });
-    const wall = new THREE.Mesh(new THREE.PlaneGeometry(WALL * 2, 15.4), this.wallMat); wall.position.set(0, 5.9, -0.85); this.wall = wall; this.scene.add(wall);
+    const wall = new THREE.Mesh(new THREE.PlaneGeometry(width, height), this.wallMat); wall.position.set(0, y, -0.85); this.wall = wall; this.scene.add(wall);
   }
   buildBalls() {
     this.MAX = 170;
@@ -180,7 +183,7 @@ export class View {
     this.composer.setPixelRatio(dpr); this.composer.setSize(w, h);
     this.bloom.resolution.set(w * dpr * .5, h * dpr * .5);
     const aspect = w / h, t = Math.tan(THREE.MathUtils.degToRad(this.camera.fov / 2));
-    const needW = 11.6, low = aspect < .8 ? -4.1 : -2.5, high = 15.4;   // phones keep the cannon clear of the bottom HUD row
+    const B = this.bounds || { w: 11.6, low: -2.5, lowTall: -4.1, high: 15.4 }, needW = B.w, low = aspect < .8 ? B.lowTall : B.low, high = B.high;   // phones keep the cannon clear of the bottom HUD row
     // tall screens: fit the width and keep the cannon at the bottom; wide screens: fit the height
     const dist = Math.max((high - low) / 2 / t, needW / 2 / (t * aspect)) + 1;
     const seen = 2 * dist * t, cy = aspect < .8 ? low + seen / 2 - Math.min(1.5, (seen - (high - low)) * .25) : (low + high) / 2;
@@ -191,11 +194,12 @@ export class View {
   /* Where a point of the field is on the page, in CSS pixels. */
   project(x, y) { const v = new THREE.Vector3(x, y, 0).project(this.camera); return { x: (v.x * .5 + .5) * this.w, y: (.5 - v.y * .5) * this.h }; }
   /* The cannon angle that points at a spot on the page. */
-  angleAt(clientX, clientY) {
+  angleAt(clientX, clientY) { const hit = this.pointAt(clientX, clientY); return hit ? Math.atan2(Math.max(.05, hit[1]), hit[0]) : null; }
+  /* The spot on the field under a spot on the page. */
+  pointAt(clientX, clientY) {
     const rect = this.canvas.getBoundingClientRect(), ndc = new THREE.Vector2(((clientX - rect.left) / rect.width) * 2 - 1, -((clientY - rect.top) / rect.height) * 2 + 1);
     const ray = new THREE.Raycaster(); ray.setFromCamera(ndc, this.camera);
-    const hit = new THREE.Vector3(); if (!ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hit)) return null;
-    return Math.atan2(Math.max(.05, hit.y), hit.x);
+    const hit = new THREE.Vector3(); return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 0, 1), 0), hit) ? [hit.x, hit.y] : null;
   }
 
   /* ---------- a new sector ---------- */
@@ -263,13 +267,17 @@ export class View {
   }
 
   /* ---------- every frame ---------- */
-  update(dtReal, state) {
-    if (!this.arena) return;
+  /* Quality check, size, slow motion. Returns the time step to animate with. */
+  beginFrame(dtReal, state) {
     this.fpsT += dtReal; this.fpsN++;
     if (this.fpsT > 3) { if (!this.pin && this.fpsN / this.fpsT < 32 && this.quality > 0 && state === 'playing') { this.quality--; this.w = 0; } this.fpsT = 0; this.fpsN = 0; }
     this.resize();
     this.slow += (1 - this.slow) * Math.min(1, dtReal * 1.6);
-    const dt = dtReal * this.slow, g = this.game; this.time += dt;
+    const dt = dtReal * this.slow; this.time += dt; return dt;
+  }
+  update(dtReal, state) {
+    if (!this.arena) return;
+    const dt = this.beginFrame(dtReal, state), g = this.game;
     const D = this.dummy, col = this.color; let n = 0, rings = 0;
     const put = (x, y, z, scale, color, kind, spin, glow = 1) => {
       if (n >= this.MAX) return;
@@ -333,7 +341,11 @@ export class View {
     }
     this.shells.count = n; this.gems.count = n; this.rings.count = rings;
     for (const m of [this.shells, this.gems, this.rings]) { m.instanceMatrix.needsUpdate = true; if (m.instanceColor) m.instanceColor.needsUpdate = true; }
-    // shards
+    this.finishFrame(dt, dtReal);
+  }
+  /* Shards, sparks, rings, camera shake and the picture effects; then draw. */
+  finishFrame(dt, dtReal) {
+    const D = this.dummy;
     let s = 0;
     this.shardList = this.shardList.filter((p) => { p.life -= dt; if (p.life <= 0) return false; p.vy -= 18 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; p.rx += p.sx * dt; p.ry += p.sy * dt; D.position.set(p.x, p.y, p.z); D.rotation.set(p.rx, p.ry, 0); D.scale.setScalar(p.s * Math.min(1, p.life * 3)); D.updateMatrix(); this.shards.setMatrixAt(s, D.matrix); this.shards.instanceColor.setXYZ(s, p.r, p.g, p.b); s++; return true; });
     this.shards.count = s; this.shards.instanceMatrix.needsUpdate = true; this.shards.instanceColor.needsUpdate = true;

@@ -270,3 +270,4 @@ canvas#scene { position: absolute; inset: 0; width: 100%; height: 100%; display:
   #menu { background: linear-gradient(180deg, rgba(3, 4, 12, .8) 0%, rgba(3, 4, 12, .55) 60%, rgba(3, 4, 12, .2) 100%); }
 }
 @media (max-width: 340px) { .bb-pad { grid-template-columns: 64px 64px; } }
+#count { pointer-events: none; }
