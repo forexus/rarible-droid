@@ -123,7 +123,7 @@ export class View {
     const wall = new THREE.Mesh(new THREE.PlaneGeometry(width, height), this.wallMat); wall.position.set(0, y, -0.85); this.wall = wall; this.scene.add(wall);
   }
   buildBalls() {
-    this.MAX = 170;
+    this.MAX = this.constructor.MAX || 170;   // another game built on this view can ask for more
     const shellMat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, metalness: 0, roughness: .04, clearcoat: 1, clearcoatRoughness: .03, envMapIntensity: 1.5, transparent: true, depthWrite: false });
     shellMat.onBeforeCompile = (s) => {   // clear in the middle, bright and coloured at the rim, like blown glass
       s.fragmentShader = s.fragmentShader.replace('#include <opaque_fragment>', `float rimF=pow(1.-clamp(dot(normalize(vViewPosition),normal),0.,1.),2.6);
@@ -255,14 +255,14 @@ export class View {
   burst(x, y, hex, count, speed, life) {
     if (!this.fx) count = Math.ceil(count / 4);
     this.color.set(hex);
-    for (let i = 0; i < count; i++) { if (this.sparkList.length >= this.SPARKS) this.sparkList.shift(); const a = rnd(6.283), v = rnd(.3, 1) * speed; this.sparkList.push({ x, y, z: rnd(-.2, .4), vx: Math.cos(a) * v, vy: Math.sin(a) * v + 1, vz: rnd(-1, 2), life: life * rnd(.6, 1.2), max: life, r: this.color.r, g: this.color.g, b: this.color.b, size: rnd(.5, 1.4) }); }
+    for (let i = 0; i < count; i++) { if (this.sparkList.length >= this.SPARKS) this.sparkList.shift(); const a = rnd(6.283), v = rnd(.3, 1) * speed; this.sparkList.push({ x, y, z: (this.fxZ || 0) + rnd(-.2, .4), vx: Math.cos(a) * v, vy: Math.sin(a) * v + 1, vz: rnd(-1, 2), life: life * rnd(.6, 1.2), max: life, r: this.color.r, g: this.color.g, b: this.color.b, size: rnd(.5, 1.4) }); }
   }
-  ring(x, y, hex, size, life) { const w = this.waves.find((o) => o.t >= o.life) || this.waves[0]; w.t = 0; w.life = life; w.size = size; w.m.position.set(x, y, .4); w.m.material.color.set(hex); w.m.visible = true; }
+  ring(x, y, hex, size, life) { const w = this.waves.find((o) => o.t >= o.life) || this.waves[0]; w.t = 0; w.life = life; w.size = size; w.m.position.set(x, y, .4 + (this.fxZ || 0)); w.m.material.color.set(hex); w.m.visible = true; }
   shock(x, y) { const p = this.project(x, y); this.wave = { t: 0, x: p.x / this.w, y: 1 - p.y / this.h }; this.ring(x, y, 0xffffff, 6, .5); }
   shatter(x, y, color, kind, hard) {
     const hex = kind === 'stone' ? 0x9aa4b8 : BALL_COLORS[color], n = this.fx ? (hard ? 9 : 6) : 3;
     this.color.set(hex);
-    for (let i = 0; i < n; i++) { if (this.shardList.length >= this.SHARDS) this.shardList.shift(); const a = rnd(6.283), v = rnd(2, 7); this.shardList.push({ x, y, z: rnd(-.2, .3), vx: Math.cos(a) * v, vy: Math.sin(a) * v + 2, vz: rnd(-1, 4), rx: rnd(6), ry: rnd(6), sx: rnd(-12, 12), sy: rnd(-12, 12), life: rnd(.5, 1), max: 1, s: rnd(.9, 2.1), r: this.color.r, g: this.color.g, b: this.color.b }); }
+    for (let i = 0; i < n; i++) { if (this.shardList.length >= this.SHARDS) this.shardList.shift(); const a = rnd(6.283), v = rnd(2, 7); this.shardList.push({ x, y, z: (this.fxZ || 0) + rnd(-.2, .3), vx: Math.cos(a) * v, vy: Math.sin(a) * v + 2, vz: rnd(-1, 4), rx: rnd(6), ry: rnd(6), sx: rnd(-12, 12), sy: rnd(-12, 12), life: rnd(.5, 1), max: 1, s: rnd(.9, 2.1), r: this.color.r, g: this.color.g, b: this.color.b }); }
     this.burst(x, y, hex, hard ? 14 : 9, 6, .5); this.ring(x, y, hex, 1.7, .32);
   }
 
