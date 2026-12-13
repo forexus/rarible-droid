@@ -629,7 +629,7 @@ class CasinoLimit(unittest.TestCase):
         rooms.configure(lambda *a: 0, None, bot.casino_award)
         rooms.WHEEL = rooms.Roulette()
         rooms.WHEEL.phase = "betting"
-        note = rooms.WHEEL.place("7", "Me", "red", 10, 1000)
+        note = rooms.WHEEL.place("7", "Me", "red", 100, 1000)
         self.assertIn("limit", str(note))
 
 

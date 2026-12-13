@@ -43,19 +43,21 @@ def _refusal(exc: Exception, fallback: str) -> str:
     return str(exc) if getattr(exc, "public", False) else fallback
 
 
-def _pay(pid: str, delta: int, reason: str, kind: str) -> None:
+def _pay(pid: str, delta: int, reason: str, kind: str) -> int:
+    """Moves points and returns what was actually moved (a win can be cut short by the daily limit)."""
     global _LEDGER_SEQ
     if not pid or pid.startswith("bot:") or delta == 0:
-        return
+        return 0
     if CASINO is not None and (reason.startswith("Blackjack") or reason.startswith("Roulette")):
         # "Blackjack bet" is the loss of a whole visit, booked when the member leaves the table
         delta = CASINO(pid, delta, reason, kind, reason == "Blackjack bet")
         if delta == 0:
-            return
+            return 0
     elif SETTLE is not None:
         SETTLE(pid, delta, reason, kind)
     _LEDGER_SEQ += 1
     LEDGER.append({"id": _LEDGER_SEQ, "pid": pid, "delta": delta, "reason": reason, "kind": kind})
+    return delta
 
 
 def _card() -> list[list[int]]:
@@ -182,11 +184,17 @@ def _mult(spot: str) -> int:
     return 2
 
 
+# The wheel takes one chip only: every bet is exactly 100 points, one chip on a spot, on as many
+# spots as the member likes. Winnings go through the daily limit like every other casino table.
+BET = 100
+BET_SECONDS, SPIN_SECONDS, PAYOUT_SECONDS = 20, 10, 5
+
+
 class Roulette:
     def __init__(self) -> None:
         self.players: dict[str, dict[str, Any]] = {}
         self.phase = "betting"
-        self.deadline = time.time() + 15
+        self.deadline = time.time() + BET_SECONDS
         self.number = 0
         self.spin = 0
         self.history: list[int] = []
@@ -195,7 +203,7 @@ class Roulette:
     def player(self, pid: str, name: str) -> dict[str, Any]:
         row = self.players.get(pid)
         if not row:
-            row = {"name": name[:24] or "Player", "chip": 10, "bets": {}, "seen": time.time()}
+            row = {"name": name[:24] or "Player", "chip": BET, "bets": {}, "seen": time.time()}
             self.players[pid] = row
         row["seen"] = time.time()
         row["name"] = name[:24] or row["name"]
@@ -204,8 +212,12 @@ class Roulette:
     def place(self, pid: str, name: str, spot: str, amount: int, points: int) -> str | None:
         if self.phase != "betting":
             return "Betting is closed."
-        if amount not in {10, 25, 50, 100} or spot not in SPOTS:
+        if spot == "yellow":
+            spot = "red"
+        if amount != BET or spot not in SPOTS:
             return "Bad bet."
+        if int((self.players.get(pid) or {}).get("bets", {}).get(spot, 0)) > 0:
+            return "You already have a chip there."
         if points < amount:
             return "Not enough points."
         try:
@@ -213,9 +225,21 @@ class Roulette:
         except Exception as exc:
             return _refusal(exc, "Not enough points.")
         row = self.player(pid, name)
-        row["bets"][spot] = int(row["bets"].get(spot, 0)) + amount
-        row["chip"] = amount
+        row["bets"][spot] = amount
+        row["chip"] = BET
         self.note = f"{row['name']} bet."
+        return None
+
+    def take(self, pid: str, name: str, spot: str) -> str | None:
+        """Takes one chip back off the felt while betting is open."""
+        if self.phase != "betting":
+            return "Betting is closed."
+        if spot == "yellow":
+            spot = "red"
+        row = self.player(pid, name)
+        amount = int(row["bets"].pop(spot, 0) or 0)
+        if amount:
+            _pay(pid, amount, "Roulette stake", "refund")
         return None
 
     def clear(self, pid: str, name: str) -> str | None:
@@ -232,28 +256,29 @@ class Roulette:
         if self.phase != "betting":
             return "Betting is closed."
         row = self.player(pid, name)
-        prev = row.get("last") or {}
-        total = sum(int(n) for n in prev.values())
-        if total < 1:
+        prev = [spot for spot in (row.get("last") or {}) if spot in SPOTS]
+        if not prev:
             return "No previous bet."
+        again = [spot for spot in prev if not row["bets"].get(spot)]
+        if not again:
+            return "Those chips are already down."
         try:
-            _pay(pid, -total, "Roulette stake", "spend")
+            _pay(pid, -BET * len(again), "Roulette stake", "spend")
         except Exception as exc:
             return _refusal(exc, "Not enough points.")
-        for spot, amount in prev.items():
-            row["bets"][spot] = int(row["bets"].get(spot, 0)) + int(amount)
+        for spot in again:
+            row["bets"][spot] = BET
         return None
 
     def chip(self, pid: str, name: str, amount: int) -> None:
-        if amount in {10, 25, 50, 100}:
-            self.player(pid, name)["chip"] = amount
+        self.player(pid, name)["chip"] = BET
 
     def _spin(self) -> None:
         self.number = EURO[secrets.randbelow(len(EURO))]
         self.spin += 1
         self.phase = "spinning"
         self.note = "No more bets."
-        self.deadline = time.time() + 7
+        self.deadline = time.time() + SPIN_SECONDS
 
     def _pay(self) -> None:
         for pid, row in self.players.items():
@@ -262,16 +287,22 @@ class Roulette:
                 if amount and spot in SPOTS and _covers(str(spot), self.number):
                     back += int(amount)
                     win += int(amount) * (_mult(str(spot)) - 1)
-            row["last"] = dict(row["bets"])
+            staked = sum(int(amount) for amount in row["bets"].values())
+            if staked:
+                row["last"] = dict(row["bets"])
             row["bets"] = {}
+            paid = 0
             if back:
                 _pay(pid, back, "Roulette stake", "refund")
             if win:
-                _pay(pid, win, "Roulette win", "earn")
+                paid = _pay(pid, win, "Roulette win", "earn")
+            # what this spin did for the member: shown at the table. "cut" is the part of a win the
+            # daily limit did not pay.
+            row["result"] = {"spin": self.spin, "number": self.number, "staked": staked, "back": back, "won": paid, "cut": max(0, win - paid)}
         self.history = [self.number, *self.history][:16]
         self.phase = "payout"
         self.note = f"{self.number}."
-        self.deadline = time.time() + 3
+        self.deadline = time.time() + PAYOUT_SECONDS
 
     def away(self, pid: str) -> None:
         row = self.players.get(pid)
@@ -326,13 +357,13 @@ class Roulette:
             if any(row["bets"] for row in self.players.values()):
                 self._spin()
             else:
-                self.deadline = time.time() + 15
+                self.deadline = time.time() + BET_SECONDS
         elif self.phase == "spinning":
             self._pay()
         else:
             self.phase = "betting"
             self._drop_away()
-            self.deadline = time.time() + 15
+            self.deadline = time.time() + BET_SECONDS
             self.note = "Betting open."
 
     def view(self, pid: str, name: str) -> dict[str, Any]:
@@ -343,12 +374,16 @@ class Roulette:
             "ok": True,
             "phase": self.phase,
             "left": max(0, int(self.deadline - time.time())),
+            "ms": max(0, int((self.deadline - time.time()) * 1000)),
+            "of": {"betting": BET_SECONDS, "spinning": SPIN_SECONDS}.get(self.phase, PAYOUT_SECONDS) * 1000,
+            "bet": BET,
+            "result": dict(you["result"]) if you and you.get("result") else None,
             "number": self.number if self.phase != "betting" else None,
             "spin": self.spin,
             "history": self.history,
             "note": self.note,
             "bets": dict(you["bets"]) if you else {},
-            "chip": you["chip"] if you else 10,
+            "chip": BET,
             "players": [
                 {
                     "name": row["name"],
@@ -637,6 +672,8 @@ def act(game: str, pid: str, name: str, action: str, body: dict[str, Any]) -> di
         note = None
         if action == "bet":
             note = WHEEL.place(pid, label, str(body.get("spot") or ""), int(body.get("amount") or 0), int(body.get("points") or 0))
+        elif action == "unbet":
+            note = WHEEL.take(pid, label, str(body.get("spot") or ""))
         elif action == "clear":
             note = WHEEL.clear(pid, label)
         elif action == "repeat":

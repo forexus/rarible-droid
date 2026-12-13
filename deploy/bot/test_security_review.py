@@ -509,8 +509,8 @@ class C6_RestartLosesStakes(unittest.TestCase):
             rooms.BJ_TABLES["BJTEST"] = blackjack = _bj_in_play("102", 50)
             self.assertIsNone(blackjack.act("102", "double"))
             db.balances["102"] = start["102"] - 10_000
-            # roulette: 25 on red
-            self.assertIsNone(rooms.WHEEL.place("103", "R", "red", 25, 1000))
+            # roulette: 100 on red
+            self.assertIsNone(rooms.WHEEL.place("103", "R", "red", 100, 1000))
             during = dict(db.balances)
             self.assertLess(sum(during.values()), sum(start.values()), "bets were not taken from balances")
 
@@ -598,11 +598,11 @@ class M1_RouletteBadSpot(_Tables):
         wheel = rooms.Roulette()
         for bad in ("sp-a-b", "st-x", "cr-", "sx-99", "zz-0123456789abc"):
             self.assertEqual(len("zz-0123456789abc"), 16)
-            self.assertIsNotNone(wheel.place("1", "A", bad, 10, 1000), f"bad spot {bad!r} was accepted")
-        self.assertIsNone(wheel.place("1", "A", "red", 10, 1000))
+            self.assertIsNotNone(wheel.place("1", "A", bad, 100, 1000), f"bad spot {bad!r} was accepted")
+        self.assertIsNone(wheel.place("1", "A", "red", 100, 1000))
         wheel.number = next(n for n in range(1, 37) if rooms._covers("red", n))
         wheel._pay()
-        self.assertEqual(self.back("1"), 20, "a winning 10 on red should return 20")
+        self.assertEqual(self.back("1"), 200, "a winning 100 on red should return 200")
 
 
 class M4_PlayCountSpam(unittest.TestCase):
