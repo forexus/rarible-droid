@@ -100,7 +100,7 @@ kbd { font-family: var(--display); border: 1px solid var(--cyan); color: var(--c
 #hud .tr { right: max(16px, env(safe-area-inset-right)); top: max(14px, env(safe-area-inset-top)); display: flex; gap: 10px; align-items: flex-start; }
 #hud .bl { left: max(16px, env(safe-area-inset-left)); bottom: max(16px, env(safe-area-inset-bottom)); display: flex; gap: 8px; }
 #hud .br { right: max(16px, env(safe-area-inset-right)); bottom: max(16px, env(safe-area-inset-bottom)); }
-.tag { border-radius: 6px; display: inline-block; font-family: var(--display); color: var(--void); background: var(--orange); padding: 3px 9px; font-size: 10px; letter-spacing: .3em; font-weight: 700; }
+.tag { border-radius: 6px; display: inline-block; font-family: var(--display); color: var(--void); background: var(--world, var(--orange)); transition: background .4s; padding: 3px 9px; font-size: 10px; letter-spacing: .3em; font-weight: 700; }
 .roundName { font-family: var(--display); font-weight: 800; font-size: clamp(15px, 2vw, 21px); letter-spacing: .14em; color: #ffffff; text-shadow: 0 0 10px var(--cyan); margin-top: 6px; }
 .timer { font-family: var(--display); font-weight: 700; font-size: clamp(28px, 4vw, 42px); color: var(--cyan); text-shadow: 0 0 10px var(--cyan), 0 0 26px rgba(56, 232, 255, .6); font-variant-numeric: tabular-nums; letter-spacing: .06em; }
 .timer.hot { color: var(--red); text-shadow: 0 0 12px var(--red); animation: dg-pulse .5s infinite alternate; }
@@ -221,10 +221,7 @@ kbd { font-family: var(--display); border: 1px solid var(--cyan); color: var(--c
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation-duration: .01ms !important; } }
 
 /* ---------- R-Snakes ---------- */
-#backdrop { position: absolute; inset: -5%; background: #05070b center 28% / cover no-repeat; filter: brightness(.62); transition: opacity .45s; animation: rs-drift 46s ease-in-out infinite alternate; }
-#backdrop.fade { opacity: 0; }
-@keyframes rs-drift { from { transform: scale(1.03) translateX(-1.3%); } to { transform: scale(1.07) translateX(1.3%); } }
-canvas#scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+canvas#scene { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; background: #03040c; }
 #app.touchbar { bottom: calc(150px + env(safe-area-inset-bottom, 0px)); }
 #lightning-fx { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; pointer-events: none; mix-blend-mode: screen; }
 #flash { background: #ff4d6d; }
