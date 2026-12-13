@@ -5,7 +5,7 @@ import { OrbitControls } from "@/components/orbit-controls";
 import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { useFloor } from "@/lib/store";
-import { useGameRun } from "@/lib/floor-api";
+import { useGameRun, postGameScore } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/orbit")({ component: Page });
 
@@ -140,6 +140,7 @@ function Cabinet() {
       // The game reports "gameover" once per run: out of ships, ended from the pause menu, or all 30 waves cleared.
       if (data.event === "gameover") {
         const total = Math.max(0, Math.floor(Number(data.score) || 0));
+        if (!practiceRef.current && !awarded.current) void postGameScore("orbit-rush", total);
         payout(total, true);
       }
     }
