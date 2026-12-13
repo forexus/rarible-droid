@@ -256,10 +256,14 @@ function step(dt) {
   rolling(S.net ? scene.ball.speed : 0);
   if (S.net && $('call').classList.contains('show')) { const p = scene.wheelScreen(), c = $('call'); c.style.left = Math.max(50, Math.min(scene.w - 50, p.x)) + 'px'; c.style.top = Math.max(120, Math.min(scene.h - 220, p.y - 30)) + 'px'; c.style.visibility = scene.tall && scene.view !== 'wheel' ? 'hidden' : 'visible'; }
 }
+let fpsT = 0, fpsN = 0;
 function frame(now) {
   requestAnimationFrame(frame);
-  const dt = Math.min(Q.has('low') ? 0.5 : 0.1, (now - last) / 1000); last = now;
+  const real = (now - last) / 1000, dt = Math.min(Q.has('low') ? 0.5 : 0.1, real); last = now;
   step(dt); scene.render();
+  // slow device: step the picture quality down until the game runs smoothly
+  if (real < 1) { fpsT += real; fpsN++; }
+  if (fpsT > 2.5) { const fps = fpsN / fpsT; fpsT = fpsN = 0; if (fps < 26 && scene.quality > 0 && !Q.has('hq') && !document.hidden) scene.setQuality(scene.quality - 1); }
 }
 // for tests and filming: move time on by hand and draw only when asked
 window.DroidRoulette.step = (seconds, draw = true) => { let left = seconds; while (left > 1e-6) { const dt = Math.min(1 / 30, left); left -= dt; if (S.practice && S.net) take(S.practice.act('state')); step(dt); } if (draw) scene.render(); };
