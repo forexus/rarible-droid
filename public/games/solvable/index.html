@@ -43,7 +43,7 @@ body.thumb #card,body.thumb #hud,body.thumb #menu,body.thumb #over,body.thumb #t
 .go.alt{background:transparent;color:var(--txt);border:1px solid rgba(255,255,255,.2);height:44px;font-size:14px;margin-top:8px}
 details{margin-top:12px;font-size:12.5px;color:var(--dim);line-height:1.6}details summary{cursor:pointer;color:var(--txt);font-weight:600}details b{color:var(--txt)}
 #over .cardp{text-align:center;width:min(420px,100%)}#over h1{font-size:44px;margin:6px 0;color:var(--y);letter-spacing:.06em}
-#tc{display:none}body.touch #tc.on{display:block}
+#tc{display:none}body.touch #tc.on{display:block}body.site-controls #tc.on{display:none}body.site-controls #bHint{display:none}
 #tc button{position:fixed;width:68px;height:68px;border-radius:50%;border:2px solid rgba(255,255,255,.3);background:rgba(8,9,14,.5);font-weight:700;font-size:20px;touch-action:none}
 #tc button.dn{background:var(--y);color:#111}
 #tc [data-k=L]{left:14px;bottom:60px}#tc [data-k=F]{left:88px;bottom:118px}#tc [data-k=R]{left:162px;bottom:60px}#tc [data-k=B]{left:88px;bottom:40px;width:56px;height:56px;margin-left:6px;font-size:14px}
@@ -1501,7 +1501,19 @@ function render() { if (composer) { fxPass.uniforms.time.value = G.time % 100; f
 function step(dt) { update(dt); render(); }
 let last = performance.now();
 function frame(now) { requestAnimationFrame(frame); const dt = Math.min(0.05, (now - last) / 1000); last = now; if (!G.manual) step(dt); }
-function ui(mode) { $('#menu').classList.toggle('hidden', mode !== 'menu'); $('#over').classList.toggle('hidden', mode !== 'over'); $('#hud').classList.toggle('hidden', mode !== 'play'); $('#tc').classList.toggle('on', mode === 'play'); }
+function ui(mode) { $('#menu').classList.toggle('hidden', mode !== 'menu'); $('#over').classList.toggle('hidden', mode !== 'over'); $('#hud').classList.toggle('hidden', mode !== 'play'); $('#tc').classList.toggle('on', mode === 'play'); G.ui = mode; emit('mode', { mode }); }
+/* The Rarible Droid site can draw the phone controls in its own page (a bar under the game, like
+   Dump Guys). It sends them here; the game then hides its own round buttons. */
+function releaseAll() { tc.F = 0; keys.up = 0; keys.dn = 0; }
+addEventListener('message', (e) => {
+  const m = e.data; if (!m || m.channel !== 'solvable-control' || e.source !== window.parent) return;
+  if (m.command === 'site-controls') { if (!document.body.classList.contains('site-controls')) { document.body.classList.add('site-controls'); emit('mode', { mode: G.ui || 'menu' }); } return; }
+  if (m.command === 'release') { releaseAll(); return; }
+  if (m.command === 'fwd') { if (m.pressed === true) { if (!tc.F) { tc.F = 1; SFX.init(); fwdDown(); } } else tc.F = 0; return; }
+  if (m.command === 'look') { keys.up = m.dir === 1 ? 1 : 0; keys.dn = m.dir === -1 ? 1 : 0; return; }
+  if (m.command === 'press' && ['L', 'R', 'B', 'J', 'JF'].includes(m.key)) { press(m.key); return; }
+  if (m.command === 'hint') { SFX.init(); showHint(); }
+});
 function press(a) {
   SFX.init(); if (G.state !== 'play') return;
   if (!G.seg && a === 'JF') { act('J'); return; }

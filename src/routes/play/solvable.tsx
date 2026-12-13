@@ -1,5 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { SolvableControls } from "@/components/solvable-controls";
 import { toast } from "sonner";
 import { NeedLink, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
@@ -19,6 +20,29 @@ function Game() {
   practiceRef.current = practice;
   const paidLevels = useRef(new Set<number>());
   const cleared = useRef(false);
+  // Phones: while a level is played, the game takes the whole screen (no site header or footer)
+  // and the control bar sits in its own strip below it, like Dump Guys. Menus return to normal.
+  const [playing, setPlaying] = useState(false);
+  const [phone, setPhone] = useState(false);
+  useEffect(() => {
+    const query = window.matchMedia("(pointer: coarse) and (max-width: 1023px)");
+    const update = () => setPhone(query.matches);
+    update();
+    query.addEventListener("change", update);
+    return () => query.removeEventListener("change", update);
+  }, []);
+  const full = phone && playing;
+  useEffect(() => {
+    if (!full) return;
+    const html = document.documentElement;
+    const before = [html.style.overflow, document.body.style.overflow];
+    html.style.overflow = "hidden";
+    document.body.style.overflow = "hidden";
+    return () => {
+      html.style.overflow = before[0];
+      document.body.style.overflow = before[1];
+    };
+  }, [full]);
 
   useEffect(() => {
     function award(points: number, undo: () => void) {
@@ -36,6 +60,16 @@ function Game() {
       if (!frameWindow || event.source !== frameWindow) return;
       const data = event.data;
       if (!data || data.source !== "rarible-droid-game" || data.game !== "solvable") return;
+      if (data.event === "ready") {
+        // tell the game this page draws the phone buttons, so it can hide its own
+        frameWindow.postMessage({ channel: "solvable-control", command: "site-controls" }, window.location.origin);
+        return;
+      }
+      if (data.event === "mode") {
+        frameWindow.postMessage({ channel: "solvable-control", command: "site-controls" }, window.location.origin);
+        setPlaying(data.mode === "play");
+        return;
+      }
       if (data.event === "game_start") {
         paidLevels.current = new Set();
         cleared.current = false;
@@ -66,14 +100,19 @@ function Game() {
   }, []);
 
   return (
-    <iframe
-      ref={frame}
-      title="Solvable"
-      src="/games/solvable/index.html?embed=1"
-      allow="autoplay; fullscreen"
-      className="mt-4 w-full rounded-card border border-line bg-ink"
-      style={{ height: "max(550px, calc(100svh - 160px))" }}
-    />
+    // The box keeps the game's place in the page while the game itself is lifted to full screen,
+    // so nothing jumps when it comes back. The iframe is never moved in the document (that would reload it).
+    <div className="mt-4" style={{ height: phone ? "max(420px, calc(100svh - 56px - 88px - 24px - env(safe-area-inset-bottom, 0px)))" : "max(550px, calc(100svh - 160px))" }}>
+      <iframe
+        ref={frame}
+        title="Solvable"
+        src="/games/solvable/index.html?embed=1"
+        allow="autoplay; fullscreen"
+        className={full ? "fixed inset-x-0 top-0 z-50 w-full bg-ink" : "h-full w-full rounded-card border border-line bg-ink"}
+        style={full ? { height: "calc(100dvh - 150px - env(safe-area-inset-bottom, 0px))" } : undefined}
+      />
+      <SolvableControls frame={frame} active={phone && playing} docked={full} />
+    </div>
   );
 }
 
