@@ -38,6 +38,14 @@ const originals = [
     webm: "/games/dump-guys/assets/Dump-Guys-promo.webm?v=3",
   },
   {
+    href: "/play/curling",
+    title: "Curling Legends",
+    copy: "3D arcade curling. Curl stones round the guards, sweep them to the button and beat the Droid's rink. Free to play, 200 points for a win, 50 for a loss.",
+    poster: "/games/curling-legends/assets/game-card.jpg?v=1",
+    video: "/games/curling-legends/assets/Curling-Legends-promo.mp4?v=1",
+    webm: "/games/curling-legends/assets/Curling-Legends-promo.webm?v=1",
+  },
+  {
     href: "/play/rariman",
     title: "Rariman",
     copy: "3D maze chase. Thirty mazes, rogue bots, lightning storms and pickups. Knock the bots offline, hop over trouble. Free to play, 1 point for every 500 score.",

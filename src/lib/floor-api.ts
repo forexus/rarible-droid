@@ -567,7 +567,7 @@ export function useTablePresence(game: string) {
 export type RunGame =
   | "R-Stack" | "Rariman" | "R-Ari" | "Dump Guys" | "Pinball"
   | "R-Pool" | "R-Snooker" | "Solvable" | "Klondike clear" | "FreeCell clear" | "TriPeaks clear"
-  | "Bust-A-Bot" | "Orbit Rush" | "R-Snakes";
+  | "Bust-A-Bot" | "Orbit Rush" | "R-Snakes" | "Curling Legends";
 
 /** Ask the bot for a run ticket. Points only count while the run for that game is open. */
 export async function startRun(game: RunGame) {
@@ -587,6 +587,7 @@ export const BOARD_GAMES = [
   { key: "bust-a-bot", label: "Bust-A-Bot" },
   { key: "r-ari", label: "R-Ari" },
   { key: "orbit-rush", label: "Orbit Rush" },
+  { key: "curling-legends", label: "Curling Legends" },
 ] as const;
 export type BoardGame = (typeof BOARD_GAMES)[number]["key"];
 export type GameBoardRow = { discord_id: string; username: string; avatar_url: string; country: string | null; best: number; wins: number; plays: number };

@@ -117,7 +117,7 @@ class PointGuardTest(unittest.TestCase):
             self.assertIsNone(bot.client_point_gate("12", "earn", 10, "Pinball"))
 
     def test_pool_and_snooker_pay_200_for_a_win_and_50_for_a_loss(self) -> None:
-        for game in ("R-Pool", "R-Snooker"):
+        for game in ("R-Pool", "R-Snooker", "Curling Legends"):
             for bad in (25, 100, 150, 201, 49):
                 self.assertIsNotNone(bot.client_point_gate("13", "earn", bad, game), (game, bad))
             self.assertIsNone(bot.client_point_gate("13", "earn", 200, game))

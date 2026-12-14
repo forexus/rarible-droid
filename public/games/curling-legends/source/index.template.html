@@ -1,0 +1,93 @@
+<meta name="theme-color" content="#060a1c"><meta name="description" content="Curling Legends: stones, brooms and hover droids on arena ice. A 3D arcade curling game for Rarible Droid.">
+<title>Curling Legends / Rarible Droid</title><!--ICON-->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Sora:wght@500;600;700;800&family=Inter:wght@500;600;700&display=swap">
+<style>
+/*STYLE*/
+</style>
+<div id="app">
+  <canvas id="scene" tabindex="0" aria-label="Curling Legends. Point at the ice to choose where the stone should go, pick a weight and a turn, throw, then sweep."></canvas>
+  <div id="vignette" class="ui"></div><div id="flash" class="ui"></div>
+  <div id="pops"></div>
+
+  <div id="loading" class="ui"><div><div class="bean"></div><h1 class="logo"><span class="l1">CURLING</span><span class="l2">LEGENDS</span></h1><p id="loadMsg">Flooding the ice</p></div></div>
+
+  <div id="menu" class="ui" hidden><div class="slab">
+    <div class="eyebrow">A Rarible Original · stones, brooms and droids</div>
+    <h1 class="logo"><span class="l1">CURLING</span><span class="l2">LEGENDS</span></h1>
+    <p class="tagline">Slide granite down the ice, bend it round the guards and sweep it to the button. Beat the Droid's rink over the ends to win the match.</p>
+    <div class="pick"><span>MATCH</span><button class="chip on" data-mode="arcade">Arcade · 4 ends · powers</button><button class="chip" data-mode="pro">Pro rules · 8 ends</button></div>
+    <div class="pick"><span>DROID</span><button class="chip" data-level="0">Rookie</button><button class="chip on" data-level="1">Pro</button><button class="chip" data-level="2">Legend</button></div>
+    <div class="menuBtns">
+      <button class="btn primary" id="bPlay">Play ▸</button>
+      <button class="btn alt" id="bHow">How to play</button>
+      <button class="btn alt" id="bSettings">Settings</button>
+    </div>
+    <div class="stats"><div><b id="sBest">0</b>BEST SCORE</div><div><b id="sWins">0</b>WINS</div><div><b id="sRuns">0</b>MATCHES</div></div>
+    <div class="droid">A <i>Rarible Droid</i> floor game</div>
+  </div></div>
+
+  <div id="how" class="ui" hidden><div class="panel" role="dialog" aria-label="How to play">
+    <button class="btn small alt close" data-close>Got it</button>
+    <h2>How to play</h2>
+    <h3>THE GAME</h3>
+    <p>Two rinks take turns sliding stones at the <b>house</b> (the rings). When all stones are thrown the end is over: the rink with the stone nearest the <b>button</b> scores one point for every stone it has nearer than the other rink's best. Only one rink scores in an end. Most points after the last end wins; level means an extra end.</p>
+    <p>The <b>hammer</b> is the last stone of an end, and a big advantage. Score and the hammer goes to the other rink; a <b>blank end</b> (nobody in the house) keeps it.</p>
+    <h3>YOUR STONE</h3>
+    <div class="keys">
+      <span><b>1. Aim</b></span><span>Point at the ice (or drag on a phone, or use the arrow keys). The dotted line is the path your stone takes if nobody sweeps</span>
+      <span><b>2. Weight</b></span><span><kbd>1</kbd> Draw stops on your mark · <kbd>2</kbd> Tap · <kbd>3</kbd> Hit · <kbd>4</kbd> Peel run through it, harder each time</span>
+      <span><b>3. Turn</b></span><span><kbd>T</kbd> flips the handle: the stone curls the other way, most as it slows</span>
+      <span><b>4. Throw</b></span><span><kbd>Space</kbd> or click starts the release bar; again to let go. The middle is a perfect release, either side is light or heavy</span>
+      <span><b>5. Sweep</b></span><span>Hold <kbd>Space</kbd> (or the SWEEP button) while the stone runs: it goes further and straighter. Your sweepers have breath for about four seconds a stone</span>
+      <span><kbd>P</kbd> / <kbd>Esc</kbd></span><span>Pause</span>
+    </div>
+    <h3>THE RULES ON THE ICE</h3>
+    <p>A stone must come to rest past the far red <b>hog line</b>, inside the side lines and not past the back line, or it is taken off. <b>Five-rock rule:</b> until five stones have been thrown in an end, a guard in front of the house may not be knocked out of play. Do it and the stones go back and yours is removed.</p>
+    <h3>SHOTS</h3>
+    <p><b>Guard</b>: stop short of the house to block the way in. <b>Draw</b>: stop in the rings, or curl round a guard to hide behind it. <b>Freeze</b>: stop touching another stone. <b>Takeout</b>: hit a stone out; a <b>peel</b> clears the guard and your own stone too.</p>
+    <h3 id="howPow">LEGEND POWERS (ARCADE)</h3>
+    <p id="howPowP">Good shots fill the Legend bar. When it is full, arm one power for your next stone: <b>THUNDER</b> is a heavy stone that ploughs through hits · <b>GHOST</b> slides through every guard in front of the house · <b>MAGNET</b> is pulled to the button once it is in the rings. The Droid earns them too.</p>
+  </div></div>
+
+  <div id="settings" class="ui" hidden><div class="panel" role="dialog" aria-label="Settings">
+    <button class="btn small alt close" data-close>Done</button>
+    <h2>Settings</h2>
+    <h3>SOUND</h3><div class="row"><button class="chip on" id="oSound">Effects</button><button class="chip on" id="oMusic">Music</button></div>
+    <h3>PICTURE</h3><div class="row"><button class="chip on" id="oFx">Glow, shake and flashes</button></div>
+    <h3>AIM</h3><div class="row"><button class="chip on" id="oLine">Show the whole path of the stone</button></div>
+  </div></div>
+
+  <div id="hud" class="ui" hidden>
+    <div class="tl"><span class="tag" id="hEnd">END 1</span><div class="roundName" id="hWho">YOUR STONE</div><div id="hStones"></div></div>
+    <div class="tr"><div class="counter ye"><b id="hYou">0</b><span>YOU</span></div><div class="counter cy"><b id="hDroid">0</b><span>DROID</span></div><button class="iconbtn" id="bPause" aria-label="Pause" title="Pause (P)">❚❚</button></div>
+    <canvas id="radar" width="150" height="196" aria-hidden="true"></canvas>
+    <div class="bl"><div class="meter" id="hMeter"><div class="f" id="hMeterF"></div><span id="hMeterT">LEGEND POWER</span></div></div>
+    <div id="ctl">
+      <div id="cPlan" hidden>
+        <div class="crow" id="cPowers" hidden><button class="chip pw3" data-power="thunder">⚡ Thunder</button><button class="chip pw3" data-power="ghost">◌ Ghost</button><button class="chip pw3" data-power="magnet">◎ Magnet</button></div>
+        <div class="crow"><button class="chip" id="cTurn" title="Flip the turn (T)">↶ Curls left</button><button class="chip wt on" data-w="0">Draw</button><button class="chip wt" data-w="1">Tap</button><button class="chip wt" data-w="2">Hit</button><button class="chip wt" data-w="3">Peel</button></div>
+        <div id="cInfo"></div>
+        <button class="btn primary big" id="cThrow">Throw ▸</button>
+      </div>
+      <div id="cMeter" hidden><div id="mLabel">LET GO IN THE MIDDLE</div><div id="mBar"><i class="zone"></i><i class="sweet"></i><b id="mMark"></b></div><button class="btn primary big" id="cRelease">Release!</button></div>
+      <div id="cSweep" hidden><div id="swBar"><i id="swFill"></i></div><button class="btn primary big" id="cSweepBtn">Hold to sweep</button></div>
+      <div id="cWait" hidden></div>
+    </div>
+  </div>
+  <div id="toast" role="status"></div>
+  <div id="card" class="ui" hidden></div><div id="count" class="ui" hidden></div>
+  <div id="banner" class="ui" hidden></div>
+
+  <div id="results" class="ui" hidden><div class="panel">
+    <div class="resHead"><h2 id="rTitle">Match over</h2><span class="tag" id="rSub"></span></div>
+    <p id="rCopy"></p>
+    <div class="rgrid" id="rGrid"></div>
+    <div class="actions"><button class="btn primary" id="bAgain">Play again ▸</button><button class="btn alt" id="bMenu">Menu</button></div>
+  </div></div>
+
+  <div id="pause" class="ui" hidden><div class="panel">
+    <h2>Paused</h2><p id="pCopy">The ice is on hold. Take your time.</p>
+    <div class="actions"><button class="btn primary" id="bResume">Resume</button><button class="btn alt" id="bPSettings">Settings</button><button class="btn pink" id="bQuit">End match</button></div>
+  </div></div>
+</div>
+<!--SCRIPT-->

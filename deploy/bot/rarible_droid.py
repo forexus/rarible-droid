@@ -3264,9 +3264,9 @@ _STAKE_GAMES = {
 _PAY_AS_YOU_GO = {"Bust-A-Bot", "Orbit Rush"}
 PINBALL_GAME_CAP = 500    # the most one Pinball game pays (10 points per 10,000,000 score)
 PINBALL_GAME_GAP = 60     # seconds: payments of one game arrive together when it ends
-# R-Pool and R-Snooker pay once when a game against the Droid ends: 200 for a win, 50 for a loss.
+# R-Pool, R-Snooker and Curling Legends pay once when a game against the Droid ends: 200 for a win, 50 for a loss.
 # A game takes minutes, so two game-end payouts of the same game closer than CUE_GAME_GAP are refused.
-_CUE_PAYS = {"R-Pool": {200, 50}, "R-Snooker": {200, 50}}
+_CUE_PAYS = {"R-Pool": {200, 50}, "R-Snooker": {200, 50}, "Curling Legends": {200, 50}}
 CUE_GAME_GAP = 120
 _EXACT_EARNS = {
     "Klondike clear": 60,
@@ -3282,6 +3282,7 @@ _CLAIM_MAX = {
     "R-Ari": 1000,
     "R-Snooker": 200,
     "R-Pool": 200,
+    "Curling Legends": 200,
     "Solvable": 25,
 }
 # Points per second of play each game can really pay, set well above top play.
@@ -3290,7 +3291,7 @@ RUN_RATES = {
     "R-Stack": 4, "Rariman": 4, "R-Ari": 4,
     "Dump Guys": 4, "Pinball": 6, "R-Pool": 2, "R-Snooker": 3, "Solvable": 2,
     "Klondike clear": 1, "FreeCell clear": 1.5, "TriPeaks clear": 2,
-    "Bust-A-Bot": 6, "Orbit Rush": 6, "R-Snakes": 2,
+    "Bust-A-Bot": 6, "Orbit Rush": 6, "R-Snakes": 2, "Curling Legends": 2,
 }
 RUN_GRACE = 90  # seconds a queued claim may still settle against the run you just left
 # Unclaimed allowance stops growing after this long. A real run claims as it ends, so this only
