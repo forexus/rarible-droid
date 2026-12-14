@@ -223,8 +223,9 @@ function CardPreview({ video, webm, poster }: { video?: string; webm?: string; p
     <span className="block aspect-[16/9] bg-ink">
       {motion && (video || webm) ? (
         <video ref={ref} className="pointer-events-none h-full w-full object-cover" poster={poster} muted loop playsInline preload="none" aria-hidden>
-          {video ? <source data-src={video} type="video/mp4" /> : null}
+          {/* WebM first: it is about a third smaller. Browsers that cannot play it fall back to MP4. */}
           {webm ? <source data-src={webm} type="video/webm" /> : null}
+          {video ? <source data-src={video} type="video/mp4" /> : null}
         </video>
       ) : (
         <img className="h-full w-full object-cover" src={poster} alt="" />

@@ -3442,6 +3442,10 @@ _runs: dict[str, dict[str, Any]] = {}
 # A run never stops earning while the game is open, so without this an idle or scripted run banks
 # RUN_RATES x 24 hours a day. Counted from the ledger, so a restart does not reset it.
 DAILY_GAME_CAP = int(os.environ.get("DAILY_GAME_POINTS_CAP", "") or 20_000)
+# Whether the top three of each game's daily board are paid points. Off unless set: scores come from
+# the player's browser and cannot be proven (a Dump Guys win least of all), so a scripted member
+# could collect the prizes without playing. The boards themselves are shown either way.
+DAILY_GAME_PRIZES = os.environ.get("DAILY_GAME_PRIZES", "").strip().lower() in {"1", "true", "yes"}
 _day_earns: dict[str, list[tuple[float, int]]] = {}
 # Casino tables (Blackjack, Roulette, Slots, Tic-Tac-Toe) share the same daily limit, counted as
 # net winnings: everything paid back minus everything bet. Winning back your own bet is not a gain.
@@ -5646,7 +5650,8 @@ async def start_http() -> None:
     house_games.register(app, signature_ok, casino_award, profile_row, check_recorded_game_roles, tables_closed)
     import game_boards
     game_boards.register(app, signature_ok=signature_ok, staff_request=staff_request, supabase=supabase, runs=_runs,
-                         shared_read=shared_read, forget=lambda key: _shared_reads.pop(key, None), mem=lambda: MEM.data, award=award)
+                         shared_read=shared_read, forget=lambda key: _shared_reads.pop(key, None), mem=lambda: MEM.data,
+                         award=award if DAILY_GAME_PRIZES else None)
     import daily_fortune_http
     daily_fortune_http.register(app, signature_ok, profile_row, supabase)
     # Give back whatever the tables held when the bot last stopped, before anyone can sit down.
