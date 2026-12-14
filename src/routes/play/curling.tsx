@@ -28,7 +28,7 @@ function Page() {
       <p className="text-xs font-semibold uppercase tracking-widest text-volt">Rarible Originals</p>
       <h1 className="mt-2 font-wordmark text-4xl">Curling Legends</h1>
       <p className="mt-1 max-w-xl text-sm text-mute">
-        3D arcade curling. Slide granite down the ice, curl it round the guards and sweep it to the button. Beat the Droid's rink over the ends: {WIN} points for a win, {LOSS} for a finished match you lose. Free to play. Your Legend score goes on the leaderboard.
+        3D arcade curling on a lane of mirror ice among the stars. Slide granite down the ice, curl it round the guards and sweep it to the button. Outscore the Droid over the ends: {WIN} points for a win, {LOSS} for a finished match you lose. Free to play. Your Legend score goes on the all-time leaderboard.
       </p>
       <PauseNote />
       <NeedLink>

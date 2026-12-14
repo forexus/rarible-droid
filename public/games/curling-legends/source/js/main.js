@@ -281,7 +281,7 @@ function filmKit() {
   const cam = (t) => {
     const c = game.cur;
     if (t < 2.1) return { pos: V(1.25, c.y - 3.1, 1.55), tgt: V(0.1, c.y + 3.5, 0.3), fov: 50 };
-    if (t < 4.3) { const k = sm((t - 2.1) / 2.2); return { pos: V(c.x + mix(0.9, 0.3, k), c.y + mix(4.4, 3.4, k), mix(0.9, 1.25, k)), tgt: V(c.x - 0.25, c.y + 0.7, 0.25), fov: 46 }; }   // ahead of the stone, looking back at it and the sweepers
+    if (t < 4.3) { const k = sm((t - 2.1) / 2.2); return { pos: V(c.x + mix(0.9, 0.3, k), c.y + mix(4.4, 3.4, k), mix(0.9, 1.25, k)), tgt: V(c.x - 0.25, c.y + 0.7, 0.25), fov: 46 }; }   // ahead of the stone, looking back at it and the brushes
     const k = sm((t - 4.3) / 3.7), a = mix(-0.75, 0.35, k); return { pos: V(Math.sin(a) * 5.4 + 0.6, -0.6 - Math.cos(a) * 5.6, mix(2.5, 3.3, k)), tgt: V(0.5, -0.2, 0.2), fov: 44 };
   };
   return (t, render = true) => {

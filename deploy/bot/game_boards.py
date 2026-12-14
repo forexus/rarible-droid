@@ -36,8 +36,9 @@ GAMES: dict[str, dict[str, Any]] = {
     "bust-a-bot": {"label": "Bust-A-Bot", "run": "Bust-A-Bot", "per_sec": 600, "max": 3_000_000},
     "r-ari": {"label": "R-Ari", "run": "R-Ari", "per_sec": 2_500, "max": 6_000_000},
     "orbit-rush": {"label": "Orbit Rush", "run": "Orbit Rush", "per_sec": 3_000, "max": 5_000_000},
-    # the Legend score of one match: about 5,000 to 25,000 over ten minutes or more
-    "curling-legends": {"label": "Curling Legends", "run": "Curling Legends", "per_sec": 150, "max": 150_000},
+    # the Legend score of one match: about 5,000 to 25,000 over ten minutes or more. All-time board only:
+    # "daily": False means no daily board and no daily prizes for this game.
+    "curling-legends": {"label": "Curling Legends", "run": "Curling Legends", "per_sec": 150, "max": 150_000, "daily": False},
 }
 MIN_RUN = 10          # seconds a game must have been open before a score counts
 GAP = 10              # seconds between two scores for the same game
@@ -199,6 +200,8 @@ def settle(db: Any, mem: dict[str, Any], day: str, award: Callable[[str, int, st
         return []
     paid: list[dict[str, Any]] = []
     for game, spec in GAMES.items():
+        if spec.get("daily") is False:
+            continue
         if db is not None:
             rows = db.rpc("pay_game_day", {"p_day": day, "p_game": game, "p_label": spec["label"], "p_prizes": PRIZES}).execute().data or []
             paid.extend({**row, "game": game, "day": day} for row in rows if isinstance(row, dict))
@@ -325,7 +328,7 @@ def register(app: web.Application, *, signature_ok: Callable, staff_request: Cal
         if game not in GAMES:
             return web.json_response({"ok": False, "error": "Unknown game.", "rows": []}, status=400)
         base = {"ok": True, "game": game, "label": GAMES[game]["label"], "wins": bool(GAMES[game].get("wins"))}
-        if str(body.get("period") or "all") != "daily":
+        if str(body.get("period") or "all") != "daily" or GAMES[game].get("daily") is False:      # a game without a daily board answers with its all-time board
             try:
                 rows = await shared_read(f"game-board:{game}", 15, lambda: board(supabase(), mem(), game))
             except Exception as exc:
