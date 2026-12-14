@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { BlockTabs, dayText, shiftDay } from "@/components/board-bits";
 import { Panel } from "@/components/bits";
 import { formatPts } from "@/lib/cards";
-import { BOARD_GAMES, NO_DAILY, loadGameBoard, loadWeeklyWinners, type BoardGame, type DailyBoard, type GameBoardRow, type WeekWinner } from "@/lib/floor-api";
+import { BOARD_GAMES, loadGameBoard, loadWeeklyWinners, type BoardGame, type DailyBoard, type GameBoardRow, type WeekWinner } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/admin/board")({ component: Winners });
 
@@ -94,8 +94,7 @@ function WeeklyWinners() {
 function GameWinners({ game }: { game: BoardGame }) {
   const label = BOARD_GAMES.find((g) => g.key === game)?.label ?? "Game";
   const wins = game === "dump-guys";
-  const [picked, setPeriod] = useState<Period>("daily");
-  const period: Period = NO_DAILY.has(game) ? "all" : picked;      // a game without a daily board shows its all-time board
+  const [period, setPeriod] = useState<Period>("daily");
   const [day, setDay] = useState("");            // "" is today
   const [rows, setRows] = useState<GameBoardRow[] | null>(null);
   const [daily, setDaily] = useState<DailyBoard | null>(null);
@@ -120,7 +119,7 @@ function GameWinners({ game }: { game: BoardGame }) {
       <Panel className="space-y-3">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <h2 className="font-wordmark text-2xl">{label}</h2>
-          {NO_DAILY.has(game) ? null : <BlockTabs tabs={PERIODS} value={period} onChange={setPeriod} label="Period" small />}
+          <BlockTabs tabs={PERIODS} value={period} onChange={setPeriod} label="Period" small />
         </div>
         {period === "daily" ? (
           <>

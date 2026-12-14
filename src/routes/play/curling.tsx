@@ -5,7 +5,7 @@ import gameVersion from "../../../public/games/curling-legends/version.json";
 import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { useFloor } from "@/lib/store";
-import { useGameRun, postGameScore } from "@/lib/floor-api";
+import { useGameRun } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/curling")({ component: Page });
 
@@ -28,7 +28,7 @@ function Page() {
       <p className="text-xs font-semibold uppercase tracking-widest text-volt">Rarible Originals</p>
       <h1 className="mt-2 font-wordmark text-4xl">Curling Legends</h1>
       <p className="mt-1 max-w-xl text-sm text-mute">
-        3D arcade curling on a lane of mirror ice among the stars. Slide granite down the ice, curl it round the guards and sweep it to the button. Outscore the Droid over the ends: {WIN} points for a win, {LOSS} for a finished match you lose. Free to play. Your Legend score goes on the all-time leaderboard.
+        3D arcade curling on a lane of mirror ice among the stars. Slide granite down the ice, curl it round the guards and sweep it to the button. Outscore the Droid over the ends: {WIN} points for a win, {LOSS} for a finished match you lose. Free to play.
       </p>
       <PauseNote />
       <NeedLink>
@@ -106,8 +106,6 @@ function Cabinet() {
           toast("Match ended early. No points.");
           return;
         }
-        const total = Math.max(0, Math.floor(Number(data.score) || 0));
-        if (total > 0) void postGameScore("curling-legends", total);
         const won = data.won === true;
         if (!won && Date.now() - startedAt.current < MIN_LOSS_MS) {
           toast("A quick loss pays nothing. Matches of 3 minutes or more pay 50 points, even when the Droid wins.");

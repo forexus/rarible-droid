@@ -68,17 +68,10 @@ class Boards(unittest.TestCase):
             paid = gb.settle(None, self.mem, "2026-12-10", self.award)
         self.assertEqual(sorted((p["game"], p["place"], p["discord_id"], p["score"]) for p in paid), [("dump-guys", 1, "2", 2), ("dump-guys", 2, "3", 1), ("pinball", 1, "1", 5000)])
 
-    def test_a_game_without_a_daily_board_pays_no_daily_prize(self) -> None:
-        # Curling Legends has an all-time board only: its scores are kept, but no day is ever paid
-        self.assertIs(gb.GAMES["curling-legends"].get("daily"), False)
-        self.assertEqual([key for key, spec in gb.GAMES.items() if spec.get("daily") is False], ["curling-legends"])
-        self.play("1", "curling-legends", 13350, "2026-12-10 10:00:00")
-        self.play("2", "pinball", 5000, "2026-12-10 10:00:00")
-        with mock.patch.object(gb, "board_day", return_value="2026-12-11"):
-            paid = gb.settle(None, self.mem, "2026-12-10", self.award)
-        self.assertEqual([(p["game"], p["discord_id"]) for p in paid], [("pinball", "2")])
-        self.assertEqual(self.paid, [("2", 5000, "Daily prize: Pinball", "earn")])
-        self.assertEqual([(r["discord_id"], r["best"]) for r in gb.board(None, self.mem, "curling-legends")], [("1", 13350)])
+    def test_curling_legends_has_no_leaderboard(self) -> None:
+        # no board, daily or all time, and so no daily prize: its scores are not kept at all
+        self.assertNotIn("curling-legends", gb.GAMES)
+        self.assertEqual(gb.check("1", "curling-legends", 13350, False, {}, time.time()), "Unknown game.")
 
     def test_an_open_day_is_never_paid(self) -> None:
         self.play("1", "pinball", 5000, "2026-12-10 10:00:00")

@@ -5,7 +5,7 @@ import { Avatar, BadgeCheck } from "@/components/bits";
 import { BlockTabs, BoardRow, dayText, untilText } from "@/components/board-bits";
 import { Shell } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
-import { BOARD_GAMES, NO_DAILY, loadBoard, loadGameBoard, resetGameScores, type BoardGame, type BoardRow as WeeklyRow, type DailyBoard, type GameBoardRow } from "@/lib/floor-api";
+import { BOARD_GAMES, loadBoard, loadGameBoard, resetGameScores, type BoardGame, type BoardRow as WeeklyRow, type DailyBoard, type GameBoardRow } from "@/lib/floor-api";
 import { Flag } from "@/lib/flags";
 import { useFloor, useMe } from "@/lib/store";
 
@@ -42,7 +42,7 @@ function BoardPage() {
       {tab === "weekly" ? (
         <WeeklyBoard />
       ) : (
-        <GameBoard game={tab} period={NO_DAILY.has(tab) ? "all" : (period ?? "all")} key={tab} onPeriod={(next) => void navigate({ search: { game: tab, period: next === "daily" ? "daily" : undefined }, replace: true })} />
+        <GameBoard game={tab} period={period ?? "all"} key={tab} onPeriod={(next) => void navigate({ search: { game: tab, period: next === "daily" ? "daily" : undefined }, replace: true })} />
       )}
     </Shell>
   );
@@ -152,7 +152,7 @@ function GameBoard({ game, period, onPeriod }: { game: BoardGame; period: Period
           <p className="text-xs font-semibold uppercase tracking-widest text-volt">{today ? (daily ? dayText(daily.day) : "Today") : "All time"}</p>
           <h1 className="mt-2 font-wordmark text-4xl">{label}</h1>
         </div>
-        {NO_DAILY.has(game) ? null : <BlockTabs tabs={PERIODS} value={period} onChange={onPeriod} label="Period" small />}
+        <BlockTabs tabs={PERIODS} value={period} onChange={onPeriod} label="Period" small />
       </div>
       <p className="mt-2 max-w-lg text-sm text-mute">
         {today
