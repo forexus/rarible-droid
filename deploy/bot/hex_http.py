@@ -6,6 +6,7 @@ import secrets
 from datetime import datetime, timezone
 from aiohttp import web
 import hex_match as game
+from offload import off
 
 FAR = "2035-01-01T00:00:00+00:00"
 
@@ -40,8 +41,10 @@ def register(app, signature_ok, profile_row, supabase, grant_roles, award=None):
     locks = {}
     flags = {"nonce": False}
 
-    def balances(uid, points, weekly):
-        row = profile_row(uid) or {}
+    async def balances(uid, points, weekly):
+        if points is not None and weekly is not None:
+            return int(points), int(weekly)
+        row = await off(profile_row, uid) or {}
         return int(row.get("points") if points is None else points), int(row.get("weekly_points") if weekly is None else weekly)
 
     async def finish(uid, state, played, points, weekly, version, frames, reward):
@@ -51,7 +54,7 @@ def register(app, signature_ok, profile_row, supabase, grant_roles, award=None):
                 notices = await grant_roles(uid, game.GAME, state["plays"])
             except Exception:
                 notices = ["Role check is pending. Use Check roles on your profile to retry."]
-        got_points, got_weekly = balances(uid, points, weekly)
+        got_points, got_weekly = await balances(uid, points, weekly)
         return web.json_response({
             "ok": True, "state": game.public(state), "version": version, "frames": frames,
             "reward": reward, "points": got_points, "weekly_points": got_weekly, "roles": notices,
@@ -59,7 +62,7 @@ def register(app, signature_ok, profile_row, supabase, grant_roles, award=None):
 
     async def play_nonce(db, uid, body, action, profile):
         key = nonce_key(uid)
-        rows = db.table("verify_nonces").select("discord_id").eq("nonce", key).limit(1).execute().data or []
+        rows = await off(lambda: db.table("verify_nonces").select("discord_id").eq("nonce", key).limit(1).execute().data or [])
         raw = rows[0].get("discord_id") if rows else None
         if raw:
             saved = json.loads(raw)
@@ -71,7 +74,7 @@ def register(app, signature_ok, profile_row, supabase, grant_roles, award=None):
             if not action_id or not isinstance(body.get("version"), int):
                 raise ValueError("Refresh the board and try again.")
             if old.get("last_action") == action_id:
-                points, weekly = balances(uid, None, None)
+                points, weekly = await balances(uid, None, None)
                 return web.json_response({"ok": True, "state": game.public(old), "version": version, "frames": [], "points": points, "weekly_points": weekly, "duplicate": True})
             if version != body["version"]:
                 return web.json_response({"ok": False, "error": "This board changed in another tab. Reloading it.", "state": game.public(old), "version": version}, status=409)
@@ -83,16 +86,19 @@ def register(app, signature_ok, profile_row, supabase, grant_roles, award=None):
         weekly = int(profile.get("weekly_points") or 0)
         if reward and award is not None:
             reason = f"Hex & Match level {state.get('level')} · {action_id}"
-            already = db.table("point_ledger").select("id").eq("discord_id", uid).eq("reason", reason).limit(1).execute().data or []
-            if not already:
-                points = int(award(uid, reward, reason, "earn"))
-                weekly = int((profile_row(uid) or {}).get("weekly_points") or 0)
+            def pay_once(points, weekly):
+                already = db.table("point_ledger").select("id").eq("discord_id", uid).eq("reason", reason).limit(1).execute().data or []
+                if already:
+                    return points, weekly
+                return int(award(uid, reward, reason, "earn")), int((profile_row(uid) or {}).get("weekly_points") or 0)
+
+            points, weekly = await off(pay_once, points, weekly)
         if state != old or raw is None:
             packed = json.dumps({"version": version + 1, "state": state}, separators=(",", ":"))
             if raw is None:
-                db.table("verify_nonces").insert({"nonce": key, "discord_id": packed, "expires_at": FAR}).execute()
+                await off(lambda: db.table("verify_nonces").insert({"nonce": key, "discord_id": packed, "expires_at": FAR}).execute())
             else:
-                saved_row = db.table("verify_nonces").update({"discord_id": packed}).eq("nonce", key).eq("discord_id", raw).execute()
+                saved_row = await off(lambda: db.table("verify_nonces").update({"discord_id": packed}).eq("nonce", key).eq("discord_id", raw).execute())
                 if not (saved_row.data or []):
                     return web.json_response({"ok": False, "error": "This board changed in another tab. Reloading it.", "state": game.public(old), "version": version}, status=409)
             version += 1
@@ -108,9 +114,9 @@ def register(app, signature_ok, profile_row, supabase, grant_roles, award=None):
         if not isinstance(body, dict):
             return web.json_response({"ok": False, "error": "Bad request."}, status=400)
         uid = str(body.get("discord_id") or "")
-        if not signature_ok(uid, str(body.get("t") or ""), str(body.get("s") or "")):
+        if not await off(signature_ok, uid, str(body.get("t") or ""), str(body.get("s") or "")):
             return web.json_response({"ok": False, "error": "Run /verify again to refresh your session."}, status=401)
-        profile = profile_row(uid)
+        profile = await off(profile_row, uid)
         if not profile or not (profile.get("wallet_evm") or profile.get("wallet_sol") or profile.get("wallet")):
             return web.json_response({"ok": False, "error": "Save your verified wallet first."}, status=403)
         until = profile.get("banned_until")
@@ -137,10 +143,14 @@ def register(app, signature_ok, profile_row, supabase, grant_roles, award=None):
                     print(f"Hex & Match save failed: {type(exc).__name__}: {exc}")
                     return web.json_response({"ok": False, "error": "The game could not save. Reload and try again."}, status=503)
             try:
-                rows = db.table("arcade_game_state").select("state,version").eq("discord_id", uid).eq("game_id", game.GAME).execute().data or []
-                if not rows:
-                    db.table("arcade_game_state").upsert({"discord_id": uid, "game_id": game.GAME, "state": game.create(secrets.randbits(32)), "version": 0}, on_conflict="discord_id,game_id", ignore_duplicates=True).execute()
+                def load_board():
                     rows = db.table("arcade_game_state").select("state,version").eq("discord_id", uid).eq("game_id", game.GAME).execute().data or []
+                    if not rows:
+                        db.table("arcade_game_state").upsert({"discord_id": uid, "game_id": game.GAME, "state": game.create(secrets.randbits(32)), "version": 0}, on_conflict="discord_id,game_id", ignore_duplicates=True).execute()
+                        rows = db.table("arcade_game_state").select("state,version").eq("discord_id", uid).eq("game_id", game.GAME).execute().data or []
+                    return rows
+
+                rows = await off(load_board)
                 row = rows[0]
                 old, version = row["state"], int(row["version"])
                 action_id = str(body.get("action_id") or "")[:80]
@@ -148,7 +158,7 @@ def register(app, signature_ok, profile_row, supabase, grant_roles, award=None):
                     if not action_id or not isinstance(body.get("version"), int):
                         raise ValueError("Refresh the board and try again.")
                     if old.get("last_action") == action_id:
-                        points, weekly = balances(uid, None, None)
+                        points, weekly = await balances(uid, None, None)
                         return web.json_response({"ok": True, "state": game.public(old), "version": version, "frames": [], "points": points, "weekly_points": weekly, "duplicate": True})
                     if version != body["version"]:
                         return web.json_response({"ok": False, "error": "This board changed in another tab. Reloading it.", "state": game.public(old), "version": version}, status=409)
@@ -159,7 +169,7 @@ def register(app, signature_ok, profile_row, supabase, grant_roles, award=None):
                 points = int(profile.get("points") or 0)
                 weekly = int(profile.get("weekly_points") or 0)
                 if state != old:
-                    result = db.rpc("commit_arcade_game", {"p_discord": uid, "p_game": game.GAME, "p_version": version, "p_state": state, "p_reward": reward}).execute().data
+                    result = await off(lambda: db.rpc("commit_arcade_game", {"p_discord": uid, "p_game": game.GAME, "p_version": version, "p_state": state, "p_reward": reward}).execute().data)
                     if isinstance(result, list):
                         result = result[0]
                     version = int(result["version"])

@@ -13,6 +13,8 @@ from typing import Any, Callable
 
 from aiohttp import web
 
+from offload import off
+
 # ---------------------------------------------------------------- slots
 
 BASE_BET = 20
@@ -347,7 +349,7 @@ def held() -> dict[tuple[str, str], int]:
     return out
 
 
-def register(app: web.Application, signature_ok, award, profile_row, record_roles) -> None:
+def register(app: web.Application, signature_ok, award, profile_row, record_roles, closed: Callable[[], str] = lambda: "") -> None:
     slot_state: dict[str, dict[str, Any]] = {}
     tables: dict[str, dict[str, Any]] = OPEN_TABLES
     locks: dict[str, asyncio.Lock] = {}
@@ -360,13 +362,16 @@ def register(app: web.Application, signature_ok, award, profile_row, record_role
         if not isinstance(body, dict):
             return None, web.json_response({"ok": False, "error": "Bad request."}, status=400)
         uid = str(body.get("discord_id") or "")
-        if not signature_ok(uid, str(body.get("t") or ""), str(body.get("s") or "")):
+        if not await off(signature_ok, uid, str(body.get("t") or ""), str(body.get("s") or "")):
             return None, web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
         return body, None
 
-    def balances(uid: str) -> dict[str, int]:
+    def read_balances(uid: str) -> dict[str, int]:
         row = profile_row(uid) or {}
         return {"points": int(row.get("points") or 0), "weekly_points": int(row.get("weekly_points") or 0)}
+
+    async def balances(uid: str) -> dict[str, int]:
+        return await off(read_balances, uid)
 
     async def reels(request: web.Request) -> web.Response:
         body, problem = await read(request)
@@ -377,7 +382,7 @@ def register(app: web.Application, signature_ok, award, profile_row, record_role
         async with locks.setdefault(uid, asyncio.Lock()):
             state = slot_state.get(uid) or fresh_slots()
             if action == "state":
-                return web.json_response({"ok": True, "state": state, **balances(uid)})
+                return web.json_response({"ok": True, "state": state, **(await balances(uid))})
             if action != "spin":
                 return web.json_response({"ok": False, "error": "Unknown action."}, status=400)
             try:
@@ -386,14 +391,14 @@ def register(app: web.Application, signature_ok, award, profile_row, record_role
                 hold = 0
             result = pull(state, hold & 7)
             try:
-                award(uid, -result["cost"], "Slots spin", "spend")
+                await off(award, uid, -result["cost"], "Slots spin", "spend")
             except Exception:
                 return web.json_response({"ok": False, "error": "Not enough points."}, status=400)
             slot_state[uid] = result["state"]
             if result["payout"] > 0:
-                award(uid, result["payout"], "Slots win", "earn")
+                await off(award, uid, result["payout"], "Slots win", "earn")
             await record_roles(uid, "slots")
-            return web.json_response({"ok": True, "pull": result, **balances(uid)})
+            return web.json_response({"ok": True, "pull": result, **(await balances(uid))})
 
     async def card_table(request: web.Request) -> web.Response:
         body, problem = await read(request)
@@ -404,7 +409,7 @@ def register(app: web.Application, signature_ok, award, profile_row, record_role
         async with locks.setdefault(uid, asyncio.Lock()):
             table = tables.get(uid)
             if action == "state":
-                return web.json_response({"ok": True, "table": table_view(table), **balances(uid)})
+                return web.json_response({"ok": True, "table": table_view(table), **(await balances(uid))})
             if action == "deal":
                 if table and table["phase"] != "done":
                     return web.json_response({"ok": False, "error": "Finish this hand first.", "table": table_view(table)}, status=400)
@@ -412,14 +417,16 @@ def register(app: web.Application, signature_ok, award, profile_row, record_role
                     stake = int(body.get("stake") or 0)
                 except (TypeError, ValueError):
                     stake = 0
+                if closed():
+                    return web.json_response({"ok": False, "error": closed(), "table": table_view(table)}, status=503)
                 if stake not in STAKES:
                     return web.json_response({"ok": False, "error": "Pick 10, 25, 50, or 100."}, status=400)
                 try:
-                    award(uid, -stake, "Tic Tac Toe", "spend")
+                    await off(award, uid, -stake, "Tic Tac Toe", "spend")
                 except Exception:
                     return web.json_response({"ok": False, "error": "Not enough points."}, status=400)
                 tables[uid] = deal(stake)
-                return web.json_response({"ok": True, "table": table_view(tables[uid]), **balances(uid)})
+                return web.json_response({"ok": True, "table": table_view(tables[uid]), **(await balances(uid))})
             if not table or table["phase"] == "done":
                 return web.json_response({"ok": False, "error": "Deal a new hand.", "table": table_view(table)}, status=400)
             allowed = {"you": {"check", "bet", "fold"}, "reply": {"call", "fold"}}.get(table["phase"], set())
@@ -427,15 +434,15 @@ def register(app: web.Application, signature_ok, award, profile_row, record_role
                 return web.json_response({"ok": False, "error": "That move is not open now.", "table": table_view(table)}, status=400)
             if action in {"bet", "call"}:
                 try:
-                    award(uid, -table["stake"], "Tic Tac Toe", "spend")
+                    await off(award, uid, -table["stake"], "Tic Tac Toe", "spend")
                 except Exception:
                     return web.json_response({"ok": False, "error": "Not enough points.", "table": table_view(table)}, status=400)
             step = {"bet": apply_bet, "check": apply_check, "call": apply_call, "fold": apply_fold}[action]
             table = step(table)
             tables[uid] = table
             if table["phase"] == "done" and table["payout"] > 0:
-                award(uid, table["payout"], "Tic Tac Toe win", "earn")
-            return web.json_response({"ok": True, "table": table_view(table), **balances(uid)})
+                await off(award, uid, table["payout"], "Tic Tac Toe win", "earn")
+            return web.json_response({"ok": True, "table": table_view(table), **(await balances(uid))})
 
     app.router.add_post("/v1/games/reels", reels)
     app.router.add_post("/v1/games/table", card_table)

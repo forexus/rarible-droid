@@ -4,6 +4,8 @@ import unittest
 from pathlib import Path
 from types import SimpleNamespace
 
+from offload import off
+
 source = Path(__file__).with_name('rarible_droid.py').read_text(encoding='utf-8')
 names = {'game_play_count', 'grant_game_roles', 'check_recorded_game_roles'}
 module = ast.Module(body=[n for n in ast.parse(source).body if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)) and n.name in names], type_ignores=[])
@@ -18,7 +20,7 @@ class Roles(unittest.IsolatedAsyncioTestCase):
             def upsert(self, row, **kw): outer.saved.append(row); return self
             def execute(self): return SimpleNamespace(data=[])
         async def send(uid, rid, grant): self.calls.append((uid,rid,grant)); return self.note
-        self.scope = {'supabase':lambda:DB(),'load_roles':lambda:self.rules,'role_rule':lambda r:r or {},'set_discord_role':send,'GAME_ROLE_REASONS':{}}
+        self.scope = {'supabase':lambda:DB(),'load_roles':lambda:self.rules,'role_rule':lambda r:r or {},'set_discord_role':send,'GAME_ROLE_REASONS':{},'off':off}
         exec(compile(module,'production-role-functions','exec'),self.scope)
 
     async def test_matching_game_assigns_after_actual_play(self):
