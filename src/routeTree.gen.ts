@@ -33,6 +33,7 @@ import { Route as AdminStageRouteImport } from './routes/admin/stage'
 import { Route as PlayIndexRouteImport } from './routes/play/index'
 import { Route as PlayBlackjackRouteImport } from './routes/play/blackjack'
 import { Route as PlayBustABotRouteImport } from './routes/play/bust-a-bot'
+import { Route as PlayCurlingRouteImport } from './routes/play/curling'
 import { Route as PlayDailyFortuneRouteImport } from './routes/play/daily-fortune'
 import { Route as PlayDumpGuysRouteImport } from './routes/play/dump-guys'
 import { Route as PlayFreecellRouteImport } from './routes/play/freecell'
@@ -172,6 +173,11 @@ const PlayBustABotRoute = PlayBustABotRouteImport.update({
   path: '/play/bust-a-bot',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayCurlingRoute = PlayCurlingRouteImport.update({
+  id: '/play/curling',
+  path: '/play/curling',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayDailyFortuneRoute = PlayDailyFortuneRouteImport.update({
   id: '/play/daily-fortune',
   path: '/play/daily-fortune',
@@ -286,6 +292,7 @@ export interface FileRoutesByFullPath {
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
+  '/play/curling': typeof PlayCurlingRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
   '/play/dump-guys': typeof PlayDumpGuysRoute
   '/play/freecell': typeof PlayFreecellRoute
@@ -329,6 +336,7 @@ export interface FileRoutesByTo {
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
+  '/play/curling': typeof PlayCurlingRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
   '/play/dump-guys': typeof PlayDumpGuysRoute
   '/play/freecell': typeof PlayFreecellRoute
@@ -374,6 +382,7 @@ export interface FileRoutesById {
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
+  '/play/curling': typeof PlayCurlingRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
   '/play/dump-guys': typeof PlayDumpGuysRoute
   '/play/freecell': typeof PlayFreecellRoute
@@ -420,6 +429,7 @@ export interface FileRouteTypes {
     | '/admin/stage'
     | '/play/blackjack'
     | '/play/bust-a-bot'
+    | '/play/curling'
     | '/play/daily-fortune'
     | '/play/dump-guys'
     | '/play/freecell'
@@ -463,6 +473,7 @@ export interface FileRouteTypes {
     | '/admin/stage'
     | '/play/blackjack'
     | '/play/bust-a-bot'
+    | '/play/curling'
     | '/play/daily-fortune'
     | '/play/dump-guys'
     | '/play/freecell'
@@ -507,6 +518,7 @@ export interface FileRouteTypes {
     | '/admin/stage'
     | '/play/blackjack'
     | '/play/bust-a-bot'
+    | '/play/curling'
     | '/play/daily-fortune'
     | '/play/dump-guys'
     | '/play/freecell'
@@ -540,6 +552,7 @@ export interface RootRouteChildren {
   VerifyRoute: typeof VerifyRoute
   PlayBlackjackRoute: typeof PlayBlackjackRoute
   PlayBustABotRoute: typeof PlayBustABotRoute
+  PlayCurlingRoute: typeof PlayCurlingRoute
   PlayDailyFortuneRoute: typeof PlayDailyFortuneRoute
   PlayDumpGuysRoute: typeof PlayDumpGuysRoute
   PlayFreecellRoute: typeof PlayFreecellRoute
@@ -731,6 +744,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayBustABotRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/curling': {
+      id: '/play/curling'
+      path: '/play/curling'
+      fullPath: '/play/curling'
+      preLoaderRoute: typeof PlayCurlingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/play/daily-fortune': {
       id: '/play/daily-fortune'
       path: '/play/daily-fortune'
@@ -907,6 +927,7 @@ const rootRouteChildren: RootRouteChildren = {
   VerifyRoute: VerifyRoute,
   PlayBlackjackRoute: PlayBlackjackRoute,
   PlayBustABotRoute: PlayBustABotRoute,
+  PlayCurlingRoute: PlayCurlingRoute,
   PlayDailyFortuneRoute: PlayDailyFortuneRoute,
   PlayDumpGuysRoute: PlayDumpGuysRoute,
   PlayFreecellRoute: PlayFreecellRoute,

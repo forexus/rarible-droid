@@ -36,6 +36,8 @@ GAMES: dict[str, dict[str, Any]] = {
     "bust-a-bot": {"label": "Bust-A-Bot", "run": "Bust-A-Bot", "per_sec": 600, "max": 3_000_000},
     "r-ari": {"label": "R-Ari", "run": "R-Ari", "per_sec": 2_500, "max": 6_000_000},
     "orbit-rush": {"label": "Orbit Rush", "run": "Orbit Rush", "per_sec": 3_000, "max": 5_000_000},
+    # the Legend score of one match: about 5,000 to 25,000 over ten minutes or more
+    "curling-legends": {"label": "Curling Legends", "run": "Curling Legends", "per_sec": 150, "max": 150_000},
 }
 MIN_RUN = 10          # seconds a game must have been open before a score counts
 GAP = 10              # seconds between two scores for the same game
