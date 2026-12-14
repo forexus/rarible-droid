@@ -93,6 +93,17 @@ class _Query:
         self.filters.append(lambda r: needle in str(r.get(col, "")).lower())
         return self
 
+    @property
+    def not_(self) -> Any:
+        query = self
+
+        class _Not:
+            def is_(self, col: str, _null: str) -> "_Query":
+                query.filters.append(lambda r: r.get(col) is not None)
+                return query
+
+        return _Not()
+
     def lte(self, col: str, val: Any) -> "_Query":
         self.filters.append(lambda r: str(r.get(col)) <= str(val))
         return self
