@@ -1,6 +1,6 @@
 // Curling Legends sound, all made from oscillators and noise on top of the shared sound code: the
-// rumble of granite on ice, brooms, the knock of stone on stone, the crowd, and an arena synth
-// track that picks up while a stone is running. No sound files.
+// rumble of granite on ice, the energy brushes, the knock of stone on stone, a shimmer of stars for a
+// good shot, and a synth track that picks up while a stone is running. No sound files.
 import { Sound } from '../../../bust-a-bot/source/js/audio.js';
 
 const KEY = 110;                                                      // A
@@ -14,13 +14,13 @@ export class CurlingSound extends Sound {
     const c = this.ctx, t = c.currentTime + at, s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.noiseBuf; f.type = 'bandpass'; f.frequency.value = freq; f.Q.value = q;
     g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(.0008, t + dur); s.connect(f); f.connect(g); g.connect(this.musicGain); s.start(t, Math.random() * .5, dur + .02);
   }
-  // two sounds that run for as long as a stone does: granite gliding, and the brooms
+  // two sounds that run for as long as a stone does: granite gliding, and the brushes
   ensureLoops() {
     if (this.loops || !this.ctx) return;
     const c = this.ctx, mk = (type, freq, q) => { const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(); s.buffer = this.noiseBuf; s.loop = true; f.type = type; f.frequency.value = freq; f.Q.value = q; g.gain.value = 0; s.connect(f); f.connect(g); g.connect(this.master); s.start(); return { s, f, g }; };
     this.loops = { glide: mk('lowpass', 220, 0.7), hiss: mk('bandpass', 2600, 0.6), sweep: mk('bandpass', 5200, 1.1) };
   }
-  /* speed: how fast the stone runs (0 = none); sweeping: the brooms are working */
+  /* speed: how fast the stone runs (0 = none); sweeping: the brushes are working */
   run(speed, sweeping) {
     if (!this.ctx || this.ctx.state !== 'running') return; this.ensureLoops();
     const t = this.ctx.currentTime, on = this.enabled ? 1 : 0, k = Math.min(1, speed / 6), L = this.loops;
@@ -52,8 +52,13 @@ export class CurlingSound extends Sound {
       default: super.play(name, n);
     }
   }
-  horn() { for (const f of [233, 311, 370]) this.tone(f, { dur: 1.1, vol: .13, type: 'sawtooth', attack: .03, echo: true }); }
-  cheer(v = .6) { this.noise({ dur: 2.4, vol: .16 * v, freq: 1400, to: 900, q: .5, echo: true }); this.noise({ at: .15, dur: 2, vol: .1 * v, freq: 3200, q: .7 }); }
+  // the end of an end: a deep swell that opens upward
+  horn() { for (const [f, v] of [[110, .16], [165, .1], [220, .09], [277, .06]]) this.tone(f, { to: f * 1.5, dur: 1.5, vol: v, type: 'triangle', attack: .12, echo: true }); }
+  // a good shot: no crowd out here, so the stars answer: a rising breath of air and a scatter of high bells
+  cheer(v = .6) {
+    this.noise({ dur: 1.8, vol: .07 * v, freq: 1800, to: 7200, q: 1.4, echo: true });
+    const bells = [0, 7, 12, 16, 19, 24, 28, 31]; for (let i = 0; i < 9; i++) this.chime(KEY * 8 * Math.pow(2, bells[(i * 5 + 3) % bells.length] / 12), .05 * v + .02, .12 + i * .11 + Math.random() * .05, .9);
+  }
   /* The track: bass, a plucked arpeggio and a tune over four chords; the drums come in while a stone runs. */
   update() {
     const c = this.ctx; if (!c || c.state !== 'running') return;

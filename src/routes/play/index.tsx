@@ -40,10 +40,10 @@ const originals = [
   {
     href: "/play/curling",
     title: "Curling Legends",
-    copy: "3D arcade curling. Curl stones round the guards, sweep them to the button and beat the Droid's rink. Free to play, 200 points for a win, 50 for a loss.",
-    poster: "/games/curling-legends/assets/game-card.jpg?v=1",
-    video: "/games/curling-legends/assets/Curling-Legends-promo.mp4?v=1",
-    webm: "/games/curling-legends/assets/Curling-Legends-promo.webm?v=1",
+    copy: "3D arcade curling on mirror ice among the stars. Curl stones round the guards, sweep them to the button and outscore the Droid. Free to play, 200 points for a win, 50 for a loss.",
+    poster: "/games/curling-legends/assets/game-card.jpg?v=2",
+    video: "/games/curling-legends/assets/Curling-Legends-promo.mp4?v=2",
+    webm: "/games/curling-legends/assets/Curling-Legends-promo.webm?v=2",
   },
   {
     href: "/play/rariman",

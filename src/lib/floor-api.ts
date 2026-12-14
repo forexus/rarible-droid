@@ -590,6 +590,8 @@ export const BOARD_GAMES = [
   { key: "curling-legends", label: "Curling Legends" },
 ] as const;
 export type BoardGame = (typeof BOARD_GAMES)[number]["key"];
+/** Games with an all-time board only: no daily board and no daily prizes ("daily": False in the bot). */
+export const NO_DAILY: ReadonlySet<BoardGame> = new Set<BoardGame>(["curling-legends"]);
 export type GameBoardRow = { discord_id: string; username: string; avatar_url: string; country: string | null; best: number; wins: number; plays: number };
 
 /** A game ended (the player died or finished): send its final score, or for Dump Guys a win.
