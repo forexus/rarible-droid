@@ -36,7 +36,9 @@ export type EthProvider = {
   providers?: EthProvider[];
 };
 type SolProvider = {
-  connect: () => Promise<{ publicKey: { toString: () => string } }>;
+  // Phantom resolves with { publicKey }; Solflare and Backpack resolve with true (or nothing) and set provider.publicKey
+  connect: () => Promise<unknown>;
+  publicKey?: { toString: () => string } | null;
   signMessage?: (message: Uint8Array, display?: "utf8" | "hex") => Promise<{ signature: Uint8Array } | Uint8Array>;
 };
 
@@ -251,7 +253,16 @@ function accountSol(account: StandardAccount): string {
   return "";
 }
 
-function pickStandard(kind: "zerion" | "metamask" | "ronin" | "okx"): StandardWallet | undefined {
+type StandardKind = "zerion" | "metamask" | "ronin" | "okx" | "solflare" | "backpack";
+
+/** The address a legacy Solana provider connected with, whichever way it reports it. */
+function legacyAddress(provider: SolProvider, result: unknown): string {
+  const fromResult = (result as { publicKey?: { toString?: () => string } } | null | undefined)?.publicKey;
+  const key = fromResult?.toString?.() ?? provider.publicKey?.toString?.() ?? "";
+  return isSolAddress(key) ? key : "";
+}
+
+function pickStandard(kind: StandardKind): StandardWallet | undefined {
   const matches = standardWallets.filter((wallet) => (wallet.name ?? "").toLowerCase().includes(kind));
   const withSol = matches.filter((wallet) => {
     const chains = [...(wallet.chains ?? []), ...(wallet.accounts ?? []).flatMap((account) => account.chains ?? [])];
@@ -260,7 +271,7 @@ function pickStandard(kind: "zerion" | "metamask" | "ronin" | "okx"): StandardWa
   return withSol[0] ?? matches[0];
 }
 
-function legacySol(kind: "zerion" | "metamask" | "ronin" | "okx"): SolProvider | undefined {
+function legacySol(kind: StandardKind): SolProvider | undefined {
   const w = window as unknown as {
     solana?: SolProvider & { isZerion?: boolean; isMetaMask?: boolean; isPhantom?: boolean; isRonin?: boolean; isOkxWallet?: boolean; providers?: SolProvider[] };
     zerionWallet?: { solana?: SolProvider };
@@ -281,11 +292,12 @@ function legacySol(kind: "zerion" | "metamask" | "ronin" | "okx"): SolProvider |
     return list.find((provider) => provider.isRonin);
   }
   if (kind === "okx") return w.okxwallet?.solana;
+  if (kind === "solflare" || kind === "backpack") return solProvider(kind);
   const list = [w.solana, ...(w.solana?.providers ?? [])].filter(Boolean) as Array<SolProvider & { isMetaMask?: boolean; isPhantom?: boolean }>;
   return list.find((provider) => provider.isMetaMask && !provider.isPhantom);
 }
 
-async function connectNamedSolana(kind: "zerion" | "metamask" | "ronin" | "okx", discordId: string): Promise<string> {
+async function connectNamedSolana(kind: StandardKind, discordId: string): Promise<string> {
   requestStandard();
   const wallet = pickStandard(kind);
   if (wallet) {
@@ -309,8 +321,8 @@ async function connectNamedSolana(kind: "zerion" | "metamask" | "ronin" | "okx",
   const legacy = legacySol(kind);
   if (!legacy) throw new Error("missing");
   const res = await legacy.connect();
-  const address = res.publicKey.toString();
-  if (!isSolAddress(address)) throw new Error("no account");
+  const address = legacyAddress(legacy, res);
+  if (!address) throw new Error("no account");
   await proveLegacySol(legacy, address, discordId);
   return address;
 }
@@ -345,6 +357,7 @@ export function hasWalletProvider(wallet: WalletOption): boolean {
     const kind = wallet.id.replace("-sol", "") as "zerion" | "metamask" | "ronin" | "okx";
     return Boolean(pickStandard(kind) || legacySol(kind));
   }
+  if (wallet.id === "solflare" || wallet.id === "backpack") return Boolean(pickStandard(wallet.id) || solProvider(wallet.id));
   return Boolean(solProvider(wallet.id));
 }
 
@@ -365,11 +378,13 @@ export async function connectWallet(wallet: WalletOption, discordId = ""): Promi
     await proveEvm(provider, address, discordId);
     return address;
   }
+  // Solflare and Backpack: through Wallet Standard when they offer it, else their own window object
+  if (wallet.id === "solflare" || wallet.id === "backpack") return connectNamedSolana(wallet.id, discordId);
   const provider = solProvider(wallet.id);
   if (!provider) throw new Error("missing");
   const result = await provider.connect();
-  const address = result.publicKey.toString();
-  if (!isSolAddress(address)) throw new Error("no account");
+  const address = legacyAddress(provider, result);
+  if (!address) throw new Error("no account");
   await proveLegacySol(provider, address, discordId);
   return address;
 }
