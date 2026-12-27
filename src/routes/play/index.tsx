@@ -41,9 +41,9 @@ const originals = [
     href: "/play/golf",
     title: "Rarible Golf",
     copy: "3D golf on nine holes between the pines and the sea. Real ball flight, wind, slopes and putting that breaks. Play a round, take on the Droid or climb the global leaderboard. Free to play.",
-    poster: "/games/rarible-golf/assets/game-card.jpg?v=1",
-    video: "/games/rarible-golf/assets/Rarible-Golf-promo.mp4?v=1",
-    webm: "/games/rarible-golf/assets/Rarible-Golf-promo.webm?v=1",
+    poster: "/games/rarible-golf/assets/game-card.jpg?v=2",
+    video: "/games/rarible-golf/assets/Rarible-Golf-promo.mp4?v=2",
+    webm: "/games/rarible-golf/assets/Rarible-Golf-promo.webm?v=2",
   },
   {
     href: "/play/curling",
