@@ -5,19 +5,20 @@ import { W, L, X0, Z0, ST, NX, NZ, SEA, noise } from './course.js';
 
 const half = THREE.DataUtils.toHalfFloat;
 const NOFOG = { fog: false, lights: false };
-const mat = (o) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, ...NOFOG, ...o });
+let LITE = false;
+const mat = (o) => new THREE.ShaderMaterial({ glslVersion: THREE.GLSL3, ...NOFOG, defines: LITE ? { LITE: 1 } : {}, ...o });
 
 // ---- the ground ----
 const CH = 80, LODS = [1, 2, 5, 10];                         // chunk of 40 m, four levels of detail
 function chunkGeo(step) {
   const n = CH / step, P = [], I = [], id = (i, j) => j * (n + 1) + i; for (let j = 0; j <= n; j++) for (let i = 0; i <= n; i++) P.push(i * step, 0, j * step);
   for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) { const a = id(i, j), b = id(i + 1, j), c = id(i, j + 1), d = id(i + 1, j + 1); I.push(a, c, b, b, c, d); }
-  const skirt = (list, flip) => { let last = -1, lo = -1; for (const v of list) { const k = P.length / 3; P.push(P[v * 3], -1.2 * step ** 0.6, P[v * 3 + 2]); if (last >= 0) { if (flip) I.push(last, v, lo, v, k, lo); else I.push(last, lo, v, v, lo, k); } last = v; lo = k; } };
+  const skirt = (list, flip) => { let last = -1, lo = -1; for (const v of list) { const k = P.length / 3; P.push(P[v * 3], -1.2 * step ** 0.6, P[v * 3 + 2]); if (last >= 0) { I.push(last, v, lo, v, k, lo, last, lo, v, v, lo, k); void flip; } last = v; lo = k; } };
   const R = [...Array(n + 1).keys()]; skirt(R.map((i) => id(i, 0)), true); skirt(R.map((i) => id(i, n)), false); skirt(R.map((j) => id(0, j)), false); skirt(R.map((j) => id(n, j)), true);
   const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); return g;
 }
 const V_GROUND = /* glsl */`in vec2 aOrg; out vec3 vP; ${GLSL.field}
-  void main(){ ivec2 q = clamp(ivec2(aOrg + position.xz + .5), ivec2(0), FN - 1); float h = texelFetch(tH, q, 0).r + min(position.y, 0.); vP = vec3(F0.x + float(q.x) * TX, h, F0.y + float(q.y) * TX); gl_Position = projectionMatrix * viewMatrix * vec4(vP, 1.); }`;
+  void main(){ ivec2 q = clamp(ivec2(aOrg + position.xz + .5), ivec2(0), FN - 1); float h = texelFetch(tH, q, 0).r; vP = vec3(F0.x + float(q.x) * TX, h, F0.y + float(q.y) * TX); gl_Position = projectionMatrix * viewMatrix * vec4(vP + vec3(0., min(position.y, 0.), 0.), 1.); }`;
 export const GROUND_LIGHT = /* glsl */`
   vec3 grassLight(vec3 alb, vec3 N, vec3 V, float sh, float ao, vec3 wp, float gloss){
     float nl = max(dot(N, uSunDir), 0.), lit = mix(nl, .52 * sqrt(nl), .45); vec3 c = alb * (uSunCol * lit * sh + ambient(N) * ao);
@@ -33,8 +34,12 @@ const F_GROUND = /* glsl */`precision highp sampler2DArray; in vec3 vP; out vec4
     float steep = length(Q.xy), nearK = 1. / (1. + dist * dist * .0011), midK = 1. / (1. + dist * dist * .00006);
     // detail, twice at different sizes so the pattern never shows
     vec2 r2 = vec2(p.x * .8 - p.y * .6, p.x * .6 + p.y * .8); float mixN = smoothstep(.35, .65, n0.z);
-    vec3 dr = mix(dc(0., p / 1.6), dc(0., r2 / 2.3 + .3), mixN) / vec3(.153, .256, .060);
-    float fineU = max(t.green, t.fringe); vec3 df = mix(dc(1., p / mix(.8, .42, fineU)), dc(1., r2 / mix(1.25, .66, fineU) + .3), mixN) / vec3(.146, .258, .058);
+    float fineU = max(t.green, t.fringe);
+    #ifdef LITE
+    vec2 q1 = mixN < .5 ? p : r2 * .7 + .3; vec3 dr = dc(0., q1 / 1.6) / vec3(.153, .256, .060), df = dc(1., q1 / mix(.8, .42, fineU)) / vec3(.146, .258, .058);
+    #else
+    vec3 dr = mix(dc(0., p / 1.6), dc(0., r2 / 2.3 + .3), mixN) / vec3(.153, .256, .060), df = mix(dc(1., p / mix(.8, .42, fineU)), dc(1., r2 / mix(1.25, .66, fineU) + .3), mixN) / vec3(.146, .258, .058);
+    #endif
     float shortG = clamp(max(max(t.fair, t.fringe), max(t.tee, t.semi * .45)), 0., 1.); vec3 det = mix(dr, df, shortG);
     det = mix(vec3(dot(det, vec3(.3, .6, .1))), det, .7); float dk = mix(.30, 1., midK) * mix(1., .62, t.green); vec3 alb = t.col * mix(vec3(1.), det, dk);
     vec3 dn = mix(texture(tDetN, vec3(p / 1.6, 0.)).xyz, texture(tDetN, vec3(p / .8, 1.)).xyz, shortG); vec2 bump = (dn.xy * 2. - 1.) * nearK * mix(.55, .22, shortG); float gao = mix(1., mix(.62, 1.12, dn.z), nearK * (1. - shortG * .6));
@@ -49,7 +54,13 @@ const F_GROUND = /* glsl */`precision highp sampler2DArray; in vec3 vP; out vec4
     if (t.path > .001) { vec3 c = vec3(.30, .285, .26) * (.8 + .4 * n0.z) * mix(1., dc(4., p / 3.).g / .22, .28); float ed = smoothstep(-.18, 0., B.g); alb = mix(alb, c * (1. - .25 * ed) * (1. - uWet * .4), t.path); N = normalize(mix(N, vec3(Q.x, 1., Q.y), t.path)); gao = mix(gao, 1., t.path); }
     // cliffs
     float rk = max(uSeaCw > 0. ? smoothstep(.62, .95, steep + (n0.z - .5) * .4) * step(B.a, 60.) : 0., uSeaCw > 0. ? (1. - uBeach) * (1. - smoothstep(uSeaCw * .75, uSeaCw * 1.05, B.a + (n0.z - .5) * 4.)) : 0.); rk *= 1. - max(t.sand, t.green);
-    if (rk > .001) { vec3 an = abs(normalize(vec3(Q.x, .6, Q.y))); an = pow(an, vec3(3.)); an /= an.x + an.y + an.z; vec3 q = vP / 7.; q.y *= 1.5; vec3 c = dc(4., q.zy) * an.x + dc(4., q.xz) * an.y + dc(4., q.xy) * an.z; vec3 c2 = dc(4., q.zy * 3.7) * an.x + dc(4., q.xz * 3.7) * an.y + dc(4., q.xy * 3.7) * an.z; c = c / .22 * mix(vec3(1.), c2 / .22, .45);
+    if (rk > .001) { vec3 an = abs(normalize(vec3(Q.x, .6, Q.y))); an = pow(an, vec3(3.)); an /= an.x + an.y + an.z; vec3 q = vP / 7.; q.y *= 1.5; vec3 c = dc(4., q.zy) * an.x + dc(4., q.xz) * an.y + dc(4., q.xy) * an.z; 
+    #ifdef LITE
+    c /= .22;
+    #else
+    vec3 c2 = dc(4., q.zy * 3.7) * an.x + dc(4., q.xz * 3.7) * an.y + dc(4., q.xy * 3.7) * an.z; c = c / .22 * mix(vec3(1.), c2 / .22, .45);
+    #endif
+
       float strata = .82 + .3 * sin(vP.y * 2.1 + n0.y * 7.) * .5; vec3 rc = mix(vec3(.225, .20, .17), vec3(.30, .255, .20), n0.x) * c * strata; rc *= mix(.34, 1., smoothstep(.1, 2.6, vP.y + n0.z * 1.5)); alb = mix(alb, rc, rk); gao = mix(gao, .9, rk);
       vec3 rn = texture(tDetN, vec3(q.xz + q.yy * .5, 4.)).xyz * 2. - 1.; N = normalize(mix(N, normalize(vec3(Q.x + rn.x * .9, .75, Q.y + rn.y * .9)), rk)); }
     float grassy = 1. - max(max(snd, t.path), max(rk, t.straw * .7)); float under = B.b * (1. - t.fair) * (1. - t.green);
@@ -99,7 +110,13 @@ const V_TREE = /* glsl */`in vec4 aPos; in vec2 aVar; out vec2 vU; out vec3 vP; 
     float az = atan(f.x, -f.y) - uSunAz; float k = mod(az / (2. * PI) * 16. + 32., 16.); vK = vec2(floor(k), mod(floor(k) + 1., 16.)); vF = fract(k); vU = vec2(q.x + .5, q.y); vP = p; vT = aVar.x; vGh = h; gl_Position = projectionMatrix * viewMatrix * vec4(p, 1.); }`;
 const F_TREE = /* glsl */`in vec2 vU; in vec3 vP; flat in vec2 vK; in float vF; in float vT; in float vGh; out vec4 oC; uniform sampler2D tTree; uniform vec4 uTree; uniform float uK, uGain, uShadowPass; ${GLSL.air} ${GLSL.shadow}
   vec4 cell(float k){ float C = uTree.z, R = uTree.w; vec2 u = vec2(clamp(vU.x, .004, .996), clamp(1. - vU.y, .004, .996)); vec2 g = vec2(mod(k, C), floor(k / C)); return texture(tTree, (g + u) / vec2(C, R), -.45); }
-  void main(){ vec4 a = cell(vK.x); if (uShadowPass > .5) { if (a.a < .4) discard; oC = vec4(1.); return; } vec4 b = cell(vK.y); float t = smoothstep(.3, .7, vF); vec4 c = mix(a, b, t); float lod = max(0., .5 * log2(max(dot(dFdx(vU), dFdx(vU)), dot(dFdy(vU), dFdy(vU))) * 90000.)); float al = c.a * (1. + lod * .16);
+  void main(){ vec4 a = cell(vK.x); if (uShadowPass > .5) { if (a.a < .4) discard; oC = vec4(1.); return; } 
+    #ifdef LITE
+    vec4 c = vF < .5 ? a : cell(vK.y);
+    #else
+    vec4 b = cell(vK.y); float t = smoothstep(.3, .7, vF); vec4 c = mix(a, b, t);
+    #endif
+    float lod = max(0., .5 * log2(max(dot(dFdx(vU), dFdx(vU)), dot(dFdy(vU), dFdy(vU))) * 90000.)); float al = c.a * (1. + lod * .16);
     al = clamp((al - .42) / max(fwidth(al), .12) + .5, 0., 1.); if (al < .04) discard;
     vec3 col = pow(c.rgb, vec3(2.2)) * uK * uGain * mix(vec3(.84, .90, .86), vec3(1.16, 1.09, .96), vT); float sh = shA(vP + uSunDir * 5.5, 2.5); col *= mix(uSkyUp / (uSkyUp + uSunCol * .55), vec3(1.), sh); col *= mix(.62, 1., smoothstep(0., 1.4, vGh)); col *= 1. + uFlash * 2.; col = haze(col, vP); oC = vec4(col, al); }`;
 
@@ -118,7 +135,7 @@ const F_BLADE = /* glsl */`in vec3 vC; in vec3 vP; in float vS; in float vY; out
 
 export class Land {
   constructor(scene, tex, tier) {
-    this.scene = scene; this.tex = tex; this.tier = tier; this.group = new THREE.Group(); scene.add(this.group); this.treeMat = {}; this.treeMesh = {};
+    this.scene = scene; this.tex = tex; this.tier = tier; LITE = !!tier.half; this.group = new THREE.Group(); scene.add(this.group); this.treeMat = {}; this.treeMesh = {};
     U.tDet.value = tex.det; U.tDetN.value = tex.detN; U.tNoise.value = tex.noise;
     this.uG = { uSeaCw: { value: 0 }, uBeach: { value: 0 }, uHiQ: { value: 1 }, uLake: { value: 0 } };
     this.groundMat = mat({ vertexShader: V_GROUND, fragmentShader: F_GROUND, uniforms: { ...pick(...AIR, ...SHADE, ...GROUND), ...this.uG } });

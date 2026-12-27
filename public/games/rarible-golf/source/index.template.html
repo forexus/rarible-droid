@@ -1,0 +1,65 @@
+<meta name="theme-color" content="#000000"><meta name="description" content="Rarible Golf: nine holes on a headland, a real swing, real ball flight. A 3D golf game for Rarible Droid.">
+<title>Rarible Golf / Rarible Droid</title><!--ICON-->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap">
+<style>
+/*STYLE*/
+</style>
+<div id="app">
+  <canvas id="scene" tabindex="0" aria-label="Rarible Golf. Aim by dragging, then swing."></canvas>
+  <div id="tagPin" class="tag" hidden><b></b><i></i></div><div id="tagLand" class="tag soft" hidden><b></b></div>
+
+  <div id="loading"><div class="lin"><img id="lLogo" alt="Rarible"><h1>RARIBLE<br>GOLF</h1><div class="bar"><i id="lBar"></i></div><p id="lMsg">Mowing the fairways</p></div></div>
+
+  <div id="menu" hidden><div class="brand"><img id="mLogo" alt="Rarible"><h1>RARIBLE<br>GOLF</h1><p>Nine holes on the headland. Your swing, your score.</p></div>
+    <div class="sheet"><div class="tabs" id="mMode"><button data-v="stroke" class="on"><b>STROKE PLAY</b><span>Lowest score wins</span></button><button data-v="match"><b>MATCH PLAY</b><span>Hole by hole v the Droid</span></button><button data-v="practice"><b>PRACTICE</b><span>Any hole, no card</span></button></div>
+      <div class="opts">
+        <div class="opt" id="oHoles"><label>HOLES</label><div class="seg" data-k="holes"><button data-v="3">3</button><button data-v="9">9</button><button data-v="18">18</button></div></div>
+        <div class="opt" id="oPick" hidden><label>HOLE</label><div class="seg wrap" data-k="pick"></div></div>
+        <div class="opt"><label>LEVEL</label><div class="seg" data-k="level"><button data-v="0">AMATEUR</button><button data-v="1">PRO</button><button data-v="2">LEGEND</button></div></div>
+        <div class="opt"><label>SWING</label><div class="seg" data-k="input"><button data-v="click">3-CLICK</button><button data-v="drag">DRAG SWING</button></div></div>
+        <div class="opt"><label>WEATHER</label><div class="seg" data-k="wx"><button data-v="day">SUNNY</button><button data-v="gold">SUNSET</button><button data-v="storm">STORM</button></div></div>
+        <div class="opt"><label>GOLFER</label><div class="seg wrap" data-k="who" id="oWho"></div></div>
+      </div>
+      <p class="note" id="mNote"></p>
+      <button class="go" id="bPlay">TEE OFF</button>
+      <div class="row2"><button class="gh" id="bBoard">LEADERBOARD</button><button class="gh" id="bHow">HOW TO PLAY</button><button class="gh" id="bSet">SETTINGS</button></div>
+    </div></div>
+
+  <div id="hud" hidden>
+    <div id="hTop"><div class="card hole"><em id="hNo">1</em><div><b id="hPar">PAR 4</b><span id="hYd">391 YD</span></div></div><div class="card score"><b id="hScore">E</b><span id="hShot">SHOT 1</span></div><div class="grow"></div>
+      <div class="card wind" id="hWind"><svg viewBox="0 0 40 40"><circle cx="20" cy="20" r="17"/><path id="wArrow" d="M20 6 L28 22 L20 18.5 L12 22 Z"/></svg><div><b id="wMph">0</b><span>MPH</span></div></div><button class="ic" id="bPause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M5 7h14M5 12h14M5 17h14"/></svg></button></div>
+    <canvas id="map" width="160" height="320"></canvas>
+    <button class="ic view" id="bView" aria-label="Look at the target"><svg viewBox="0 0 24 24"><path d="M2 12s4-6.5 10-6.5S22 12 22 12s-4 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg><span>TARGET</span></button>
+    <div id="turn" hidden></div>
+    <div id="ctl">
+      <div id="cRow"><div class="card lie" id="cLie"><b id="lName">TEE</b><div class="lb"><i id="lBarr"></i></div><span id="lTxt">100%</span></div>
+        <div class="card club"><button id="cPrev" aria-label="Longer club">‹</button><div><b id="cName">DRIVER</b><span id="cYd">262 YD</span></div><button id="cNext" aria-label="Shorter club">›</button></div>
+        <button class="card ball" id="bShape" aria-label="Shape the shot"><svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="20"/><circle id="sDot" cx="24" cy="24" r="5"/></svg><span id="sTxt">STRAIGHT</span></button></div>
+      <div id="meter"><div class="trk"><i class="zone" id="mZone"></i><i class="fill" id="mFill"></i><i class="want" id="mWant"></i><i class="over"></i><i class="set" id="mSet"></i><i class="mk" id="mMk"></i></div><div class="tk" id="mTk"></div></div>
+      <button class="go swing" id="bSwing">SWING</button>
+      <div id="pad" hidden><div class="line"></div><div class="lvl" id="pLvl"></div><div class="knob" id="pKnob"></div><p id="pTxt">PULL BACK, THEN PUSH THROUGH</p></div>
+    </div>
+  </div>
+
+  <div id="shape" class="pop" hidden><div class="box"><h3>WHERE YOU HIT THE BALL</h3><div class="bigball" id="sPad"><i id="sBig"></i><u class="t">LOW · RUNS</u><u class="b">HIGH · STOPS</u><u class="l">DRAW</u><u class="r">FADE</u></div><div class="row2"><button class="gh" id="sReset">CENTRE</button><button class="go sm" id="sOk">DONE</button></div></div></div>
+  <div id="call"><b></b><span></span></div>
+  <div id="ask" class="pop low" hidden><div class="box"><h3 id="aHead"></h3><p id="aText"></p><div class="row2" id="aBtns"></div></div></div>
+
+  <div id="card" class="pop" hidden><div class="box wide"><div class="kick" id="kKick"></div><h2 id="kHead"></h2><div id="kTable"></div><div id="kStats"></div><div class="row2" id="kBtns"></div></div></div>
+  <div id="board" class="pop" hidden><div class="box"><div class="kick">RARIBLE GOLF · STROKE PLAY · 9 HOLES</div><h2>GLOBAL LEADERBOARD</h2><div id="bRows"></div><div class="row2"><button class="go sm" data-close>CLOSE</button></div></div></div>
+  <div id="how" class="pop" hidden><div class="box"><h2>HOW TO PLAY</h2><div class="how">
+    <h4>AIM</h4><p>Drag left or right on the course to turn. The ring is where the ball lands with a pure strike and no wind; the wind is yours to judge. TARGET shows the landing area.</p>
+    <h4>3-CLICK</h4><p>Tap SWING to start, tap again for power, tap a third time as the marker comes back to the bright zone. Early closes the face, late opens it. Past 100% the zone shrinks.</p>
+    <h4>DRAG SWING</h4><p>Pull back on the pad for power, then push straight through the line. A crooked push bends the ball.</p>
+    <h4>THE BALL</h4><p>Tap the ball icon to choose where to strike it. Low on the ball flies high and stops, high on the ball runs. The sides make a draw or a fade.</p>
+    <h4>LIES</h4><p>Rough and sand take distance and spin, and slopes bend the shot. The percentage under the lie is the share of distance you keep.</p>
+    <h4>PUTTING</h4><p>Beads run the way the ground falls, faster on steeper ground. Aim into the slope and match the marked pace: downhill needs less, uphill more.</p>
+    <h4>RULES</h4><p>Red stakes are penalty areas: one stroke, then drop or play again. White stakes are out of bounds: one stroke, from the same spot. Cart paths give a free drop. A hole is picked up at five over par.</p>
+    <h4>LEADERBOARD</h4><p>Finish nine holes of stroke play on Pro or Legend. The lowest score to par leads; on a tie, whoever got there first.</p></div><div class="row2"><button class="go sm" data-close>GOT IT</button></div></div></div>
+  <div id="set" class="pop" hidden><div class="box"><h2>SETTINGS</h2>
+    <div class="opt"><label>SOUND</label><div class="seg" data-k="sound"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div><div class="opt"><label>MUSIC</label><div class="seg" data-k="music"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
+    <div class="opt"><label>PICTURE</label><div class="seg wrap" data-k="gfx"><button data-v="auto">AUTO</button><button data-v="low">LOW</button><button data-v="medium">MEDIUM</button><button data-v="high">HIGH</button><button data-v="ultra">ULTRA</button></div></div>
+    <div class="opt"><label>VIBRATION</label><div class="seg" data-k="buzz"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div><p class="note" id="gNote"></p><div class="row2"><button class="go sm" data-close>DONE</button></div></div></div>
+  <div id="pause" class="pop" hidden><div class="box"><h2>PAUSED</h2><button class="go" id="pGo">CONTINUE</button><button class="gh" id="pDrop">UNPLAYABLE BALL · +1</button><button class="gh" id="pCard">SCORECARD</button><button class="gh" id="pSet">SETTINGS</button><button class="gh" id="pHow">HOW TO PLAY</button><button class="gh red" id="pQuit">END ROUND</button></div></div>
+</div>
+<!--SCRIPT-->

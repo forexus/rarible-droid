@@ -4,9 +4,9 @@ import SKIES from '../skies.json';
 import { W, L, X0, Z0, ST, NX, NZ } from './course.js';
 
 export const WEATHER = {
-  day:   { sun: [20.3, 18.2, 15.2], el: 47, expo: 0.36, fog: 1 / 5200, treeK: 2.6, soft: 1.0, wet: 0, warm: [1, 1, 1], treeGain: 1.85 },
-  gold:  { sun: [16.5, 9.6, 4.1], el: 9, expo: 0.74, fog: 1 / 3600, treeK: 1.8, soft: 1.6, wet: 0, warm: [1, 1, 1], treeGain: 1.7 },
-  storm: { sun: [0, 0, 0], el: 38, expo: 3.9, fog: 1 / 1500, treeK: 0.34, soft: 1.0, wet: 1, warm: [1, 1, 1], treeGain: 1.5 },
+  day:   { sun: [20.3, 18.2, 15.2], el: 47, expo: 0.45, fill: 1.15, fog: 1 / 5200, treeK: 2.6, soft: 1.0, wet: 0, warm: [1, 1, 1], treeGain: 1.85 },
+  gold:  { sun: [16.5, 9.6, 4.1], el: 9, expo: 0.92, fill: 1.8, fog: 1 / 3600, treeK: 1.8, soft: 1.6, wet: 0, warm: [1, 1, 1], treeGain: 1.7 },
+  storm: { sun: [0, 0, 0], el: 38, expo: 3.9, fill: 1.0, fog: 1 / 1500, treeK: 0.34, soft: 1.0, wet: 1, warm: [1, 1, 1], treeGain: 1.5 },
 };
 export { SKIES };
 
@@ -38,6 +38,9 @@ export const GLSL = {
   shadow: /* glsl */`
     uniform highp sampler2DShadow tShA, tShB; uniform mat4 uShA, uShB; uniform float uShAon, uShBon, uShBtx; uniform vec2 uShAtx;
     float shA(vec3 p, float r){ if (uShAon < .5) return 1.; vec3 s = (uShA * vec4(p, 1.)).xyz; if (any(lessThan(s.xy, vec2(.002))) || any(greaterThan(s.xy, vec2(.998)))) return 1.; float v = 0.; vec2 o = uShAtx * r;
+      #ifdef LITE
+      return (texture(tShA, s) + texture(tShA, vec3(s.xy + o * vec2(.8, .5), s.z)) + texture(tShA, vec3(s.xy - o * vec2(.8, .5), s.z))) / 3.;
+      #endif
       v += texture(tShA, s) * 2.; v += texture(tShA, vec3(s.xy + vec2(o.x, o.y * .4), s.z)); v += texture(tShA, vec3(s.xy + vec2(-o.x * .4, o.y), s.z)); v += texture(tShA, vec3(s.xy + vec2(-o.x, -o.y * .4), s.z)); v += texture(tShA, vec3(s.xy + vec2(o.x * .4, -o.y), s.z)); return v / 6.; }
     float shB(vec3 p){ if (uShBon < .5) return 1.; vec3 s = (uShB * vec4(p, 1.)).xyz; if (any(lessThan(s.xy, vec2(.01))) || any(greaterThan(s.xy, vec2(.99))) || s.z > 1.) return 1.; float v = 0.; float o = uShBtx * 1.3;
       v += texture(tShB, s) * 2.; v += texture(tShB, vec3(s.xy + vec2(o, o * .4), s.z)); v += texture(tShB, vec3(s.xy + vec2(-o * .4, o), s.z)); v += texture(tShB, vec3(s.xy + vec2(-o, -o * .4), s.z)); v += texture(tShB, vec3(s.xy + vec2(o * .4, -o), s.z)); return v / 6.; }

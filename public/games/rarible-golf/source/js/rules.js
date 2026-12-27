@@ -140,7 +140,7 @@ export function rate(hole, b) {
 /** The club and line to start from: what the caddie hands the player. */
 export function caddie(hole, ball, onTee) {
   const id = hole.surf(ball.x, ball.z).id, d = hole.toPin(ball.x, ball.z), dh = hole.h(hole.pin.x, hole.pin.z) - hole.h(ball.x, ball.z), aimPin = Math.atan2(hole.pin.x - ball.x, -(hole.pin.z - ball.z));
-  if (id === 6 || (id === 5 && d < 18)) return { club: PUTTER, aim: aimPin, dist: Math.max(0.5, d + dh * 8), power: 1 };
+  if (id === 6 || (id === 5 && d < 18)) return { club: PUTTER, aim: aimPin, dist: Math.max(0.35, d + dh * 13 + 0.3), power: 1 };
   const lie = readLie(hole, ball.x, ball.z, aimPin), keep = (lie.v[0] + lie.v[1]) / 2, list = usable(id).filter((i) => i !== PUTTER), play = d + dh * 0.95;
   const reach = (i) => fullCarry(i) * (0.35 + 0.65 * keep); const roll = (i) => [26, 22, 18, 16, 13, 9, 6, 4, 3, 1, 0, 0, 0][i] || 0;
   let club = list[0]; for (const i of list) if (reach(i) + roll(i) * 0.7 >= play) club = i; if (onTee && hole.par > 3 && hole.n !== 5) club = 0;
