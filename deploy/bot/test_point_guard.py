@@ -126,6 +126,19 @@ class PointGuardTest(unittest.TestCase):
             with mock.patch.object(bot.time, "time", return_value=later):
                 self.assertIsNone(bot.client_point_gate("13", "earn", 50, game))
 
+    def test_rarible_golf_never_pays_points(self) -> None:
+        bot.start_run("15", "Rarible Golf")
+        for delta in (1, 10, 200):
+            self.assertIsNotNone(bot.client_point_gate("15", "earn", delta, "Rarible Golf"), delta)
+
+    def test_a_round_of_golf_survives_a_look_at_another_tab(self) -> None:
+        bot.start_run("16", "Rarible Golf", 1000)
+        bot.start_run("16", "Rarible Golf", 1400)        # the page asks again when the player comes back
+        self.assertEqual(bot._runs["16"]["current"]["started"], 1000)
+        bot.start_run("16", "Pinball", 1500)
+        bot.start_run("16", "Rarible Golf", 1600)
+        self.assertEqual(bot._runs["16"]["current"]["started"], 1600)
+
     def test_r_snakes_run_pays_up_to_200(self) -> None:
         self.assertIsNone(bot.client_point_gate("14", "spend", -10, "R-Snakes"))
         self.assertIsNotNone(bot.client_point_gate("14", "earn", 201, "R-Snakes"))
