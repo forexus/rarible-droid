@@ -66,9 +66,9 @@ export const GLSL = {
       float a = dot(p, d2) / 4.6, b = dot(p, normalize(d + d2 * uStripe.z)) / 4.6; float w = clamp(aa / 4.6 * 1.6, .012, .5);
       #define SQ(x, w) (smoothstep(-(w), (w), abs(fract(x) - .5) - .25) * 2. - 1.)
       float s1 = SQ(a, w), s2 = SQ(b, w); float along = dot(vh, d);
-      float st = (s1 * .62 + s2 * .38 * uStripe.w) * (.55 + .45 * abs(along)) * (along > 0. ? 1. : -1.); fair *= 1. + st * .155 * ss;
-      vec2 g2 = normalize(vec2(d.x + d2.x * .9, d.y + d2.y * .9)); float ga = dot(p, vec2(-g2.y, g2.x)) / 1.35; float gw = clamp(aa / 1.35 * 1.5, .012, .5); float gs = SQ(ga, gw) * (dot(vh, g2) > 0. ? 1. : -1.) * clamp(1. - aa * 1.4, 0., 1.); grn *= 1. + gs * .11;
-      float ta = SQ(p.x / 1.25, clamp(aa * 1.2, .012, .5)) * (vh.y < 0. ? 1. : -1.); vec3 teec = fair / (1. + st * .155 * ss) * (1. + ta * .12 * ss);
+      float st = (s1 * .62 + s2 * .38 * uStripe.w) * (.55 + .45 * abs(along)) * clamp(along * 3.5, -1., 1.); fair *= 1. + st * .155 * ss;
+      vec2 g2 = normalize(vec2(d.x + d2.x * .9, d.y + d2.y * .9)); float ga = dot(p, vec2(-g2.y, g2.x)) / 1.35; float gw = clamp(aa / 1.35 * 1.5, .012, .5); float gs = SQ(ga, gw) * clamp(dot(vh, g2) * 3.5, -1., 1.) * clamp(1. - aa * 1.4, 0., 1.); grn *= 1. + gs * .11;
+      float ta = SQ(p.x / 1.25, clamp(aa * 1.2, .012, .5)) * clamp(-vh.y * 3.5, -1., 1.); vec3 teec = fair / (1. + st * .155 * ss) * (1. + ta * .12 * ss);
       vec3 c = mix(rough, deepc, t.deep); c = mix(c, semi, t.semi); c = mix(c, fair, t.fair * (1. - step(A.g, 1.3))); c = mix(c, mix(fair, grn, .35) * .94, t.fringe); c = mix(c, grn, t.green); c = mix(c, teec, t.tee); c *= .84 + .32 * n0.x; 
       t.col = c * (1. - uWet * .22); return t; }`,
 };
