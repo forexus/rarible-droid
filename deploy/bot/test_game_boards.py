@@ -49,6 +49,18 @@ class Checks(unittest.TestCase):
         self.assertIsNone(gb.check("1", "pinball", 1_000, None, runs, 1000 + gb.GAP))
         self.assertIsNone(gb.check("1", "rariman", 1_000, None, runs_for("Rariman", 0), 1005))   # other games are separate
 
+    def test_a_golf_round_is_a_number_of_strokes_and_takes_minutes(self) -> None:
+        runs = runs_for("Rarible Golf", 0)
+        for strokes in (18, 28, 36, 81):
+            self.assertIsNone(gb.check("1", "rarible-golf", 200 - strokes, None, runs, 1000), strokes)
+        for strokes in (17, 9, 1, 82, 120, 199):
+            self.assertIsNotNone(gb.check("1", "rarible-golf", 200 - strokes, None, runs, 1000), strokes)
+        self.assertIsNotNone(gb.check("1", "rarible-golf", 164, None, runs, 149))       # nine holes in two and a half minutes
+        self.assertIsNone(gb.check("1", "rarible-golf", 164, None, runs, 150))
+        gb.accepted("1", "rarible-golf", 1000)
+        self.assertIsNotNone(gb.check("1", "rarible-golf", 170, None, runs, 1149))      # and so does the next round
+        self.assertIsNone(gb.check("1", "rarible-golf", 170, None, runs, 1150))
+
     def test_dump_guys_counts_wins_only_and_not_too_fast(self) -> None:
         runs = runs_for("Dump Guys", 0)
         self.assertIsNotNone(gb.check("1", "dump-guys", 0, False, runs, 1000))

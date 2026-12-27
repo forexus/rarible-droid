@@ -563,11 +563,11 @@ export function useTablePresence(game: string) {
   }, [game]);
 }
 
-/** Game names the bot uses for run tickets. Must match RUN_RATES in the bot. */
+/** Game names the bot uses for run tickets. Must match RUN_RATES (and BOARD_ONLY_RUNS) in the bot. */
 export type RunGame =
   | "R-Stack" | "Rariman" | "R-Ari" | "Dump Guys" | "Pinball"
   | "R-Pool" | "R-Snooker" | "Solvable" | "Klondike clear" | "FreeCell clear" | "TriPeaks clear"
-  | "Bust-A-Bot" | "Orbit Rush" | "R-Snakes" | "Curling Legends";
+  | "Bust-A-Bot" | "Orbit Rush" | "R-Snakes" | "Curling Legends" | "Rarible Golf";
 
 /** Ask the bot for a run ticket. Points only count while the run for that game is open. */
 export async function startRun(game: RunGame) {
@@ -587,8 +587,22 @@ export const BOARD_GAMES = [
   { key: "bust-a-bot", label: "Bust-A-Bot" },
   { key: "r-ari", label: "R-Ari" },
   { key: "orbit-rush", label: "Orbit Rush" },
+  { key: "rarible-golf", label: "Rarible Golf" },
 ] as const;
 export type BoardGame = (typeof BOARD_GAMES)[number]["key"];
+
+// Golf is won with the lowest round, and a board ranks the highest score first. So a round of nine
+// is kept as GOLF_BASE minus its strokes, and turned back into strokes wherever it is shown.
+export const GOLF_BASE = 200;
+const GOLF_PAR = 36;
+export function golfToPar(best: number): string {
+  const over = GOLF_BASE - best - GOLF_PAR;
+  return over === 0 ? "E" : over > 0 ? `+${over}` : `\u2212${-over}`;
+}
+/** A board score the way players read it: golf as strokes to par, every other game as points. */
+export function boardScore(game: BoardGame, best: number): string {
+  return game === "rarible-golf" ? `${golfToPar(best)} (${GOLF_BASE - best})` : best.toLocaleString("en-US");
+}
 export type GameBoardRow = { discord_id: string; username: string; avatar_url: string; country: string | null; best: number; wins: number; plays: number };
 
 /** A game ended (the player died or finished): send its final score, or for Dump Guys a win.

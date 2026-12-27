@@ -38,6 +38,14 @@ const originals = [
     webm: "/games/dump-guys/assets/Dump-Guys-promo.webm?v=3",
   },
   {
+    href: "/play/golf",
+    title: "Rarible Golf",
+    copy: "3D golf on nine holes between the pines and the sea. Real ball flight, wind, slopes and putting that breaks. Play a round, take on the Droid or climb the global leaderboard. Free to play.",
+    poster: "/games/rarible-golf/assets/game-card.jpg?v=1",
+    video: "/games/rarible-golf/assets/Rarible-Golf-promo.mp4?v=1",
+    webm: "/games/rarible-golf/assets/Rarible-Golf-promo.webm?v=1",
+  },
+  {
     href: "/play/curling",
     title: "Curling Legends",
     copy: "3D arcade curling on mirror ice among the stars. Curl stones round the guards, sweep them to the button and outscore the Droid. Free to play, 200 points for a win, 50 for a loss.",

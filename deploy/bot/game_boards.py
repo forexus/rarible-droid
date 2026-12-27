@@ -11,7 +11,7 @@ player's browser, so a score cannot be proven. What the bot can do is refuse the
 
 Every game has two boards: all time, and today. A board day ends at 23:00 UTC. When the bot is
 started with prizes on (register is given `award`), the three best of the day are then paid PRIZES
-in Discord Points, per game, once (see settle). Without it the boards are shown and nobody is paid.
+in Discord Points, per game, once (see settle; a game with "prizes": False is left out). Without it the boards are shown and nobody is paid.
 
 Paused (banned) members are left off the boards, and staff can wipe a member's records.
 """
@@ -37,6 +37,10 @@ GAMES: dict[str, dict[str, Any]] = {
     "bust-a-bot": {"label": "Bust-A-Bot", "run": "Bust-A-Bot", "per_sec": 600, "max": 3_000_000},
     "r-ari": {"label": "R-Ari", "run": "R-Ari", "per_sec": 2_500, "max": 6_000_000},
     "orbit-rush": {"label": "Orbit Rush", "run": "Orbit Rush", "per_sec": 3_000, "max": 5_000_000},
+    # Golf: the lowest round wins, so the site sends 200 minus the strokes and shows it as strokes again.
+    # 182 is nine holes in 18 strokes; 119 is every hole picked up at five over par (81 strokes).
+    # A round takes minutes, and its daily board has no prizes.
+    "rarible-golf": {"label": "Rarible Golf", "run": "Rarible Golf", "per_sec": 200, "min": 119, "max": 182, "min_run": 150, "gap": 150, "prizes": False},
 }
 MIN_RUN = 10          # seconds a game must have been open before a score counts
 GAP = 10              # seconds between two scores for the same game
@@ -93,7 +97,7 @@ def check(discord_id: str, game: str, score: Any, win: Any, runs: dict[str, Any]
     if run is None:
         return "Open the game on Rarible Droid to post a score."
     played = min(LONGEST, (run.get("ended") or now) - run["started"])
-    if played < MIN_RUN:
+    if played < spec.get("min_run", MIN_RUN):
         return "That game was too short to count."
     last = _last.get(f"{discord_id}|{game}", 0.0)
     if spec.get("wins"):
@@ -104,9 +108,9 @@ def check(discord_id: str, game: str, score: Any, win: Any, runs: dict[str, Any]
         return None
     if isinstance(score, bool) or not isinstance(score, int) or score <= 0:
         return "That score was not understood."
-    if score > spec["max"] or score > spec["per_sec"] * played:
+    if score > spec["max"] or score < spec.get("min", 1) or score > spec["per_sec"] * played:
         return "That score is not possible for the time played."
-    if now - last < GAP:
+    if now - last < spec.get("gap", GAP):
         return "Scores are saved once a game ends."
     return None
 
@@ -114,7 +118,7 @@ def check(discord_id: str, game: str, score: Any, win: Any, runs: dict[str, Any]
 def accepted(discord_id: str, game: str, now: float) -> None:
     _last[f"{discord_id}|{game}"] = now
     if len(_last) > 50_000:
-        for key in [k for k, at in _last.items() if now - at > WIN_GAP]:
+        for key in [k for k, at in _last.items() if now - at > max(WIN_GAP, 150)]:
             del _last[key]
 
 
@@ -198,6 +202,8 @@ def settle(db: Any, mem: dict[str, Any], day: str, award: Callable[[str, int, st
         return []
     paid: list[dict[str, Any]] = []
     for game, spec in GAMES.items():
+        if spec.get("prizes") is False:
+            continue
         if db is not None:
             rows = db.rpc("pay_game_day", {"p_day": day, "p_game": game, "p_label": spec["label"], "p_prizes": PRIZES}).execute().data or []
             paid.extend({**row, "game": game, "day": day} for row in rows if isinstance(row, dict))
@@ -345,7 +351,7 @@ def register(app: web.Application, *, signature_ok: Callable, staff_request: Cal
             print(f"daily game board (run deploy/supabase/game-daily.sql): {exc}")
             return web.json_response({"ok": False, "error": "The daily board could not be read.", "rows": []}, status=500)
         return web.json_response({**base, "period": "daily", "day": day, "today": today, "open": day == today, "ends": day_ends(day),
-                                  "prizes": PRIZES if award is not None else [], "rows": rows, "paid_day": paid_day, "paid": paid})
+                                  "prizes": PRIZES if award is not None and GAMES[game].get("prizes") is not False else [], "rows": rows, "paid_day": paid_day, "paid": paid})
 
     async def http_reset(request: web.Request) -> web.Response:
         body = await read(request)

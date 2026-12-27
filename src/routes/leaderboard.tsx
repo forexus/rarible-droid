@@ -5,7 +5,7 @@ import { Avatar, BadgeCheck } from "@/components/bits";
 import { BlockTabs, BoardRow, dayText, untilText } from "@/components/board-bits";
 import { Shell } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
-import { BOARD_GAMES, loadBoard, loadGameBoard, resetGameScores, type BoardGame, type BoardRow as WeeklyRow, type DailyBoard, type GameBoardRow } from "@/lib/floor-api";
+import { BOARD_GAMES, boardScore, loadBoard, loadGameBoard, resetGameScores, type BoardGame, type BoardRow as WeeklyRow, type DailyBoard, type GameBoardRow } from "@/lib/floor-api";
 import { Flag } from "@/lib/flags";
 import { useFloor, useMe } from "@/lib/store";
 
@@ -106,6 +106,7 @@ function GameBoard({ game, period, onPeriod }: { game: BoardGame; period: Period
   const roles = useFloor((s) => s.roles);
   const label = BOARD_GAMES.find((g) => g.key === game)?.label ?? "Game";
   const wins = game === "dump-guys";
+  const golf = game === "rarible-golf";
   const [rows, setRows] = useState<GameBoardRow[] | null>(null);
   const [daily, setDaily] = useState<DailyBoard | null>(null);
   const [note, setNote] = useState("");
@@ -155,7 +156,9 @@ function GameBoard({ game, period, onPeriod }: { game: BoardGame; period: Period
         <BlockTabs tabs={PERIODS} value={period} onChange={onPeriod} label="Period" small />
       </div>
       <p className="mt-2 max-w-lg text-sm text-mute">
-        {today
+        {golf
+          ? `${today ? "Lowest round of the day. The board starts again at 23:00 UTC." : "Top 25 by lowest round."} Nine holes of stroke play on Pro or Legend, shown to par with the strokes in brackets.`
+          : today
           ? wins
             ? prizes.length ? "Shows won today. The top three at 23:00 UTC win Discord Points, then the board starts again." : "Shows won today. The board starts again at 23:00 UTC."
             : prizes.length ? "Best score of the day. The top three at 23:00 UTC win Discord Points, then the board starts again." : "Best score of the day. The board starts again at 23:00 UTC."
@@ -197,10 +200,10 @@ function GameBoard({ game, period, onPeriod }: { game: BoardGame; period: Period
                   {m.country ? <Flag code={m.country} /> : null}
                 </p>
                 <p className="text-xs text-mute">
-                  {today && prizes[i] ? `In line for ${formatPts(prizes[i])} points` : wins ? "" : `${formatPts(m.plays)} ${m.plays === 1 ? "game" : "games"} played${today ? " today" : ""}`}
+                  {today && prizes[i] ? `In line for ${formatPts(prizes[i])} points` : wins ? "" : `${formatPts(m.plays)} ${golf ? (m.plays === 1 ? "round" : "rounds") : m.plays === 1 ? "game" : "games"} played${today ? " today" : ""}`}
                 </p>
               </div>
-              <span className="font-semibold text-volt">{wins ? `${formatPts(m.wins)} ${m.wins === 1 ? "win" : "wins"}` : formatPts(m.best)}</span>
+              <span className="font-semibold text-volt">{wins ? `${formatPts(m.wins)} ${m.wins === 1 ? "win" : "wins"}` : boardScore(game, m.best)}</span>
               {me?.isAdmin && !mine ? (
                 <button type="button" onClick={() => void remove(m)} className="min-h-11 rounded-md px-2 text-xs text-mute hover:text-volt" aria-label={`Remove ${m.username}'s record`}>
                   Remove
@@ -216,7 +219,7 @@ function GameBoard({ game, period, onPeriod }: { game: BoardGame; period: Period
           <ol className="mt-3 grid gap-1.5 sm:grid-cols-3">
             {daily.paid.map((p) => (
               <li key={p.place} className="rounded-xl bg-ink-2 px-4 py-3">
-                <p className="text-[10px] font-bold uppercase tracking-widest text-mute">{["1st", "2nd", "3rd"][p.place - 1] ?? `#${p.place}`} · {wins ? `${formatPts(p.score)} ${p.score === 1 ? "win" : "wins"}` : formatPts(p.score)}</p>
+                <p className="text-[10px] font-bold uppercase tracking-widest text-mute">{["1st", "2nd", "3rd"][p.place - 1] ?? `#${p.place}`} · {wins ? `${formatPts(p.score)} ${p.score === 1 ? "win" : "wins"}` : boardScore(game, p.score)}</p>
                 <p className="mt-0.5 truncate font-semibold">{p.username}</p>
                 <p className="text-sm text-volt">+{formatPts(p.points)} points</p>
               </li>

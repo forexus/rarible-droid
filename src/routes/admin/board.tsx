@@ -3,7 +3,7 @@ import { useEffect, useState } from "react";
 import { BlockTabs, dayText, shiftDay } from "@/components/board-bits";
 import { Panel } from "@/components/bits";
 import { formatPts } from "@/lib/cards";
-import { BOARD_GAMES, loadGameBoard, loadWeeklyWinners, type BoardGame, type DailyBoard, type GameBoardRow, type WeekWinner } from "@/lib/floor-api";
+import { BOARD_GAMES, boardScore, loadGameBoard, loadWeeklyWinners, type BoardGame, type DailyBoard, type GameBoardRow, type WeekWinner } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/admin/board")({ component: Winners });
 
@@ -124,7 +124,7 @@ function GameWinners({ game }: { game: BoardGame }) {
         {period === "daily" ? (
           <>
             <p className="max-w-2xl text-sm text-mute">
-              A board day ends at 23:00 UTC and the board starts again. {daily?.prizes.length ? `The top three are then paid ${daily.prizes.map((n) => formatPts(n)).join(", ")} points.` : "Daily prizes are switched off (DAILY_GAME_PRIZES on the bot), so nobody is paid."} Paused members are left off{daily?.prizes.length ? " and are not paid" : ""}.
+              A board day ends at 23:00 UTC and the board starts again. {daily?.prizes.length ? `The top three are then paid ${daily.prizes.map((n) => formatPts(n)).join(", ")} points.` : game === "rarible-golf" ? "Rarible Golf has no daily prizes." : "Daily prizes are switched off (DAILY_GAME_PRIZES on the bot), so nobody is paid."} Paused members are left off{daily?.prizes.length ? " and are not paid" : ""}.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" disabled={!shown} onClick={() => setDay(shiftDay(shown, -1))} className="min-h-11 rounded-xl bg-white/5 px-4 text-sm font-semibold hover:bg-white/10 disabled:opacity-40">
@@ -166,7 +166,7 @@ function GameWinners({ game }: { game: BoardGame }) {
                     <p className="font-semibold">{row.username}</p>
                     <p className="text-xs text-mute">{row.discord_id}</p>
                   </td>
-                  <td className="px-4 py-3 text-right font-semibold">{formatPts(wins ? row.wins : row.best)}</td>
+                  <td className="px-4 py-3 text-right font-semibold">{wins ? formatPts(row.wins) : boardScore(game, row.best)}</td>
                   {period === "daily" ? (
                     <td className="px-4 py-3 text-right">{prize ? <span className="font-semibold text-volt">+{formatPts(prize.points)} paid</span> : daily?.open && daily.prizes[i] ? <span className="text-mute">{formatPts(daily.prizes[i])} if it holds</span> : <span className="text-mute">—</span>}</td>
                   ) : (

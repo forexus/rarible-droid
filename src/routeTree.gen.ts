@@ -37,6 +37,7 @@ import { Route as PlayCurlingRouteImport } from './routes/play/curling'
 import { Route as PlayDailyFortuneRouteImport } from './routes/play/daily-fortune'
 import { Route as PlayDumpGuysRouteImport } from './routes/play/dump-guys'
 import { Route as PlayFreecellRouteImport } from './routes/play/freecell'
+import { Route as PlayGolfRouteImport } from './routes/play/golf'
 import { Route as PlayKlondikeRouteImport } from './routes/play/klondike'
 import { Route as PlayOrbitRouteImport } from './routes/play/orbit'
 import { Route as PlayPinballRouteImport } from './routes/play/pinball'
@@ -193,6 +194,11 @@ const PlayFreecellRoute = PlayFreecellRouteImport.update({
   path: '/play/freecell',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayGolfRoute = PlayGolfRouteImport.update({
+  id: '/play/golf',
+  path: '/play/golf',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayKlondikeRoute = PlayKlondikeRouteImport.update({
   id: '/play/klondike',
   path: '/play/klondike',
@@ -296,6 +302,7 @@ export interface FileRoutesByFullPath {
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
   '/play/dump-guys': typeof PlayDumpGuysRoute
   '/play/freecell': typeof PlayFreecellRoute
+  '/play/golf': typeof PlayGolfRoute
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/orbit': typeof PlayOrbitRoute
   '/play/pinball': typeof PlayPinballRoute
@@ -340,6 +347,7 @@ export interface FileRoutesByTo {
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
   '/play/dump-guys': typeof PlayDumpGuysRoute
   '/play/freecell': typeof PlayFreecellRoute
+  '/play/golf': typeof PlayGolfRoute
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/orbit': typeof PlayOrbitRoute
   '/play/pinball': typeof PlayPinballRoute
@@ -386,6 +394,7 @@ export interface FileRoutesById {
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
   '/play/dump-guys': typeof PlayDumpGuysRoute
   '/play/freecell': typeof PlayFreecellRoute
+  '/play/golf': typeof PlayGolfRoute
   '/play/klondike': typeof PlayKlondikeRoute
   '/play/orbit': typeof PlayOrbitRoute
   '/play/pinball': typeof PlayPinballRoute
@@ -433,6 +442,7 @@ export interface FileRouteTypes {
     | '/play/daily-fortune'
     | '/play/dump-guys'
     | '/play/freecell'
+    | '/play/golf'
     | '/play/klondike'
     | '/play/orbit'
     | '/play/pinball'
@@ -477,6 +487,7 @@ export interface FileRouteTypes {
     | '/play/daily-fortune'
     | '/play/dump-guys'
     | '/play/freecell'
+    | '/play/golf'
     | '/play/klondike'
     | '/play/orbit'
     | '/play/pinball'
@@ -522,6 +533,7 @@ export interface FileRouteTypes {
     | '/play/daily-fortune'
     | '/play/dump-guys'
     | '/play/freecell'
+    | '/play/golf'
     | '/play/klondike'
     | '/play/orbit'
     | '/play/pinball'
@@ -556,6 +568,7 @@ export interface RootRouteChildren {
   PlayDailyFortuneRoute: typeof PlayDailyFortuneRoute
   PlayDumpGuysRoute: typeof PlayDumpGuysRoute
   PlayFreecellRoute: typeof PlayFreecellRoute
+  PlayGolfRoute: typeof PlayGolfRoute
   PlayKlondikeRoute: typeof PlayKlondikeRoute
   PlayOrbitRoute: typeof PlayOrbitRoute
   PlayPinballRoute: typeof PlayPinballRoute
@@ -772,6 +785,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayFreecellRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/golf': {
+      id: '/play/golf'
+      path: '/play/golf'
+      fullPath: '/play/golf'
+      preLoaderRoute: typeof PlayGolfRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/play/klondike': {
       id: '/play/klondike'
       path: '/play/klondike'
@@ -931,6 +951,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlayDailyFortuneRoute: PlayDailyFortuneRoute,
   PlayDumpGuysRoute: PlayDumpGuysRoute,
   PlayFreecellRoute: PlayFreecellRoute,
+  PlayGolfRoute: PlayGolfRoute,
   PlayKlondikeRoute: PlayKlondikeRoute,
   PlayOrbitRoute: PlayOrbitRoute,
   PlayPinballRoute: PlayPinballRoute,
