@@ -14,11 +14,11 @@
     <div class="sheet"><div class="tabs" id="mMode"><button data-v="stroke" class="on"><b>STROKE PLAY</b><span>Lowest score wins</span></button><button data-v="match"><b>MATCH PLAY</b><span>Hole by hole v the Droid</span></button><button data-v="practice"><b>PRACTICE</b><span>Any hole, no card</span></button></div>
       <div class="opts">
         <div class="opt" id="oHoles"><label>HOLES</label><div class="seg" data-k="holes"><button data-v="3">3</button><button data-v="9">9</button><button data-v="18">18</button></div></div>
-        <div class="opt" id="oPick" hidden><label>HOLE</label><div class="seg wrap" data-k="pick"></div></div>
+        <div class="opt" id="oPick" hidden><label>HOLE</label><div class="seg n9" data-k="pick"></div></div>
         <div class="opt"><label>LEVEL</label><div class="seg" data-k="level"><button data-v="0">AMATEUR</button><button data-v="1">PRO</button><button data-v="2">LEGEND</button></div></div>
         <div class="opt"><label>SWING</label><div class="seg" data-k="input"><button data-v="click">3-CLICK</button><button data-v="drag">DRAG SWING</button></div></div>
         <div class="opt"><label>WEATHER</label><div class="seg" data-k="wx"><button data-v="day">SUNNY</button><button data-v="gold">SUNSET</button><button data-v="storm">STORM</button></div></div>
-        <div class="opt"><label>GOLFER</label><div class="seg wrap" data-k="who" id="oWho"></div></div>
+        <div class="opt"><label>GOLFER</label><div class="seg n5" data-k="who" id="oWho"></div></div>
       </div>
       <p class="note" id="mNote"></p>
       <button class="go" id="bPlay">TEE OFF</button>
@@ -58,7 +58,7 @@
     <h4>LEADERBOARD</h4><p>Finish nine holes of stroke play on Pro or Legend. The lowest score to par leads; on a tie, whoever got there first.</p></div><div class="row2"><button class="go sm" data-close>GOT IT</button></div></div></div>
   <div id="set" class="pop" hidden><div class="box"><h2>SETTINGS</h2>
     <div class="opt"><label>SOUND</label><div class="seg" data-k="sound"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div><div class="opt"><label>MUSIC</label><div class="seg" data-k="music"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
-    <div class="opt"><label>PICTURE</label><div class="seg wrap" data-k="gfx"><button data-v="auto">AUTO</button><button data-v="low">LOW</button><button data-v="medium">MEDIUM</button><button data-v="high">HIGH</button><button data-v="ultra">ULTRA</button></div></div>
+    <div class="opt"><label>PICTURE</label><div class="seg n5" data-k="gfx"><button data-v="auto">AUTO</button><button data-v="low">LOW</button><button data-v="medium">MEDIUM</button><button data-v="high">HIGH</button><button data-v="ultra">ULTRA</button></div></div>
     <div class="opt"><label>VIBRATION</label><div class="seg" data-k="buzz"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div><p class="note" id="gNote"></p><div class="row2"><button class="go sm" data-close>DONE</button></div></div></div>
   <div id="pause" class="pop" hidden><div class="box"><h2>PAUSED</h2><button class="go" id="pGo">CONTINUE</button><button class="gh" id="pDrop">UNPLAYABLE BALL · +1</button><button class="gh" id="pCard">SCORECARD</button><button class="gh" id="pSet">SETTINGS</button><button class="gh" id="pHow">HOW TO PLAY</button><button class="gh red" id="pQuit">END ROUND</button></div></div>
 </div>

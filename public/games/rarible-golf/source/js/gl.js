@@ -11,7 +11,7 @@ export const WEATHER = {
 export { SKIES };
 
 /** Uniforms every material shares (same objects, so one change reaches all of them). */
-export const U = {
+export const U = { uFill: { value: 0 },
   uTime: { value: 0 }, uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunCol: { value: new THREE.Color() }, uSkyUp: { value: new THREE.Color() }, uHor: { value: new THREE.Color() }, uGround: { value: new THREE.Color() },
   uSunAz: { value: 0 }, uSkyK: { value: 4 }, tSky: { value: null }, uFog: { value: 1 / 5000 }, uWet: { value: 0 }, uFlash: { value: 0 }, uWind: { value: new THREE.Vector2(1, 0) },
   tShA: { value: null }, uShA: { value: new THREE.Matrix4() }, uShAon: { value: 0 }, uShAtx: { value: new THREE.Vector2(1 / 2048, 1 / 2048) }, tShB: { value: null }, uShB: { value: new THREE.Matrix4() }, uShBon: { value: 0 }, uShBtx: { value: 1 / 1024 },
@@ -83,11 +83,11 @@ export const FILM = /* glsl */`vec3 film(vec3 x){ const mat3 a = mat3(.59719,.07
 export function tame(mat, opts = {}) {
   mat.fog = false;
   mat.onBeforeCompile = (s) => {
-    for (const k of [...AIR, ...SHADE]) s.uniforms[k] = U[k];
+    for (const k of [...AIR, ...SHADE, 'uFill']) s.uniforms[k] = U[k];
     s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWP;').replace('#include <project_vertex>', '#include <project_vertex>\n vWP = (modelMatrix * vec4(transformed, 1.)).xyz;');
-    let fs = s.fragmentShader.replace('#include <common>', '#include <common>\n#define PI_ALT\nvarying vec3 vWP;\n' + GLSL.air.replace('const float PI = 3.14159265;', '').replace(/uniform vec3 uSunDir, uSunCol, uSkyUp, uHor, uGround, uCam;/, 'uniform vec3 uSunDir, uSunCol, uSkyUp, uHor, uGround, uCam;') + GLSL.shadow);
+    let fs = s.fragmentShader.replace('#include <common>', '#include <common>\n#define PI_ALT\nvarying vec3 vWP; uniform float uFill;\n' + GLSL.air.replace('const float PI = 3.14159265;', '').replace(/uniform vec3 uSunDir, uSunCol, uSkyUp, uHor, uGround, uCam;/, 'uniform vec3 uSunDir, uSunCol, uSkyUp, uHor, uGround, uCam;') + GLSL.shadow);
     fs = fs.replace('#include <lights_fragment_begin>', THREE.ShaderChunk.lights_fragment_begin.replace('getDirectionalLightInfo( directionalLight, directLight );', `getDirectionalLightInfo( directionalLight, directLight ); directLight.color *= ${opts.noShadow ? '1.' : 'shade(vWP + normalize(cross(dFdx(vWP), dFdy(vWP))) * .012, 1.)'};`));
-    fs = fs.replace('#include <opaque_fragment>', `${opts.trans ? 'outgoingLight += diffuseColor.rgb * uSunCol * max(0., -dot(normalize(cross(dFdx(vWP), dFdy(vWP))) * sign(dot(cross(dFdx(vWP), dFdy(vWP)), uCam - vWP)), uSunDir)) * ' + opts.trans + ';' : ''}\noutgoingLight = haze(outgoingLight, vWP);\n#include <opaque_fragment>`);
+    fs = fs.replace('#include <opaque_fragment>', `${opts.trans ? 'outgoingLight += diffuseColor.rgb * uSunCol * max(0., -dot(normalize(cross(dFdx(vWP), dFdy(vWP))) * sign(dot(cross(dFdx(vWP), dFdy(vWP)), uCam - vWP)), uSunDir)) * ' + opts.trans + ';' : ''}\noutgoingLight += diffuseColor.rgb * uFill * max(0., dot(normal, vec3(.38, .42, .824)));\noutgoingLight = haze(outgoingLight, vWP);\n#include <opaque_fragment>`);
     s.fragmentShader = fs; if (opts.patch) opts.patch(s);
   };
   mat.customProgramCacheKey = () => 'rg' + JSON.stringify({ n: opts.noShadow, t: opts.trans, k: opts.key });
