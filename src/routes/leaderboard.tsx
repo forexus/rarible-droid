@@ -157,8 +157,8 @@ function GameBoard({ game, period, onPeriod }: { game: BoardGame; period: Period
       <p className="mt-2 max-w-lg text-sm text-mute">
         {today
           ? wins
-            ? "Shows won today. The top three at 23:00 UTC win Discord Points, then the board starts again."
-            : "Best score of the day. The top three at 23:00 UTC win Discord Points, then the board starts again."
+            ? prizes.length ? "Shows won today. The top three at 23:00 UTC win Discord Points, then the board starts again." : "Shows won today. The board starts again at 23:00 UTC."
+            : prizes.length ? "Best score of the day. The top three at 23:00 UTC win Discord Points, then the board starts again." : "Best score of the day. The board starts again at 23:00 UTC."
           : wins
             ? "Top 25 by shows won. A win counts when you take the crown, solo or online."
             : "Top 25 by best score. A score is saved when your game ends, so finish the run to get on the board."}

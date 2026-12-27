@@ -11,6 +11,7 @@ See ../README.md for environment variables.
 from __future__ import annotations
 
 import asyncio
+import functools
 import hashlib
 import hmac
 import itertools
@@ -20,6 +21,7 @@ import os
 import random
 import re
 import secrets
+import threading
 import time
 import urllib.request
 from datetime import datetime, timedelta, timezone
@@ -33,6 +35,7 @@ import discord
 from discord import app_commands
 
 import wallet_proof
+from offload import at_tables, member_locks, off, raffle_locks
 
 try:
     import rooms
@@ -157,6 +160,30 @@ def links_revoked_before(discord_id: str) -> float:
         print(f"session revocation read: {exc}")
     _revoked_cache[discord_id] = (now, revoked)
     return revoked
+
+
+def one_per_member(purpose: str):
+    """Run a member's requests for one purpose one at a time (see offload.KeyedLocks).
+
+    Keyed on the signed link only (no database call), so a forged ID cannot hold up its owner.
+    Purposes are separate so a role check waiting on Discord does not hold up game points."""
+
+    def decorate(handler):
+        @functools.wraps(handler)
+        async def wrapped(request: web.Request) -> web.Response:
+            try:
+                body = await request.json()   # aiohttp keeps the body, so the handler reads it again
+            except Exception:
+                body = None
+            member = signed_member(body)
+            if not member:
+                return await handler(request)
+            async with member_locks.hold(f"{purpose}:{member}"):
+                return await handler(request)
+
+        return wrapped
+
+    return decorate
 
 
 def signature_ok(discord_id: str, stamp: str, digest: str) -> bool:
@@ -293,6 +320,7 @@ class Memory:
     """JSON fallback so the process runs before Supabase is filled in."""
 
     def __init__(self) -> None:
+        self.lock = threading.RLock()   # handlers reach the store from the database threads
         self.data: dict[str, Any] = {
             "profiles": {},
             "ledger": [],
@@ -310,9 +338,14 @@ class Memory:
                 pass
 
     def save(self) -> None:
-        STORE_PATH.write_text(json.dumps(self.data, indent=2))
+        with self.lock:
+            STORE_PATH.write_text(json.dumps(self.data, indent=2))
 
     def profile(self, discord_id: str, username: str = "") -> dict[str, Any]:
+        with self.lock:
+            return self._profile(discord_id, username)
+
+    def _profile(self, discord_id: str, username: str = "") -> dict[str, Any]:
         row = self.data["profiles"].get(discord_id)
         if not row:
             row = {
@@ -331,7 +364,11 @@ class Memory:
         return row
 
     def award(self, discord_id: str, delta: int, reason: str, kind: str) -> int:
-        row = self.profile(discord_id)
+        with self.lock:
+            return self._award(discord_id, delta, reason, kind)
+
+    def _award(self, discord_id: str, delta: int, reason: str, kind: str) -> int:
+        row = self._profile(discord_id)
         paused = row.get("banned_until")
         if kind == "earn" and isinstance(paused, (int, float)) and paused > time.time():
             return int(row["points"])
@@ -440,8 +477,8 @@ class Droid(discord.Client):
             return
         if message.content.strip().lower() != "!balance":
             return
-        ensure_profile(message.author)
-        text = balance_text(message.author)
+        await off(ensure_profile, message.author)
+        text = await off(balance_text, message.author)
         try:
             await message.author.send(text)
         except discord.Forbidden:
@@ -475,7 +512,7 @@ async def verify_cmd(interaction: discord.Interaction) -> None:
         await interaction.response.send_message("Slow down a moment.", ephemeral=True)
         return
     try:
-        ensure_profile(interaction.user)
+        await off(ensure_profile, interaction.user)
     except Exception as exc:
         print(f"verify profile: {exc}")
     try:
@@ -496,13 +533,17 @@ async def verify_cmd(interaction: discord.Interaction) -> None:
 async def signout_cmd(interaction: discord.Interaction) -> None:
     discord_id = str(interaction.user.id)
     now = datetime.now(timezone.utc)
-    client_db = supabase()
-    try:
+
+    def revoke() -> None:
+        client_db = supabase()
         if client_db is None:
             MEM.profile(discord_id)["sessions_revoked_before"] = now.timestamp()
             MEM.save()
         else:
             client_db.table("profiles").update({"sessions_revoked_before": now.isoformat()}).eq("discord_id", discord_id).execute()
+
+    try:
+        await off(revoke)
     except Exception as exc:
         print(f"signout: {exc}")
         await interaction.response.send_message("Sign-out is not set up yet. Ask staff to run the database update.", ephemeral=True)
@@ -513,9 +554,9 @@ async def signout_cmd(interaction: discord.Interaction) -> None:
 
 
 async def send_balance(interaction: discord.Interaction) -> None:
-    ensure_profile(interaction.user)
+    await off(ensure_profile, interaction.user)
     try:
-        text = balance_text(interaction.user)
+        text = await off(balance_text, interaction.user)
     except RuntimeError as exc:
         await interaction.response.send_message(str(exc), ephemeral=True)
         return
@@ -535,7 +576,7 @@ async def points_cmd(interaction: discord.Interaction) -> None:
 @client.tree.command(name="leaderboard", description="Weekly points board")
 async def board_cmd(interaction: discord.Interaction) -> None:
     try:
-        rows = board_rows()[:10]
+        rows = (await shared_read("board", 5, board_rows))[:10]
     except Exception as exc:
         print(f"weekly reset: {exc}")
         rows = []
@@ -584,58 +625,38 @@ raffle_group = app_commands.Group(name="raffle", description="Raffle tickets")
 
 @raffle_group.command(name="list", description="Open raffles")
 async def raffle_list(interaction: discord.Interaction) -> None:
-    sb_client = supabase()
-    if sb_client is None:
-        rows = [r for r in MEM.data["raffles"] if r.get("status") == "open"]
-    else:
-        rows = sb_client.table("raffles").select("title,prize,ends_at").eq("status", "open").limit(3).execute().data or []
+    def open_raffles() -> list[dict[str, Any]]:
+        sb_client = supabase()
+        if sb_client is None:
+            return [r for r in MEM.data["raffles"] if r.get("status") == "open"]
+        return sb_client.table("raffles").select("title,prize,ends_at").eq("status", "open").limit(3).execute().data or []
+
+    rows = await off(open_raffles)
     if not rows:
         await interaction.response.send_message("No open raffles.", ephemeral=True)
         return
     await interaction.response.send_message("\n".join(f"{r['title']} — {r['prize']}" for r in rows))
 
 
-@raffle_group.command(name="buy", description="Spend 1 point per ticket, 20 max")
-@app_commands.describe(raffle_id="Raffle id", count="Tickets, 1 to 20")
-async def raffle_buy(interaction: discord.Interaction, raffle_id: str, count: app_commands.Range[int, 1, 20]) -> None:
+@raffle_group.command(name="buy", description="Buy raffle tickets, 100 points each")
+@app_commands.describe(raffle_id="Raffle id", count="Tickets to buy. Each raffle has its own limit.")
+async def raffle_buy(interaction: discord.Interaction, raffle_id: str, count: app_commands.Range[int, 1, 100]) -> None:
     if not limited(f"raffle:{interaction.user.id}"):
         await interaction.response.send_message("Slow down a moment.", ephemeral=True)
         return
-    sb_client = supabase()
-    if sb_client is None:
+    if supabase() is None:
         await interaction.response.send_message("Buying tickets needs Supabase. The site demo can still sell them locally.", ephemeral=True)
         return
-    ensure_profile(interaction.user)
-    profile = profile_row(str(interaction.user.id))
-    if stamp_of(profile.get("banned_until")) > time.time():
-        await interaction.response.send_message("Paused accounts cannot buy tickets.", ephemeral=True)
-        return
-    held_rows = (
-        sb_client.table("raffle_tickets")
-        .select("ticket", count="exact")
-        .eq("raffle_id", raffle_id)
-        .eq("discord_id", str(interaction.user.id))
-        .limit(1)
-        .execute()
-    )
-    held = int(held_rows.count or 0)
-    if held + int(count) > 20:
-        left = max(0, 20 - held)
-        await interaction.response.send_message(
-            "You already have 20 tickets on this raffle." if left == 0 else f"20 tickets is the limit. You can buy {left} more.",
-            ephemeral=True,
-        )
-        return
+    # Discord gives a command three seconds to answer; the checks can take longer.
+    await interaction.response.defer(ephemeral=True)
     try:
-        award(str(interaction.user.id), -int(count), f"Raffle {raffle_id}", "spend")
-    except Exception:
-        await interaction.response.send_message("Not enough points, or the account is not writable.", ephemeral=True)
-        return
-    existing = sb_client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).execute().data or []
-    start = max([int(row["ticket"]) for row in existing], default=0) + 1
-    rows = [{"raffle_id": raffle_id, "ticket": start + i, "discord_id": str(interaction.user.id)} for i in range(int(count))]
-    sb_client.table("raffle_tickets").insert(rows).execute()
-    await interaction.response.send_message(f"Tickets {start}–{start + int(count) - 1}.", ephemeral=True)
+        await off(ensure_profile, interaction.user)
+        problem, _status, points, first = await buy_raffle_tickets(str(interaction.user.id), raffle_id.strip(), int(count))
+    except Exception as exc:
+        print(f"raffle buy: {exc}")
+        problem, points, first = "The tickets could not be bought. Check the raffle id, then your balance, and try again.", 0, 0
+    note = problem or f"Tickets {first}–{first + int(count) - 1}. You have {points} points left."
+    await interaction.followup.send(note, ephemeral=True)
 
 
 @raffle_group.command(name="draw", description="Staff: shuffle, then pick an index")
@@ -648,13 +669,20 @@ async def raffle_draw_cmd(interaction: discord.Interaction, raffle_id: str) -> N
     if sb_client is None:
         await interaction.response.send_message("Supabase is not configured.", ephemeral=True)
         return
-    current = sb_client.table("raffles").select("status").eq("id", raffle_id).limit(1).execute().data or []
-    if current and current[0].get("status") == "drawn":
-        # A winner is final here. A deliberate redraw is a separate, visible staff action on the site.
-        await interaction.response.send_message("That raffle already has a winner.", ephemeral=True)
-        return
-    try:
+
+    def draw() -> tuple[str, dict[str, Any]]:
+        current = sb_client.table("raffles").select("status").eq("id", raffle_id).limit(1).execute().data or []
+        if current and current[0].get("status") == "drawn":
+            # A winner is final here. A deliberate redraw is a separate, visible staff action on the site.
+            return "kept", {}
         result = settle_raffle(sb_client, raffle_id)
+        if result in {"missing", "empty", "paused", "kept"}:
+            return result, {}
+        return result, (sb_client.table("raffles").select("winning_ticket,winner_id,shuffle_hash,draw_index").eq("id", raffle_id).limit(1).execute().data or [{}])[0]
+
+    try:
+        async with raffle_locks.hold(str(raffle_id)):
+            result, row = await off(draw)
     except Exception as exc:
         print(f"raffle draw: {exc}")
         await interaction.response.send_message("The draw did not finish.", ephemeral=True)
@@ -663,7 +691,6 @@ async def raffle_draw_cmd(interaction: discord.Interaction, raffle_id: str) -> N
         notes = {"missing": "No such raffle.", "empty": "No tickets.", "paused": "Every ticket holder is paused.", "kept": "That raffle already has a winner."}
         await interaction.response.send_message(notes[result], ephemeral=True)
         return
-    row = (sb_client.table("raffles").select("winning_ticket,winner_id,shuffle_hash,draw_index").eq("id", raffle_id).limit(1).execute().data or [{}])[0]
     await interaction.response.send_message(
         f"Winner <@{row.get('winner_id')}> · ticket {row.get('winning_ticket')}\nSeed {stored_draw(row.get('shuffle_hash'))[0]} (sha256 of it was shown while tickets were on sale)\nIndex {row.get('draw_index')}"
     )
@@ -680,7 +707,7 @@ def authorized(request: web.Request) -> bool:
 
 
 async def health(_: web.Request) -> web.Response:
-    return web.json_response({"ok": True, "supabase": bool(SUPABASE_URL and SUPABASE_KEY)})
+    return web.json_response({"ok": True, "supabase": bool(SUPABASE_URL and SUPABASE_KEY), "tables_open": not _tables_closed})
 
 
 def roulette_hit(kind: str, number: int) -> tuple[bool, int]:
@@ -871,15 +898,18 @@ def save_seen(at: float) -> None:
     (ROOT / "gacha-seen.json").write_text(json.dumps({"at": at}))
 
 
+def configured_gacha_channel() -> str:
+    client = supabase()
+    if client is not None:
+        res = client.table("channel_config").select("gacha_channel").limit(1).execute()
+        return str((res.data or [{}])[0].get("gacha_channel") or "")
+    return str(MEM.data.get("channels", {}).get("gacha") or "")
+
+
 async def gacha_channel(bot: discord.Client) -> discord.TextChannel | None:
     raw = clean_snowflake(os.environ.get("GACHA_CHANNEL_ID", ""))
     if not raw.isdigit():
-        client = supabase()
-        if client is not None:
-            res = client.table("channel_config").select("gacha_channel").limit(1).execute()
-            raw = str((res.data or [{}])[0].get("gacha_channel") or "")
-        else:
-            raw = str(MEM.data.get("channels", {}).get("gacha") or "")
+        raw = await off(configured_gacha_channel)
     if not str(raw).isdigit():
         return None
     found = bot.get_channel(int(raw))
@@ -1141,27 +1171,33 @@ async def prime_rewards() -> None:
     if sales is None or pulls is None:
         print("rewards: waiting for the sales and gacha feeds before the starting line")
         return
-    for sale in sales:
-        paid_mark(f"paid:sale:{sale['id']}"[:500], "skip")
-    for pull in pulls:
-        paid_mark(f"paid:gacha:{pull['id']}"[:500], "skip")
-    paid_mark("paid:cursor", "skip")
+    def mark_all() -> None:
+        for sale in sales:
+            paid_mark(f"paid:sale:{sale['id']}"[:500], "skip")
+        for pull in pulls:
+            paid_mark(f"paid:gacha:{pull['id']}"[:500], "skip")
+        paid_mark("paid:cursor", "skip")
+
+    await off(mark_all)
     print(f"rewards: starting line set, left {len(sales)} current sales and {len(pulls)} current pulls unpaid")
 
 
+def grant_purchases(kind: str, items: list[dict[str, Any]], wallets: list[dict[str, Any]], minimum: float) -> None:
+    for item in items:
+        grant_purchase(kind, item, wallets, minimum)
+
+
 async def reward_once() -> None:
-    if not paid_seen("paid:cursor"):
+    if not await off(paid_seen, "paid:cursor"):
         await prime_rewards()
         return
-    wallets = load_wallets()
+    wallets = await off(load_wallets)
     sales = await fetch_sales()
     if sales is not None:
-        for sale in sales:
-            grant_purchase("sale", sale, wallets, 0)
+        await off(grant_purchases, "sale", sales, wallets, 0)
     pulls = await fetch_gacha()
     if pulls is not None:
-        for pull in pulls:
-            grant_purchase("gacha", pull, wallets, 10)
+        await off(grant_purchases, "gacha", pulls, wallets, 10)
 
 
 async def reward_loop() -> None:
@@ -1310,7 +1346,7 @@ async def strip_catalog_roles(discord_id: str) -> None:
     if not str(discord_id).isdigit():
         return
     staff_role = str(ADMIN_ROLE_ID or "")
-    for role in load_roles():
+    for role in await off(load_roles):
         discord_role = str(role.get("discord_role_id") or "")
         if not discord_role.isdigit() or discord_role == staff_role:
             continue
@@ -1320,6 +1356,10 @@ async def strip_catalog_roles(discord_id: str) -> None:
                 print(f"role strip {discord_id}: {note}")
         except Exception as exc:
             print(f"role strip {discord_id}: {exc}")
+    await off(clear_role_rows, discord_id)
+
+
+def clear_role_rows(discord_id: str) -> None:
     client = supabase()
     if client is None:
         for row in MEM.data.setdefault("user_roles", []):
@@ -1334,13 +1374,13 @@ async def strip_catalog_roles(discord_id: str) -> None:
 
 
 async def release_shared_wallets(evm: str, sol: str, keeper: str) -> str:
-    holders = wallet_holders(evm, sol, keeper)
+    holders = await off(wallet_holders, evm, sol, keeper)
     if not holders:
         return ""
     for row in holders:
         discord_id = str(row.get("discord_id") or "")
         await strip_catalog_roles(discord_id)
-        clear_shared_wallet(row, evm, sol)
+        await off(clear_shared_wallet, row, evm, sol)
     count = len(holders)
     if count == 1:
         return "This wallet is already registered to another Discord account. Roles were removed from that account."
@@ -1380,7 +1420,7 @@ async def settle_wallets(discord_id: str, body: dict[str, Any], evm: str, sol: s
             proved[chain] = address
     # Addresses that are not proved must not already belong to someone else.
     for chain, address in (("evm", evm), ("solana", sol)):
-        if address and not proved[chain] and wallet_holders(address if chain == "evm" else "", address if chain == "solana" else "", discord_id):
+        if address and not proved[chain] and await off(wallet_holders, address if chain == "evm" else "", address if chain == "solana" else "", discord_id):
             return {}, "", "This wallet is saved on another Discord account. Connect it and sign the message to move it here."
     warning = await release_shared_wallets(proved["evm"], proved["solana"], discord_id) if (proved["evm"] or proved["solana"]) else ""
     if not _proof_columns_ready:
@@ -1411,12 +1451,13 @@ async def welcome_after_join(discord_id: str) -> int:
     lock = _welcome_locks.setdefault(discord_id, asyncio.Lock())
     async with lock:
         try:
-            return await asyncio.to_thread(grant_welcome, discord_id)
+            return await off(grant_welcome, discord_id)
         except Exception as exc:
             print(f"welcome bonus {discord_id}: {exc}")
             return 0
 
 
+@one_per_member("wallets")
 async def http_join(request: web.Request) -> web.Response:
     try:
         body = await request.json()
@@ -1425,7 +1466,7 @@ async def http_join(request: web.Request) -> web.Response:
     discord_id = str(body.get("discord_id") or "")
     stamp = str(body.get("t") or "")
     digest = str(body.get("s") or "")
-    if not signature_ok(discord_id, stamp, digest):
+    if not await off(signature_ok, discord_id, stamp, digest):
         return web.json_response({"error": "bad signature"}, status=401)
     # The display name is never taken from the browser (it is not signed); the bot saves it from Discord at /verify.
     evm = str(body.get("wallet_evm") or "").strip()
@@ -1433,7 +1474,7 @@ async def http_join(request: web.Request) -> web.Response:
     country = str(body.get("country") or "").strip()[:8]
     evm_ok = valid_evm(evm)
     sol_ok = valid_sol(sol)
-    existing = profile_row(discord_id)
+    existing = await off(profile_row, discord_id)
     if not evm_ok:
         kept = str(existing.get("wallet_evm") or "").strip()
         evm = kept if valid_evm(kept) else ""
@@ -1453,17 +1494,20 @@ async def http_join(request: web.Request) -> web.Response:
     if staff:
         await release_automatic_pause(discord_id)
     row = {"discord_id": discord_id, "wallet": evm or sol, "wallet_evm": evm, "wallet_sol": sol, "country": country, **proofs}
+    await off(save_join, discord_id, row, staff)
+    welcome = await welcome_after_join(discord_id)
+    return web.json_response({"ok": True, "is_admin": staff, "warning": warning, "welcome": welcome})
+
+
+def save_join(discord_id: str, row: dict[str, Any], staff: bool) -> None:
     client = supabase()
     if client is None:
         saved = MEM.profile(discord_id)
         saved.update(row)
         MEM.save()
-        welcome = await welcome_after_join(discord_id)
-        return web.json_response({"ok": True, "is_admin": staff, "warning": warning, "welcome": welcome})
+        return
     client.table("profiles").upsert(row, on_conflict="discord_id").execute()
     client.table("profiles").update({"is_admin": staff}).eq("discord_id", discord_id).execute()
-    welcome = await welcome_after_join(discord_id)
-    return web.json_response({"ok": True, "is_admin": staff, "warning": warning, "welcome": welcome})
 
 
 EVENT_URL = re.compile(r"discord(?:app)?\.com/events/(\d{15,22})/(\d{15,22})", re.I)
@@ -1519,7 +1563,7 @@ async def http_stage_open(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     match = EVENT_URL.search(str(body.get("url") or ""))
     if not match:
@@ -1540,7 +1584,8 @@ async def http_stage_open(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "Discord could not find that event. The bot has to be in the server."}, status=400)
     name = " ".join(str(body.get("name") or event.get("name") or "Stage").split())[:80] or "Stage"
     try:
-        save_stage_task(
+        await off(
+            save_stage_task,
             {
                 "name": name,
                 "points": points,
@@ -1555,16 +1600,17 @@ async def http_stage_open(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "name": name})
 
 
+@one_per_member("stage")
 async def http_stage_claim(request: web.Request) -> web.Response:
     try:
         body = await request.json()
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     event_id = str(body.get("event_id") or "")
-    task = stage_task(event_id) if event_id.isdigit() else None
+    task = await off(stage_task, event_id) if event_id.isdigit() else None
     if not task or not task.get("active"):
         return web.json_response({"ok": False, "error": "That stage is not open."}, status=404)
     guild_id = str(task.get("guild_id") or "")
@@ -1580,26 +1626,34 @@ async def http_stage_claim(request: web.Request) -> web.Response:
     if status == 404 or str(voice.get("channel_id") or "") != channel_id:
         return web.json_response({"ok": False, "error": "Join the live stage, then claim."}, status=400)
     # The display name is never taken from the browser (it is not signed); the bot saves it from Discord at /verify.
+    problem = await off(pay_stage_claim, discord_id, task)
+    if problem:
+        return web.json_response({"ok": False, "error": problem}, status=400)
+    return web.json_response({"ok": True, "points": int(task["points"])})
+
+
+def pay_stage_claim(discord_id: str, task: dict[str, Any]) -> str:
+    """Pay one stage attendance. Returns an error, or "" once paid."""
     client = supabase()
     if client is None:
         seen = MEM.data.setdefault("stage_attendance", [])
         if any(row.get("event_id") == task["id"] and row.get("discord_id") == discord_id for row in seen):
-            return web.json_response({"ok": False, "error": "Already claimed."}, status=400)
+            return "Already claimed."
         MEM.profile(discord_id)
         try:
             award(discord_id, int(task["points"]), f"Stage · {task['name']}", "earn")
         except Exception:
-            return web.json_response({"ok": False, "error": "Could not add the points."}, status=400)
+            return "Could not add the points."
         seen.append({"event_id": task["id"], "discord_id": discord_id})
         MEM.save()
-        return web.json_response({"ok": True, "points": int(task["points"])})
+        return ""
     client.table("profiles").upsert({"discord_id": discord_id}, on_conflict="discord_id").execute()
     # Claim the seat first. The primary key lets only one request through,
     # so two claims sent at the same moment cannot both be paid.
     try:
         client.table("stage_attendance").insert({"event_id": task["id"], "discord_id": discord_id, "awarded": True}).execute()
     except Exception:
-        return web.json_response({"ok": False, "error": "Already claimed."}, status=400)
+        return "Already claimed."
     try:
         award(discord_id, int(task["points"]), f"Stage · {task['name']}", "earn")
     except Exception:
@@ -1607,8 +1661,8 @@ async def http_stage_claim(request: web.Request) -> web.Response:
             client.table("stage_attendance").delete().eq("event_id", task["id"]).eq("discord_id", discord_id).execute()
         except Exception as exc:
             print(f"stage claim undo: {exc}")
-        return web.json_response({"ok": False, "error": "Could not add the points."}, status=400)
-    return web.json_response({"ok": True, "points": int(task["points"])})
+        return "Could not add the points."
+    return ""
 
 
 def role_rule(value: Any) -> dict[str, Any]:
@@ -1749,7 +1803,7 @@ def play_slots(stamps: list[Any], width: float = 120.0) -> int:
 async def grant_game_roles(discord_id: str, game_id: str, plays: int) -> list[str]:
     notices = []
     db = supabase()
-    for role in load_roles():
+    for role in await off(load_roles):
         rule = role_rule(role.get('rule'))
         if rule.get('type') != 'game_played' or rule.get('game') != game_id or plays < int(rule.get('min') or 1): continue
         role_id = str(role.get('discord_role_id') or '')
@@ -1760,15 +1814,15 @@ async def grant_game_roles(discord_id: str, game_id: str, plays: int) -> list[st
         if note:
             notices.append('Role grant pending: '+note)
         else:
-            if db is not None: db.table('user_roles').upsert({'discord_id':discord_id,'role_id':str(role['id']),'granted':True},on_conflict='discord_id,role_id').execute()
+            if db is not None: await off(lambda: db.table('user_roles').upsert({'discord_id':discord_id,'role_id':str(role['id']),'granted':True},on_conflict='discord_id,role_id').execute())
             notices.append(str(role.get('name') or 'Game role')+' role unlocked.')
     return notices
 
 async def check_recorded_game_roles(discord_id: str, game_id: str) -> None:
     # A failed Discord request must not roll back an already completed game.
     try:
-        if any(role_rule(r.get('rule')).get('type') == 'game_played' and role_rule(r.get('rule')).get('game') == game_id for r in load_roles()):
-            await grant_game_roles(discord_id, game_id, game_play_count(discord_id, game_id))
+        if any(role_rule(r.get('rule')).get('type') == 'game_played' and role_rule(r.get('rule')).get('game') == game_id for r in await off(load_roles)):
+            await grant_game_roles(discord_id, game_id, await off(game_play_count, discord_id, game_id))
     except Exception as exc:
         print(f"Game role check pending for {game_id}: {type(exc).__name__}")
 
@@ -1854,33 +1908,32 @@ async def http_roles_list(_: web.Request) -> web.Response:
     return web.json_response({"roles": roles})
 
 
+def access_rows(discord_id: str, staff: bool) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """The member's profile and latest ledger lines. The name is saved by the bot at /verify;
+    the browser's copy is not signed."""
+    client = supabase()
+    if client is None:
+        row = MEM.profile(discord_id, "collector")
+        row["is_admin"] = staff
+        return row, []
+    client.table("profiles").upsert({"discord_id": discord_id, "is_admin": staff}, on_conflict="discord_id").execute()
+    found = client.table("profiles").select("username,avatar_url,wallet_evm,wallet_sol,country,points,weekly_points,banned_until").eq("discord_id", discord_id).limit(1).execute()
+    led = client.table("point_ledger").select("id,delta,reason,created_at").eq("discord_id", discord_id).order("created_at", desc=True).limit(12).execute()
+    return (found.data or [{}])[0], led.data or []
+
+
 async def http_access(request: web.Request) -> web.Response:
     try:
         body = await request.json()
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     staff = await member_is_staff(discord_id)
     if staff:
         await release_automatic_pause(discord_id)
-    username = ""   # the bot saves the name at /verify; the browser's copy is not signed
-    client = supabase()
-    row: dict[str, Any] = {}
-    ledger: list[dict[str, Any]] = []
-    if client is None:
-        row = MEM.profile(discord_id, username or "collector")
-        row["is_admin"] = staff
-    else:
-        seed = {"discord_id": discord_id, "is_admin": staff}
-        if username:
-            seed["username"] = username
-        client.table("profiles").upsert(seed, on_conflict="discord_id").execute()
-        found = client.table("profiles").select("username,avatar_url,wallet_evm,wallet_sol,country,points,weekly_points,banned_until").eq("discord_id", discord_id).limit(1).execute()
-        row = (found.data or [{}])[0]
-        led = client.table("point_ledger").select("id,delta,reason,created_at").eq("discord_id", discord_id).order("created_at", desc=True).limit(12).execute()
-        ledger = led.data or []
+    row, ledger = await off(access_rows, discord_id, staff)
     evm = str(row.get("wallet_evm") or "")
     sol = str(row.get("wallet_sol") or "")
     country = str(row.get("country") or "")
@@ -1924,22 +1977,26 @@ async def http_roles_save(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can save roles."}, status=403)
     row = clean_role(body)
     if row is None:
         return web.json_response({"ok": False, "error": "Check the chain, the collection address, and the amounts."}, status=400)
+    await off(save_role, row)
+    return web.json_response({"ok": True})
+
+
+def save_role(row: dict[str, Any]) -> None:
     client = supabase()
     if client is None:
         defs = [item for item in MEM.data.get("role_defs", []) if item.get("id") != row["id"]]
         defs.append(row)
         MEM.data["role_defs"] = defs
         MEM.save()
-        return web.json_response({"ok": True})
+        return
     client.table("roles").upsert(row, on_conflict="id").execute()
-    return web.json_response({"ok": True})
 
 
 async def http_roles_delete(request: web.Request) -> web.Response:
@@ -1949,18 +2006,21 @@ async def http_roles_delete(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can remove roles."}, status=403)
-    role_id = str(body.get("role_id") or "")
+    await off(delete_role, str(body.get("role_id") or ""))
+    return web.json_response({"ok": True})
+
+
+def delete_role(role_id: str) -> None:
     client = supabase()
     if client is None:
         MEM.data["role_defs"] = [item for item in MEM.data.get("role_defs", []) if item.get("id") != role_id]
         MEM.save()
-        return web.json_response({"ok": True})
+        return
     client.table("roles").delete().eq("id", role_id).execute()
-    return web.json_response({"ok": True})
 
 
 def as_int(value: Any) -> int:
@@ -2296,7 +2356,7 @@ async def shared_read(key: str, ttl: float, compute) -> Any:
         hit = _shared_reads.get(key)
         if hit and time.time() - hit[0] < ttl:
             return hit[1]
-        value = await asyncio.to_thread(compute)
+        value = await off(compute)
         _shared_reads[key] = (time.time(), value)
         return value
 
@@ -2327,7 +2387,7 @@ async def http_leaderboard(_: web.Request) -> web.Response:
 
 async def http_leaderboard_roll(_: web.Request) -> web.Response:
     try:
-        return web.json_response(roll_weekly())
+        return web.json_response(await off(roll_weekly))
     except Exception as exc:
         print(f"weekly reset: {exc}")
         return web.json_response({"ok": False, "error": "The weekly board could not be reset."}, status=500)
@@ -2339,19 +2399,23 @@ async def http_avatar(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     picture = str(body.get("avatar_url") or "").strip()
     if picture and (not picture.startswith("https://") or len(picture) > 500):
         return web.json_response({"ok": False, "error": "Use an https image URL."}, status=400)
+    await off(save_avatar, discord_id, picture)
+    return web.json_response({"ok": True})
+
+
+def save_avatar(discord_id: str, picture: str) -> None:
     client = supabase()
     if client is None:
         saved = MEM.profile(discord_id, "collector")
         saved["avatar_url"] = picture
         MEM.save()
-        return web.json_response({"ok": True})
+        return
     client.table("profiles").update({"avatar_url": picture or None}).eq("discord_id", discord_id).execute()
-    return web.json_response({"ok": True})
 
 
 async def erc721_balance(session: aiohttp.ClientSession, chain: str, contract: str, owner: str) -> int:
@@ -2472,6 +2536,14 @@ def already_paid(discord_id: str, reason: str) -> bool:
     return bool(rows)
 
 
+def pay_role_once(discord_id: str, pay: int, reason: str) -> int:
+    """Pay a role's points unless this member was paid for it before. Returns what was paid."""
+    if already_paid(discord_id, reason):
+        return 0
+    award(discord_id, pay, reason, "earn")
+    return pay
+
+
 async def discord_member_role_ids(discord_id: str) -> set[str]:
     if not GUILD_ID or not TOKEN or not str(discord_id).isdigit():
         return set()
@@ -2488,7 +2560,7 @@ async def discord_member_role_ids(discord_id: str) -> set[str]:
     return {str(role) for role in roles} if isinstance(roles, list) else set()
 
 
-async def held_site_roles(discord_id: str) -> list[str]:
+def saved_role_grants(discord_id: str) -> tuple[set[str], list[dict[str, Any]]]:
     client = supabase()
     granted: set[str] = set()
     catalog: list[dict[str, Any]] = []
@@ -2499,6 +2571,24 @@ async def held_site_roles(discord_id: str) -> list[str]:
             catalog = client.table("roles").select("id,discord_role_id").execute().data or []
         except Exception as exc:
             print(f"roles read: {exc}")
+    return granted, catalog
+
+
+def save_role_grants(discord_id: str, role_ids: list[str]) -> None:
+    client = supabase()
+    if client is None or not role_ids:
+        return
+    try:
+        client.table("user_roles").upsert(
+            [{"discord_id": discord_id, "role_id": role_id, "granted": True} for role_id in role_ids],
+            on_conflict="discord_id,role_id",
+        ).execute()
+    except Exception as exc:
+        print(f"roles sync: {exc}")
+
+
+async def held_site_roles(discord_id: str) -> list[str]:
+    granted, catalog = await off(saved_role_grants, discord_id)
     try:
         discord_roles = await discord_member_role_ids(discord_id)
     except Exception as exc:
@@ -2511,14 +2601,8 @@ async def held_site_roles(discord_id: str) -> list[str]:
         if role_id and discord_role and discord_role in discord_roles and role_id not in granted:
             granted.add(role_id)
             extra.append(role_id)
-    if client is not None and extra:
-        try:
-            client.table("user_roles").upsert(
-                [{"discord_id": discord_id, "role_id": role_id, "granted": True} for role_id in extra],
-                on_conflict="discord_id,role_id",
-            ).execute()
-        except Exception as exc:
-            print(f"roles sync: {exc}")
+    if extra:
+        await off(save_role_grants, discord_id, extra)
     return sorted(granted)
 
 
@@ -2611,13 +2695,14 @@ async def edit_verify_reply(discord_id: str, role_ids: list[str], blocked: list[
     return "I could not update the /verify message. Run /verify again, then check roles."
 
 
+@one_per_member("wallets")
 async def http_roles_check(request: web.Request) -> web.Response:
     try:
         body = await request.json()
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     evm = str(body.get("wallet_evm") or "").strip()
     sol = str(body.get("wallet_sol") or "").strip()
@@ -2631,7 +2716,7 @@ async def http_roles_check(request: web.Request) -> web.Response:
         evm = ""
     if not sol_ok:
         sol = ""
-    existing = profile_row(discord_id)
+    existing = await off(profile_row, discord_id)
     proofs, warning, problem = await settle_wallets(discord_id, body, evm, sol, existing)
     if problem:
         return web.json_response({"ok": False, "error": problem}, status=400)
@@ -2643,16 +2728,19 @@ async def http_roles_check(request: web.Request) -> web.Response:
     unsigned = "Connect this wallet again and sign the message to prove it is yours."
     if country:
         profile["country"] = country
-    if client is None:
-        saved = MEM.profile(discord_id)
-        saved.update(profile)
-        points = int(saved.get("points") or 0)
-    else:
+
+    def save_profile() -> int:
+        if client is None:
+            saved = MEM.profile(discord_id)
+            saved.update(profile)
+            return int(saved.get("points") or 0)
         client.table("profiles").upsert(profile, on_conflict="discord_id").execute()
-        points = int((profile_row(discord_id).get("points") or 0))
+        return int((profile_row(discord_id).get("points") or 0))
+
+    points = await off(save_profile)
     staff = await member_is_staff(discord_id)
     if client is not None:
-        client.table("profiles").update({"is_admin": staff}).eq("discord_id", discord_id).execute()
+        await off(lambda: client.table("profiles").update({"is_admin": staff}).eq("discord_id", discord_id).execute())
     hits = []
     awarded = []
     added_names: list[str] = []
@@ -2663,7 +2751,7 @@ async def http_roles_check(request: web.Request) -> web.Response:
     except Exception as exc:
         print(f"discord roles: {exc}")
         held_discord = set()
-    for role in load_roles():
+    for role in await off(load_roles):
         rule = role_rule(role.get("rule"))
         kind = str(rule.get("type") or "manual")
         granted = False
@@ -2673,7 +2761,7 @@ async def http_roles_check(request: web.Request) -> web.Response:
             if kind == "manual":
                 continue
             if kind == "game_played":
-                count = game_play_count(discord_id, str(rule.get("game") or ""))
+                count = await off(game_play_count, discord_id, str(rule.get("game") or ""))
                 need = int(rule.get("min") or 1)
                 granted = count >= need
                 why = f"{count} recorded plays; needs {need}."
@@ -2731,18 +2819,20 @@ async def http_roles_check(request: web.Request) -> web.Response:
         role_id = str(role.get("id"))
         reason = f"Role {role_id}"
         given = 0
-        if granted and pay > 0 and not already_paid(discord_id, reason):
+        if granted and pay > 0:
             try:
-                award(discord_id, pay, reason, "earn")
-                given = pay
-                awarded.append({"reason": str(role.get("name") or role_id), "points": pay})
+                given = await off(pay_role_once, discord_id, pay, reason)
+                if given:
+                    awarded.append({"reason": str(role.get("name") or role_id), "points": pay})
             except Exception:
                 why = f"{why} Points could not be added."
         if client is not None:
-            client.table("user_roles").upsert(
-                {"discord_id": discord_id, "role_id": role_id, "granted": granted},
-                on_conflict="discord_id,role_id",
-            ).execute()
+            await off(
+                lambda: client.table("user_roles").upsert(
+                    {"discord_id": discord_id, "role_id": role_id, "granted": granted},
+                    on_conflict="discord_id,role_id",
+                ).execute()
+            )
         label = str(role.get("name") or role_id)
         discord_role = str(role.get("discord_role_id") or "")
         note = await set_discord_role(discord_id, discord_role, granted, held_discord)
@@ -2780,7 +2870,7 @@ async def http_raffle_open(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can open a raffle."}, status=403)
@@ -3036,18 +3126,18 @@ async def http_raffles_save(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can open a raffle."}, status=403)
     try:
-        _insert_shared_raffle(body)
+        await off(_insert_shared_raffle, body)
     except ValueError as exc:
         return web.json_response({"ok": False, "error": str(exc)}, status=400)
     except Exception as exc:
         print(f"raffle save: {exc}")
         return web.json_response({"ok": False, "error": "The raffle could not be saved for everyone."}, status=500)
-    return web.json_response({"ok": True, "raffles": fresh_raffles()})
+    return web.json_response({"ok": True, "raffles": await off(fresh_raffles)})
 
 
 def drop_open_tickets(discord_id: str) -> int:
@@ -3091,6 +3181,69 @@ def prepare_ip_log() -> None:
     sweep_banned_tickets()
 
 
+RAFFLE_TICKET_POINTS = 100
+
+
+async def buy_raffle_tickets(discord_id: str, raffle_id: str, count: int) -> tuple[str, int, int, int]:
+    """Sell raffle tickets. The website and Discord's /raffle buy both come through here, so price,
+    closing time, ticket limit and required roles are the same in both.
+
+    Returns (error, HTTP status, balance, first ticket number)."""
+    client = supabase()
+
+    def raffle_and_pause() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+        found = client.table("raffles").select("id,title,role_id,ends_at,status").eq("id", raffle_id).limit(1).execute().data or []
+        paused = client.table("profiles").select("banned_until").eq("discord_id", discord_id).limit(1).execute().data or []
+        return found, paused
+
+    def is_open(found: list[dict[str, Any]]) -> bool:
+        return bool(found) and found[0].get("status") == "open" and _epoch_ms(found[0].get("ends_at")) > int(time.time() * 1000)
+
+    found, paused = await off(raffle_and_pause)
+    if not is_open(found):
+        return "That raffle is closed.", 400, 0, 0
+    if paused and stamp_of(paused[0].get("banned_until")) > time.time():
+        return "Paused accounts cannot buy tickets.", 403, 0, 0
+    cap, roles = _unpack_gate(found[0].get("role_id"))
+    if roles:
+        held = set(await held_site_roles(discord_id))
+        if any(role not in held for role in roles):
+            return "That raffle needs a role this account does not have.", 403, 0, 0
+    cost = count * RAFFLE_TICKET_POINTS
+    title = found[0].get("title")
+
+    def buy() -> tuple[str, int, int, int]:
+        # Staff may have drawn or removed it while this sale waited its turn.
+        if not is_open(raffle_and_pause()[0]):
+            return "That raffle is closed.", 400, 0, 0
+        mine = client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).eq("discord_id", discord_id).execute().data or []
+        room = cap - len(mine)
+        if count < 1 or count > room:
+            return (f"{cap} tickets is the limit on this raffle." if room < 1 else f"You can lock {room} more."), 400, 0, 0
+        existing = client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).execute().data or []
+        start = max([int(row.get("ticket") or 0) for row in existing], default=0) + 1
+        try:
+            points = award(discord_id, -cost, f"Raffle ticket · {title}", "spend")
+        except Exception:
+            return f"{RAFFLE_TICKET_POINTS} points buys one ticket.", 400, 0, 0
+        try:
+            client.table("raffle_tickets").insert([{"raffle_id": raffle_id, "ticket": start + i, "discord_id": discord_id} for i in range(count)]).execute()
+        except Exception as exc:
+            print(f"raffle tickets {raffle_id} for {discord_id}: {exc}")
+            # A lost reply can hide a saved sale: give the points back only if no tickets were saved.
+            now_mine = client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).eq("discord_id", discord_id).execute().data or []
+            if len(now_mine) <= len(mine):
+                award(discord_id, cost, f"Raffle refund · {title}", "refund")
+                return "The tickets could not be saved. Your points were returned.", 500, 0, 0
+        return "", 200, points, start
+
+    # One sale at a time per raffle: the ticket cap and the next ticket number are read, then written.
+    async with raffle_locks.hold(raffle_id):
+        sold = await off(buy)
+    _shared_reads.pop("raffles", None)
+    return sold
+
+
 async def http_raffles_buy(request: web.Request) -> web.Response:
     try:
         body = await request.json()
@@ -3098,39 +3251,18 @@ async def http_raffles_buy(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
     raffle_id = str(body.get("raffle_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     try:
         count = int(body.get("count") or 0)
     except (TypeError, ValueError):
         count = 0
-    client = supabase()
-    if client is None:
+    if supabase() is None:
         return web.json_response({"ok": False, "error": "Raffles are not shared yet."}, status=400)
-    found = client.table("raffles").select("id,title,role_id,ends_at,status").eq("id", raffle_id).limit(1).execute().data or []
-    if not found or found[0].get("status") != "open" or _epoch_ms(found[0].get("ends_at")) <= int(time.time() * 1000):
-        return web.json_response({"ok": False, "error": "That raffle is closed."}, status=400)
-    paused = client.table("profiles").select("banned_until").eq("discord_id", discord_id).limit(1).execute().data or []
-    if paused and stamp_of(paused[0].get("banned_until")) > time.time():
-        return web.json_response({"ok": False, "error": "Paused accounts cannot buy tickets."}, status=403)
-    cap, roles = _unpack_gate(found[0].get("role_id"))
-    if roles:
-        held = set(await held_site_roles(discord_id))
-        missing = [role for role in roles if role not in held]
-        if missing:
-            return web.json_response({"ok": False, "error": "That raffle needs a role this account does not have."}, status=403)
-    mine = client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).eq("discord_id", discord_id).execute().data or []
-    room = cap - len(mine)
-    if count < 1 or count > room:
-        return web.json_response({"ok": False, "error": f"{cap} tickets is the limit on this raffle." if room < 1 else f"You can lock {room} more."}, status=400)
-    try:
-        points = award(discord_id, -(count * 100), f"Raffle ticket · {found[0].get('title')}", "spend")
-    except Exception:
-        return web.json_response({"ok": False, "error": "100 points buys one ticket."}, status=400)
-    existing = client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).execute().data or []
-    start = max([int(row.get("ticket") or 0) for row in existing], default=0) + 1
-    client.table("raffle_tickets").insert([{"raffle_id": raffle_id, "ticket": start + i, "discord_id": discord_id} for i in range(count)]).execute()
-    return web.json_response({"ok": True, "points": points, "raffles": fresh_raffles()})
+    problem, status, points, _first = await buy_raffle_tickets(discord_id, raffle_id, count)
+    if problem:
+        return web.json_response({"ok": False, "error": problem}, status=status)
+    return web.json_response({"ok": True, "points": points, "raffles": await off(fresh_raffles)})
 
 
 async def http_raffles_draw(request: web.Request) -> web.Response:
@@ -3140,7 +3272,7 @@ async def http_raffles_draw(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
     raffle_id = str(body.get("raffle_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can draw a raffle."}, status=403)
@@ -3149,7 +3281,8 @@ async def http_raffles_draw(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "Supabase is not configured."}, status=400)
     again = body.get("again") is True
     try:
-        result = settle_raffle(client, raffle_id, again=again)
+        async with raffle_locks.hold(raffle_id):
+            result = await off(settle_raffle, client, raffle_id, again=again)
     except Exception as exc:
         print(f"raffle draw: {exc}")
         return web.json_response({"ok": False, "error": "The draw did not finish."}, status=500)
@@ -3165,7 +3298,7 @@ async def http_raffles_draw(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": notes["paused"]}, status=400)
     if result == "missing":
         return web.json_response({"ok": False, "error": notes["missing"]}, status=404)
-    return web.json_response({"ok": True, "note": notes.get(result, "Drawn."), "raffles": fresh_raffles()})
+    return web.json_response({"ok": True, "note": notes.get(result, "Drawn."), "raffles": await off(fresh_raffles)})
 
 
 async def http_raffles_remove(request: web.Request) -> web.Response:
@@ -3175,16 +3308,23 @@ async def http_raffles_remove(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
     raffle_id = str(body.get("raffle_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can remove a raffle."}, status=403)
     client = supabase()
     if client is None:
         return web.json_response({"ok": False, "error": "Supabase is not configured."}, status=400)
+    async with raffle_locks.hold(raffle_id):
+        removed = await off(remove_raffle, client, raffle_id)
+    return web.json_response({"ok": True, "note": "Removed.", "raffles": await off(fresh_raffles)} if removed else {"ok": True, "raffles": await off(fresh_raffles)})
+
+
+def remove_raffle(client: Any, raffle_id: str) -> bool:
+    """Delete a raffle, refunding every ticket of one that is still open. False if it was gone."""
     found = client.table("raffles").select("id,title,status").eq("id", raffle_id).limit(1).execute().data or []
     if not found:
-        return web.json_response({"ok": True, "raffles": fresh_raffles()})
+        return False
     if found[0].get("status") == "open":
         tickets = client.table("raffle_tickets").select("discord_id").eq("raffle_id", raffle_id).execute().data or []
         counts: dict[str, int] = {}
@@ -3194,11 +3334,11 @@ async def http_raffles_remove(request: web.Request) -> web.Response:
                 counts[who] = counts.get(who, 0) + 1
         for who, count in counts.items():
             try:
-                award(who, count * 100, f"Raffle refund · {found[0].get('title')}", "refund")
+                award(who, count * RAFFLE_TICKET_POINTS, f"Raffle refund · {found[0].get('title')}", "refund")
             except Exception as exc:
                 print(f"raffle refund: {exc}")
     client.table("raffles").delete().eq("id", raffle_id).execute()
-    return web.json_response({"ok": True, "note": "Removed.", "raffles": fresh_raffles()})
+    return True
 
 
 _board_message_id: int | None = None
@@ -3220,7 +3360,7 @@ async def publish_board(bot: discord.Client) -> None:
     if channel is None:
         print("leaderboard: LEADERBOARD_CHANNEL_ID is missing, or the bot cannot see that channel")
         return
-    rows = board_rows()[:10]
+    rows = (await shared_read("board", 5, board_rows))[:10]
     lines = [f"**{i}.** {str(row['username']).replace('`', '')} — {int(row['weekly_points'])}" for i, row in enumerate(rows, 1)]
     embed = discord.Embed(title="Weekly board", description="\n".join(lines) or "No registered collectors yet.", color=0xD6FF00)
     embed.set_footer(text=f"{week_key()} · Top 10 · updates every 10 minutes")
@@ -3302,6 +3442,10 @@ _runs: dict[str, dict[str, Any]] = {}
 # A run never stops earning while the game is open, so without this an idle or scripted run banks
 # RUN_RATES x 24 hours a day. Counted from the ledger, so a restart does not reset it.
 DAILY_GAME_CAP = int(os.environ.get("DAILY_GAME_POINTS_CAP", "") or 20_000)
+# Whether the top three of each game's daily board are paid points. Off unless set: scores come from
+# the player's browser and cannot be proven (a Dump Guys win least of all), so a scripted member
+# could collect the prizes without playing. The boards themselves are shown either way.
+DAILY_GAME_PRIZES = os.environ.get("DAILY_GAME_PRIZES", "").strip().lower() in {"1", "true", "yes"}
 _day_earns: dict[str, list[tuple[float, int]]] = {}
 # Casino tables (Blackjack, Roulette, Slots, Tic-Tac-Toe) share the same daily limit, counted as
 # net winnings: everything paid back minus everything bet. Winning back your own bet is not a gain.
@@ -3576,13 +3720,14 @@ def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> st
     return None
 
 
+@one_per_member("points")
 async def http_points(request: web.Request) -> web.Response:
     try:
         body = await request.json()
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     kind = str(body.get("kind") or "")
     if kind not in {"earn", "spend", "refund"}:
@@ -3598,19 +3743,40 @@ async def http_points(request: web.Request) -> web.Response:
     if kind != "spend" and delta < 0:
         return web.json_response({"ok": False, "error": "Bad amount."}, status=400)
     reason = " ".join(str(body.get("reason") or "Table").split())[:80] or "Table"
+    # http_points runs one request per member at a time (@one_per_member), so this member's
+    # allowance cannot change between the check and the payment.
+    refused, balance = await off(settle_client_points, discord_id, kind, delta, reason)
+    if refused:
+        return web.json_response({"ok": False, "error": refused}, status=400)
+    if kind in {"earn","spend"}:
+        for game_id, needle in GAME_ROLE_REASONS.items():
+            expected = "spend" if game_id in {"slots","roulette"} else "earn"
+            if kind == expected and needle.lower() in reason.lower():
+                await check_recorded_game_roles(discord_id, game_id)
+                break
+    weekly = int((await off(profile_row, discord_id)).get("weekly_points") or 0)
+    return web.json_response({"ok": True, "points": balance, "weekly_points": weekly})
+
+
+def settle_client_points(discord_id: str, kind: str, delta: int, reason: str) -> tuple[str | None, int]:
+    """Check a browser point claim against the game's allowance, then pay it.
+
+    Returns (error, balance). A refused payment gives the allowance back. Runs in a database
+    thread; only this member's entries in the allowance tables are read or written."""
+    paid_prefix = f"{discord_id}|"
     saved = {
         "earns": list(_client_earns.get(discord_id, [])),
         "slots": list(_slot_spends.get(discord_id, [])),
         "ttt": list(_ttt_spends.get(discord_id, [])),
         "refill": _refill_at.get(discord_id),
         "stakes": {f"{discord_id}|{name}": list(_run_stakes.get(f"{discord_id}|{name}", [])) for name in _STAKE_GAMES},
-        "paid": dict(_run_paid),
+        "paid": {key: value for key, value in list(_run_paid.items()) if key.startswith(paid_prefix)},
         "exact": {f"{discord_id}|{name}": _exact_earn_at.get(f"{discord_id}|{name}") for name in _EXACT_EARNS},
     }
     run_game = (_stake_reason(reason) or (reason, False))[0] if kind == "earn" else ""
     refused = client_point_gate(discord_id, kind, delta, reason)
     if refused:
-        return web.json_response({"ok": False, "error": refused}, status=400)
+        return refused, 0
     try:
         balance = award(discord_id, delta, reason, kind)
     except Exception:
@@ -3622,36 +3788,31 @@ async def http_points(request: web.Request) -> web.Response:
         else:
             _refill_at[discord_id] = saved["refill"]
         _run_stakes.update(saved["stakes"])
-        _run_paid.clear()
+        for key in [key for key in list(_run_paid) if key.startswith(paid_prefix)]:
+            _run_paid.pop(key, None)
         _run_paid.update(saved["paid"])
         for key, stamp in saved["exact"].items():
             if stamp is None:
                 _exact_earn_at.pop(key, None)
             else:
                 _exact_earn_at[key] = stamp
-        return web.json_response({"ok": False, "error": "Not enough points."}, status=400)
+        return "Not enough points.", 0
     if run_game in RUN_RATES:
         _problem, run = run_budget_problem(discord_id, run_game, 0, time.time())
         if run is not None:
             run["paid"] += delta
         _day_earns.setdefault(discord_id, []).append((time.time(), delta))
-    if kind in {"earn","spend"}:
-        for game_id, needle in GAME_ROLE_REASONS.items():
-            expected = "spend" if game_id in {"slots","roulette"} else "earn"
-            if kind == expected and needle.lower() in reason.lower():
-                await check_recorded_game_roles(discord_id, game_id)
-                break
-    weekly = int(profile_row(discord_id).get("weekly_points") or 0)
-    return web.json_response({"ok": True, "points": balance, "weekly_points": weekly})
+    return None, balance
 
 
+@one_per_member("points")
 async def http_run_start(request: web.Request) -> web.Response:
     try:
         body = await request.json()
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     game = str(body.get("game") or "")
     if game not in RUN_RATES:
@@ -3702,9 +3863,9 @@ async def http_handoff_take(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     row = handoff_take(str((body or {}).get("code") or "")) if isinstance(body, dict) else None
-    if row is None or not signature_ok(row["d"], row["t"], row["s"]):
+    if row is None or not await off(signature_ok, row["d"], row["t"], row["s"]):
         return web.json_response({"ok": False, "error": "That link was already used or has expired. Open the wallet again from the site."}, status=410)
-    name = clean_name(str(profile_row(row["d"]).get("username") or "")) or "collector"
+    name = clean_name(str((await off(profile_row, row["d"])).get("username") or "")) or "collector"
     return web.json_response({"ok": True, "d": row["d"], "t": row["t"], "s": row["s"], "u": name})
 
 
@@ -3753,7 +3914,7 @@ async def _dg_signed(request: web.Request):
     if not isinstance(body, dict):
         return None, web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return None, web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     return body, None
 
@@ -3772,7 +3933,7 @@ async def http_dg_rooms_set(request: web.Request) -> web.Response:
         players = int(body.get("players") or 1)
     except (TypeError, ValueError):
         players = 1
-    done = dg_room_set(str(body.get("discord_id")), str(body.get("code") or ""), players, await asyncio.to_thread(known_name, str(body.get("discord_id"))), body.get("open") is True)
+    done = dg_room_set(str(body.get("discord_id")), str(body.get("code") or ""), players, await off(known_name, str(body.get("discord_id"))), body.get("open") is True)
     if not done:
         return web.json_response({"ok": False, "error": "That room code is not valid."}, status=400)
     return web.json_response({"ok": True})
@@ -3784,7 +3945,7 @@ async def http_points_adjust(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can adjust points."}, status=403)
@@ -3798,13 +3959,21 @@ async def http_points_adjust(request: web.Request) -> web.Response:
     if delta == 0 or abs(delta) > 100000:
         return web.json_response({"ok": False, "error": "Bad amount."}, status=400)
     reason = " ".join(str(body.get("reason") or "Staff adjustment").split())[:80] or "Staff adjustment"
-    if delta < 0 and int(profile_row(target).get("points") or 0) + delta < 0:
-        return web.json_response({"ok": False, "error": "That would take the balance below zero."}, status=400)
-    try:
-        balance = award(target, delta, reason, "admin")
-    except Exception:
-        return web.json_response({"ok": False, "error": "That account could not be updated."}, status=400)
-    weekly = int(profile_row(target).get("weekly_points") or 0)
+
+    def adjust() -> tuple[str, int, int]:
+        if delta < 0 and int(profile_row(target).get("points") or 0) + delta < 0:
+            return "That would take the balance below zero.", 0, 0
+        try:
+            balance = award(target, delta, reason, "admin")
+        except Exception:
+            return "That account could not be updated.", 0, 0
+        return "", balance, int(profile_row(target).get("weekly_points") or 0)
+
+    # The balance is read, then changed: the member's own point claims wait meanwhile.
+    async with member_locks.hold(f"points:{target}"):
+        problem, balance, weekly = await off(adjust)
+    if problem:
+        return web.json_response({"ok": False, "error": problem}, status=400)
     return web.json_response({"ok": True, "points": balance, "weekly_points": weekly, "discord_id": target})
 
 
@@ -3813,7 +3982,7 @@ async def room_loop() -> None:
         return
     while True:
         try:
-            rooms.tick()
+            await at_tables(rooms.tick)   # a payout waits for the database, so never on the loop
         except Exception as exc:
             print(f"rooms: {exc}")
         await asyncio.sleep(0.25)
@@ -3825,7 +3994,7 @@ async def http_room(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     game = str(body.get("game") or "")
     action = str(body.get("action") or "state")
@@ -3833,8 +4002,14 @@ async def http_room(request: web.Request) -> web.Response:
         return web.json_response({"ok": False, "error": "Tables run on the website."}, status=404)
     if rooms.SETTLE is None:
         rooms.configure(award, poker_hand_reward, casino_award, blackjack_hand_reward, games_limit_left)
+    stakes_points = action in NEW_STAKES.get(game, ()) and body.get("table") not in FREE_TABLES \
+        and not (action == "open" and body.get("mode") == "chips")
+    refused = tables_closed() if stakes_points else ""
     try:
-        view = rooms.act(game, discord_id, await asyncio.to_thread(known_name, discord_id), action, body)
+        name = await off(known_name, discord_id)
+        view = await at_tables(rooms.act, game, discord_id, name, "state" if refused else action, body)
+        if refused:
+            view = {**view, "ok": False, "error": refused}
     except Exception as exc:
         print(f"rooms: {exc}")
         return web.json_response({"ok": False, "error": "The table stalled."}, status=500)
@@ -3952,15 +4127,16 @@ def draw_record(pending: PendingAudience, status: str) -> dict[str, Any]:
 
 
 def store_audience_draw(row: dict[str, Any]) -> None:
-    rows = MEM.data.setdefault("audience_draws", [])
-    for index, existing in enumerate(rows):
-        if existing.get("id") == row["id"]:
-            rows[index] = {**existing, **row}
-            break
-    else:
-        rows.insert(0, row)
-    del rows[200:]
-    MEM.save()
+    with MEM.lock:
+        rows = MEM.data.setdefault("audience_draws", [])
+        for index, existing in enumerate(rows):
+            if existing.get("id") == row["id"]:
+                rows[index] = {**existing, **row}
+                break
+        else:
+            rows.insert(0, row)
+        del rows[200:]
+        MEM.save()
     sb_client = supabase()
     if sb_client is None:
         return
@@ -3968,6 +4144,10 @@ def store_audience_draw(row: dict[str, Any]) -> None:
         sb_client.table("audience_draws").upsert(row, on_conflict="id").execute()
     except Exception as exc:
         print(f"audience draw store failed: {exc}")
+
+
+async def keep_audience_draw(row: dict[str, Any]) -> None:
+    await off(store_audience_draw, row)
 
 
 def load_audience_draws() -> list[dict[str, Any]]:
@@ -4116,7 +4296,7 @@ async def expire_audience_draw(user_id: int, token: int) -> None:
     if pending is None or pending.token != token or pending.submitted:
         return
     PENDING_DRAWS.pop(user_id, None)
-    store_audience_draw(draw_record(pending, "timeout"))
+    await keep_audience_draw(draw_record(pending, "timeout"))
     channel = await audience_admin_channel()
     if channel is None:
         return
@@ -4159,14 +4339,14 @@ async def run_audience_draw(interaction: discord.Interaction, stage: discord.Sta
         token=DRAW_TOKEN,
     )
     PENDING_DRAWS[winner.id] = pending
-    store_audience_draw(draw_record(pending, "pending"))
+    await keep_audience_draw(draw_record(pending, "pending"))
     schedule_audience_expiry(winner.id, pending.token, minutes * 60)
     guild_name = interaction.guild.name if interaction.guild else "the server"
     try:
         await winner.send(audience_dm(stage.name, guild_name))
     except discord.Forbidden:
         PENDING_DRAWS.pop(winner.id, None)
-        store_audience_draw(draw_record(pending, "dm_closed"))
+        await keep_audience_draw(draw_record(pending, "dm_closed"))
         await interaction.followup.send(
             f"Drew {winner.mention} (`{winner.id}`) from **{stage.name}**, but their DMs are closed.\n"
             "Ask them to allow DMs from server members, then draw again."
@@ -4189,7 +4369,7 @@ async def audience_on_dm(message: discord.Message) -> None:
         return
     if time.time() > pending.expires_at:
         PENDING_DRAWS.pop(message.author.id, None)
-        store_audience_draw(draw_record(pending, "timeout"))
+        await keep_audience_draw(draw_record(pending, "timeout"))
         await message.channel.send("That draw has expired. Ask a moderator to draw again.")
         return
     if not message.content.strip():
@@ -4212,11 +4392,11 @@ async def audience_on_dm(message: discord.Message) -> None:
         if pending.evm:
             got.append(f"EVM `{pending.evm}`")
         saved = f" Saved so far: {', '.join(got)}." if got else ""
-        store_audience_draw(draw_record(pending, "pending"))
+        await keep_audience_draw(draw_record(pending, "pending"))
         await message.channel.send("I still need " + " and ".join(missing) + "." + saved + "\nReply with the missing address.")
         return
     already = pending.submitted
-    store_audience_draw(draw_record(pending, "submitted"))
+    await keep_audience_draw(draw_record(pending, "submitted"))
     posted = await post_audience_wallets(message.author, pending)
     if not posted:
         await message.channel.send(
@@ -4239,7 +4419,7 @@ async def audience_on_dm(message: discord.Message) -> None:
 async def resume_audience_draws() -> None:
     global DRAW_TOKEN
     now = time.time()
-    for row in load_audience_draws():
+    for row in await off(load_audience_draws):
         if str(row.get("status") or "") != "pending":
             continue
         winner = str(row.get("winner_id") or "")
@@ -4262,7 +4442,7 @@ async def resume_audience_draws() -> None:
         pending.solana = str(row.get("solana") or "")
         pending.evm = str(row.get("evm") or "")
         if expires and expires <= now:
-            store_audience_draw(draw_record(pending, "timeout"))
+            await keep_audience_draw(draw_record(pending, "timeout"))
             continue
         PENDING_DRAWS[pending.user_id] = pending
         schedule_audience_expiry(pending.user_id, pending.token, (expires - now) if expires else wallet_minutes() * 60)
@@ -4503,11 +4683,11 @@ async def http_analytics(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can read analytics."}, status=403)
-    return web.json_response(analytics_report(str(body.get("range") or "7d")))
+    return web.json_response(await off(analytics_report, str(body.get("range") or "7d")))
 
 
 async def http_weekly_winners(request: web.Request) -> web.Response:
@@ -4516,12 +4696,12 @@ async def http_weekly_winners(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can read weekly winners."}, status=403)
     try:
-        return web.json_response({"ok": True, "weeks": weekly_winner_rows()})
+        return web.json_response({"ok": True, "weeks": await off(weekly_winner_rows)})
     except Exception as exc:
         print(f"week winners: {exc}")
         return web.json_response({"ok": False, "error": "Weekly winners could not be read."}, status=500)
@@ -4549,11 +4729,11 @@ async def http_audience_draws(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can read audience draws."}, status=403)
-    return web.json_response({"ok": True, "draws": [public_audience_draw(row) for row in load_audience_draws()]})
+    return web.json_response({"ok": True, "draws": [public_audience_draw(row) for row in await off(load_audience_draws)]})
 
 
 def _member_query(value: str) -> str:
@@ -4722,7 +4902,7 @@ async def http_members(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can read the member list."}, status=403)
@@ -4738,7 +4918,7 @@ async def http_members(request: web.Request) -> web.Response:
         size = 10
     role_id = re.sub(r"[^A-Za-z0-9_-]", "", str(body.get("role") or ""))[:64]
     try:
-        result = member_page(page, size, role_id, _member_query(str(body.get("q") or "")))
+        result = await off(member_page, page, size, role_id, _member_query(str(body.get("q") or "")))
     except Exception as exc:
         print(f"members: {exc}")
         return web.json_response({"ok": False, "error": "The member list could not be read."}, status=500)
@@ -4751,7 +4931,7 @@ async def http_role_census(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can read role holders."}, status=403)
@@ -4762,7 +4942,7 @@ async def http_role_census(request: web.Request) -> web.Response:
         if role_id and role_id not in role_ids:
             role_ids.append(role_id)
     try:
-        result = role_census(role_ids)
+        result = await off(role_census, role_ids)
     except Exception as exc:
         print(f"role census: {exc}")
         return web.json_response({"ok": False, "error": "Role holders could not be read."}, status=500)
@@ -4896,6 +5076,10 @@ async def release_automatic_pause(discord_id: str) -> None:
         return
     _ip_allow.add(discord_id)
     _banned_done.discard(discord_id)
+    await off(open_automatic_pause, discord_id)
+
+
+def open_automatic_pause(discord_id: str) -> None:
     client = supabase()
     if client is None:
         row = MEM.data.get("profiles", {}).get(discord_id)
@@ -4910,9 +5094,7 @@ async def release_automatic_pause(discord_id: str) -> None:
     if not found or not str(found[0].get("reason") or "").startswith("Duplicate IP"):
         return
     try:
-        client.table("profiles").update({"banned_until": None}).eq("discord_id", discord_id).execute()
-        client.table("bans").delete().eq("discord_id", discord_id).execute()
-        client.table("ip_allows").upsert({"discord_id": discord_id}, on_conflict="discord_id").execute()
+        lift_pause(client, discord_id)
         print(f"opened staff account {discord_id}")
     except Exception as exc:
         print(f"staff pause release: {exc}")
@@ -4939,16 +5121,28 @@ async def ban_duplicate(discord_id: str, ip: str) -> None:
         _banned_done.add(discord_id)
         await strip_catalog_roles(discord_id)
         return
-    try:
+
+    def pause() -> None:
         client.table("profiles").upsert({"discord_id": discord_id}, on_conflict="discord_id").execute()
         client.table("profiles").update({"banned_until": until}).eq("discord_id", discord_id).execute()
         client.table("bans").upsert({"discord_id": discord_id, "until": until, "reason": reason}, on_conflict="discord_id").execute()
         drop_open_tickets(discord_id)
+
+    try:
+        await off(pause)
         await strip_catalog_roles(discord_id)
         print(f"duplicate ip ban {discord_id} {ip}")
         _banned_done.add(discord_id)
     except Exception as exc:
         print(f"duplicate ip ban failed: {exc}")
+
+
+def log_visit(client: Any, discord_id: str, ip: str) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Save one visit. Returns the accounts seen at this address, and the accounts allowed to share one."""
+    client.table("ip_visits").insert({"discord_id": discord_id, "ip": ip}).execute()
+    rows = client.table("ip_visits").select("discord_id,seen_at").eq("ip", ip).order("seen_at").limit(40).execute().data or []
+    allowed = client.table("ip_allows").select("discord_id").limit(500).execute().data or []
+    return rows, allowed
 
 
 async def note_visit(discord_id: str, ip: str) -> None:
@@ -4966,9 +5160,7 @@ async def note_visit(discord_id: str, ip: str) -> None:
         client = supabase()
         if client is not None and _ip_table_ready:
             try:
-                client.table("ip_visits").insert({"discord_id": discord_id, "ip": ip}).execute()
-                rows = client.table("ip_visits").select("discord_id,seen_at").eq("ip", ip).order("seen_at").limit(40).execute().data or []
-                allowed = client.table("ip_allows").select("discord_id").limit(500).execute().data or []
+                rows, allowed = await off(log_visit, client, discord_id, ip)
                 for row in allowed:
                     who = str(row.get("discord_id") or "")
                     if who:
@@ -5068,7 +5260,7 @@ async def visit_mw(request: web.Request, handler):
             body = None
         if isinstance(body, dict):
             discord_id = str(body.get("discord_id") or "")
-            if discord_id.isdigit() and signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+            if discord_id.isdigit() and await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
                 try:
                     await note_visit(discord_id, request_ip(request))
                 except Exception as exc:
@@ -5082,7 +5274,7 @@ async def http_ip_log(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can read addresses."}, status=403)
@@ -5090,11 +5282,17 @@ async def http_ip_log(request: web.Request) -> web.Response:
         page = max(1, int(body.get("page") or 1))
     except (TypeError, ValueError):
         page = 1
-    size = 10
     client = supabase()
+    payload, status = await off(ip_log_page, client, str(body.get("view") or ""), page)
+    return web.json_response(payload, status=status)
+
+
+def ip_log_page(client: Any, view: str, page: int) -> tuple[dict[str, Any], int]:
+    """One page of the visit log, or of paused accounts, for the staff IP log."""
+    size = 10
     if client is None or not _ip_table_ready:
-        return web.json_response({"ok": True, "total": 0, "page": page, "rows": []})
-    if str(body.get("view") or "") == "visits":
+        return {"ok": True, "total": 0, "page": page, "rows": []}, 200
+    if view == "visits":
         start = (page - 1) * size
         try:
             found = (
@@ -5106,7 +5304,7 @@ async def http_ip_log(request: web.Request) -> web.Response:
             )
         except Exception as exc:
             print(f"visit log: {exc}")
-            return web.json_response({"ok": False, "error": "Visits could not be read."}, status=500)
+            return {"ok": False, "error": "Visits could not be read."}, 500
         raw = found.data or []
         ids = list({str(row.get("discord_id") or "") for row in raw if row.get("discord_id")})
         names: dict[str, dict[str, Any]] = {}
@@ -5133,12 +5331,12 @@ async def http_ip_log(request: web.Request) -> web.Response:
                     "banned": stamp_of(profile.get("banned_until")) > time.time(),
                 }
             )
-        return web.json_response({"ok": True, "total": int(found.count or 0), "page": page, "rows": rows})
+        return {"ok": True, "total": int(found.count or 0), "page": page, "rows": rows}, 200
     try:
         found = client.table("profiles").select("discord_id,username,avatar_url,country,banned_until").not_.is_("banned_until", "null").limit(500).execute().data or []
     except Exception as exc:
         print(f"ip log read: {exc}")
-        return web.json_response({"ok": False, "error": "Paused accounts could not be read."}, status=500)
+        return {"ok": False, "error": "Paused accounts could not be read."}, 500
     now = time.time()
     live = [row for row in found if stamp_of(row.get("banned_until")) > now]
     live.sort(key=lambda row: str(row.get("username") or "").lower())
@@ -5182,7 +5380,7 @@ async def http_ip_log(request: web.Request) -> web.Response:
                 "banned": True,
             }
         )
-    return web.json_response({"ok": True, "total": total, "page": page, "rows": rows})
+    return {"ok": True, "total": total, "page": page, "rows": rows}, 200
 
 
 async def http_ban_set(request: web.Request) -> web.Response:
@@ -5191,7 +5389,7 @@ async def http_ban_set(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can pause an account."}, status=403)
@@ -5210,15 +5408,24 @@ async def http_ban_set(request: web.Request) -> web.Response:
     client = supabase()
     if client is None:
         return web.json_response({"ok": False, "error": "Supabase is not configured."}, status=400)
-    try:
+    def pause() -> None:
         client.table("profiles").update({"banned_until": until}).eq("discord_id", target).execute()
         client.table("bans").upsert({"discord_id": target, "until": until, "reason": "Staff pause"}, on_conflict="discord_id").execute()
         drop_open_tickets(target)
+
+    try:
+        await off(pause)
         _banned_done.add(target)
     except Exception as exc:
         print(f"staff ban: {exc}")
         return web.json_response({"ok": False, "error": "The account could not be paused."}, status=500)
     return web.json_response({"ok": True})
+
+
+def lift_pause(client: Any, target: str) -> None:
+    client.table("profiles").update({"banned_until": None}).eq("discord_id", target).execute()
+    client.table("bans").delete().eq("discord_id", target).execute()
+    client.table("ip_allows").upsert({"discord_id": target}, on_conflict="discord_id").execute()
 
 
 async def http_ban_lift(request: web.Request) -> web.Response:
@@ -5227,7 +5434,7 @@ async def http_ban_lift(request: web.Request) -> web.Response:
     except Exception:
         return web.json_response({"ok": False, "error": "Bad request."}, status=400)
     discord_id = str(body.get("discord_id") or "")
-    if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+    if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
         return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
     if not await staff_request(discord_id, body):
         return web.json_response({"ok": False, "error": "Only staff can lift a pause."}, status=403)
@@ -5239,9 +5446,7 @@ async def http_ban_lift(request: web.Request) -> web.Response:
     client = supabase()
     if client is not None:
         try:
-            client.table("profiles").update({"banned_until": None}).eq("discord_id", target).execute()
-            client.table("bans").delete().eq("discord_id", target).execute()
-            client.table("ip_allows").upsert({"discord_id": target}, on_conflict="discord_id").execute()
+            await off(lift_pause, client, target)
         except Exception as exc:
             print(f"ban lift: {exc}")
             return web.json_response({"ok": False, "error": "The pause could not be lifted. Run the IP log SQL."}, status=500)
@@ -5258,15 +5463,79 @@ async def http_ban_lift(request: web.Request) -> web.Response:
 # all back and clears it in one transaction, so a restart, deploy or crash never eats points.
 _stakes_written: dict[tuple[str, str], int] = {}
 _stakes_ready = False
+# While stakes cannot be saved, a restart would lose them, so the tables take no new ones.
+# Hands already running can finish, and anyone can leave with their chips.
+STAKES_GRACE = 30       # seconds of failed saves before the tables close: a short blip is not worth it
+NEW_STAKES = {"poker": {"open", "sit", "rebuy"}, "blackjack": {"open", "sit", "rebuy"}, "roulette": {"bet", "repeat"}}
+FREE_TABLES = {"droids", "solo"}   # private tables against the house's bots or dealer: no points are held there
+_tables_closed = False
+_stakes_failing_since = 0.0
+_stakes_error = ""
+_staff_told_closed = False
 
 
-def tables_holding() -> dict[tuple[str, str], int]:
+def tables_closed() -> str:
+    """Why the tables take no new stakes, or "" when they are open."""
+    return "The tables are closed for now: points at the table cannot be protected. Try again in a few minutes." if _tables_closed else ""
+
+
+def stakes_saved() -> None:
+    global _tables_closed, _stakes_failing_since, _stakes_error
+    _tables_closed, _stakes_failing_since, _stakes_error = False, 0.0, ""
+
+
+def stakes_failed(exc: BaseException, grace: float = STAKES_GRACE) -> None:
+    global _tables_closed, _stakes_failing_since, _stakes_error
+    now = time.time()
+    if not _stakes_failing_since:
+        _stakes_failing_since = now
+    if str(exc) != _stakes_error:
+        print(f"open stakes: {exc}")
+    _stakes_error = str(exc) or type(exc).__name__
+    if now - _stakes_failing_since >= grace:
+        _tables_closed = True
+
+
+async def tell_staff_about_tables() -> None:
+    """One message in the admin channel when the tables close, and one when they open again."""
+    global _staff_told_closed
+    if _tables_closed == _staff_told_closed or not client.is_ready():
+        return
+    closed = _tables_closed
+    _staff_told_closed = closed      # one attempt per change: a broken channel must not repeat every second
+    note = (
+        "⚠️ Poker, blackjack, roulette and the card table are closed to new bets. Points at the tables cannot be saved, so a restart would lose them.\n"
+        "Check that `deploy/supabase/open-stakes.sql` has been run in Supabase. The tables open again by themselves within a minute of it working."
+        if closed
+        else "✅ The tables are open again. Points at the tables are being saved."
+    )
+    try:
+        channel = await audience_admin_channel()
+        if channel is None:
+            print("ADMIN_CHANNEL_ID is missing or not readable, so staff were not told: " + note)
+            return
+        await channel.send(note)
+    except Exception as exc:
+        print(f"tables notice: {exc}")
+
+
+def with_card_tables(table_stakes: dict[tuple[str, str], int]) -> dict[tuple[str, str], int]:
     import house_games
 
-    out = dict(rooms.held()) if rooms is not None else {}
+    out = dict(table_stakes)
     for key, amount in house_games.held().items():
         out[key] = out.get(key, 0) + amount
     return out
+
+
+def tables_holding() -> dict[tuple[str, str], int]:
+    return with_card_tables(rooms.held() if rooms is not None else {})
+
+
+async def stakes_now() -> dict[tuple[str, str], int]:
+    """tables_holding() for the running bot: poker, blackjack and roulette state is read on the
+    table thread, and the card tables on the loop, which is where each of them changes."""
+    return with_card_tables(await at_tables(rooms.held) if rooms is not None else {})
 
 
 def write_stakes(now: dict[tuple[str, str], int], before: dict[tuple[str, str], int]) -> None:
@@ -5289,28 +5558,42 @@ def refund_left_stakes() -> int:
 
 
 async def keep_stakes() -> None:
-    global _stakes_written, _stakes_ready
     retry_at = time.time() + 60
     while True:
         await asyncio.sleep(1)
+        if _stakes_ready or time.time() >= retry_at:
+            retry_at = time.time() + 60
+            await save_stakes_once()
+        await tell_staff_about_tables()
+
+
+async def save_stakes_once() -> None:
+    global _stakes_written, _stakes_ready
+    try:
         if not _stakes_ready:
             # The start-up refund failed (database briefly away?). Nothing new has been written,
             # so retrying only ever refunds rows left from before the restart.
-            if time.time() >= retry_at:
-                retry_at = time.time() + 60
-                try:
-                    await asyncio.to_thread(refund_left_stakes)
-                    _stakes_ready = True
-                except Exception:
-                    pass
-            continue
-        try:
-            now = tables_holding()
-            if now != _stakes_written:
-                await asyncio.to_thread(write_stakes, now, dict(_stakes_written))
-                _stakes_written = now
-        except Exception as exc:
-            print(f"open stakes: {exc}")
+            await off(refund_left_stakes)
+            _stakes_ready = True
+        now = await stakes_now()
+        if now != _stakes_written:
+            await off(write_stakes, now, dict(_stakes_written))
+            _stakes_written = now
+            stakes_saved()
+        elif not _stakes_failing_since:
+            return
+        else:
+            # Nothing to write, but saving was broken: prove the table answers before opening again.
+            await off(check_stakes_table)
+            stakes_saved()
+    except Exception as exc:
+        stakes_failed(exc)
+
+
+def check_stakes_table() -> None:
+    client = supabase()
+    if client is not None:
+        client.table("open_stakes").select("discord_id").limit(1).execute()
 
 
 async def flush_stakes() -> None:
@@ -5319,8 +5602,8 @@ async def flush_stakes() -> None:
     if not _stakes_ready:
         return
     try:
-        now = tables_holding()
-        await asyncio.to_thread(write_stakes, now, dict(_stakes_written))
+        now = await stakes_now()
+        await off(write_stakes, now, dict(_stakes_written))
         _stakes_written = now
     except Exception as exc:
         print(f"open stakes flush: {exc}")
@@ -5364,22 +5647,24 @@ async def start_http() -> None:
     app.router.add_post("/v1/bans/lift", http_ban_lift)
     app.router.add_post("/v1/bans/set", http_ban_set)
     import house_games
-    house_games.register(app, signature_ok, casino_award, profile_row, check_recorded_game_roles)
+    house_games.register(app, signature_ok, casino_award, profile_row, check_recorded_game_roles, tables_closed)
     import game_boards
     game_boards.register(app, signature_ok=signature_ok, staff_request=staff_request, supabase=supabase, runs=_runs,
-                         shared_read=shared_read, forget=lambda key: _shared_reads.pop(key, None), mem=lambda: MEM.data, award=award)
+                         shared_read=shared_read, forget=lambda key: _shared_reads.pop(key, None), mem=lambda: MEM.data,
+                         award=award if DAILY_GAME_PRIZES else None)
     import daily_fortune_http
     daily_fortune_http.register(app, signature_ok, profile_row, supabase)
     # Give back whatever the tables held when the bot last stopped, before anyone can sit down.
     global _stakes_ready
     try:
-        count = await asyncio.to_thread(refund_left_stakes)
+        count = await off(refund_left_stakes)
         if count:
             print(f"refunded {count} open table stakes from before the restart")
         _stakes_ready = True
     except Exception as exc:
-        # Without the open_stakes table the tables still work, just without restart protection.
-        print(f"open stakes are off (run deploy/supabase/open-stakes.sql): {exc}")
+        # Without the open_stakes table a restart would lose every chip, so the tables stay closed.
+        print("tables are closed until open stakes work (run deploy/supabase/open-stakes.sql)")
+        stakes_failed(exc, grace=0)
     asyncio.create_task(keep_stakes())
     try:
         import signal
@@ -5391,7 +5676,7 @@ async def start_http() -> None:
     await runner.setup()
     site = web.TCPSite(runner, "0.0.0.0", API_PORT)
     await site.start()
-    asyncio.create_task(asyncio.to_thread(prepare_ip_log))
+    asyncio.create_task(off(prepare_ip_log))
 
 
 async def stop_cleanly() -> None:

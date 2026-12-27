@@ -9,8 +9,9 @@ player's browser, so a score cannot be proven. What the bot can do is refuse the
   * one score every GAP seconds per game, and a Dump Guys win at most every WIN_GAP seconds
     (a show takes several rounds).
 
-Every game has two boards: all time, and today. A board day ends at 23:00 UTC; the three best
-of the day are then paid PRIZES in Discord Points, per game, once (see settle).
+Every game has two boards: all time, and today. A board day ends at 23:00 UTC. When the bot is
+started with prizes on (register is given `award`), the three best of the day are then paid PRIZES
+in Discord Points, per game, once (see settle). Without it the boards are shown and nobody is paid.
 
 Paused (banned) members are left off the boards, and staff can wipe a member's records.
 """
@@ -344,7 +345,7 @@ def register(app: web.Application, *, signature_ok: Callable, staff_request: Cal
             print(f"daily game board (run deploy/supabase/game-daily.sql): {exc}")
             return web.json_response({"ok": False, "error": "The daily board could not be read.", "rows": []}, status=500)
         return web.json_response({**base, "period": "daily", "day": day, "today": today, "open": day == today, "ends": day_ends(day),
-                                  "prizes": PRIZES, "rows": rows, "paid_day": paid_day, "paid": paid})
+                                  "prizes": PRIZES if award is not None else [], "rows": rows, "paid_day": paid_day, "paid": paid})
 
     async def http_reset(request: web.Request) -> web.Response:
         body = await read(request)

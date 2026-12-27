@@ -9,16 +9,24 @@ const option = id => WALLETS.find(w => w.id === id);
 const evm = "0x1234567890123456789012345678901234567890";
 const sol = "11111111111111111111111111111111";
 
-test("mobile handoffs carry a one-time code, never the login, and keep the chosen chain", () => {
-  const code = "Ab_cD-efGhIjKlMnOpQrStUvWxYz012345";
-  const target = walletTarget("https://droid.example", "phantom-evm", { discordId: "123456789012345678", handoff: code });
+test("mobile handoffs carry a one-time code, never the 7-day login, and keep the chosen chain", () => {
+  const handoff = "Xy7_one-time-code-abcdefghij";
+  const target = walletTarget("https://droid.example", "phantom-evm", {
+    discordId: "123456789012345678", handoff,
+  });
   const url = new URL(target);
   assert.equal(url.pathname, "/verify");
   assert.equal(url.search, "");
   const fragment = new URLSearchParams(url.hash.slice(1));
-  assert.equal(fragment.get("h"), code);
+  assert.equal(fragment.get("h"), handoff);
   assert.equal(fragment.get("wallet"), "phantom-evm");
-  for (const key of ["d", "u", "t", "s"]) assert.equal(fragment.get(key), null, `link must not carry ${key}`);
+  for (const key of ["d", "t", "s", "u"]) assert.equal(fragment.has(key), false, `link carries ${key}`);
+  assert.equal(target.includes("123456789012345678"), false, "link carries the Discord ID");
+  const profile = new URL(walletTarget("https://droid.example", "solflare", { discordId: "123456789012345678", handoff, back: "profile" }));
+  assert.equal(new URLSearchParams(profile.hash.slice(1)).get("back"), "profile");
+  // A malformed code falls back to the plain page instead of a half-signed link.
+  assert.equal(walletTarget("https://droid.example", "phantom", { discordId: "123456789012345678", handoff: "x" }),
+    "https://droid.example/onboarding?wallet=phantom");
   for (const [id, prefix] of [["phantom", "https://phantom.com/ul/browse/"], ["solflare", "https://solflare.com/ul/v1/browse/"], ["backpack", "https://backpack.app/ul/v1/browse/"]]) {
     const link = new URL(walletBrowseLink(id, target));
     assert.equal(decodeURIComponent(link.href.slice(prefix.length).split("?ref=")[0]), target);

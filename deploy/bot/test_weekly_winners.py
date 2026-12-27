@@ -1,3 +1,4 @@
+import threading
 import unittest
 from datetime import datetime, timezone
 
@@ -67,6 +68,7 @@ class WeeklyWinnerTest(unittest.TestCase):
 
     def test_memory_award_uses_casino_net(self) -> None:
         mem = bot.Memory.__new__(bot.Memory)
+        mem.lock = threading.RLock()
         mem.data = {"profiles": {}, "ledger": []}
         mem.save = lambda: None
         mem.profile("5")["points"] = 10_000

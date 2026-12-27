@@ -50,6 +50,7 @@ Heroku only gets the `deploy/bot` folder. The website goes live with Publish. Ne
    Then run `deploy/supabase/open-stakes.sql` and `deploy/supabase/game-boards.sql` the same way. The second one holds the per-game leaderboards (best scores and Dump Guys wins).
    Then run `deploy/supabase/weekly-casino-net.sql`. It makes Blackjack, Roulette, Slots and Tic-Tac-Toe count on the weekly board as net winnings (wins minus bets), the same as the daily limit, and fixes the current week once.
    Then run `deploy/supabase/game-daily.sql`. It adds the daily board for every game (a board day ends at 23:00 UTC) and the prizes the bot pays to each day's top three: 5,000, 2,500 and 1,250 points per game.
+   Then run `ip-log.sql` and `daily-fortune.sql` from the same folder. Without `open-stakes.sql` the poker, blackjack, roulette and card tables stay closed, because a restart would lose the points on them.
 3. Project Settings → API.
    - Project URL → `SUPABASE_URL`
    - `service_role` key → `SUPABASE_SERVICE_ROLE` on Heroku only. Never put this in the website or in Admin → Security.
@@ -82,14 +83,14 @@ heroku config:set \
   RARIBLE_API_KEY="your-rarible-api-key"
 
 git init
-git add Procfile runtime.txt requirements.txt rarible_droid.py wallet_proof.py house_games.py daily_fortune_http.py rooms.py room_serve.py holdem.py blackjack21.py game_boards.py
+git add Procfile runtime.txt requirements.txt rarible_droid.py offload.py wallet_proof.py house_games.py daily_fortune_http.py rooms.py room_serve.py holdem.py blackjack21.py game_boards.py
 git commit -m "Rarible Droid bot"
 git push heroku HEAD:main
 heroku ps:scale web=1
 heroku logs --tail
 ```
 
-`https://YOUR-APP.herokuapp.com/health` should return `{"ok": true, "supabase": true}`.
+`https://YOUR-APP.herokuapp.com/health` should return `{"ok": true, "supabase": true, "tables_open": true}`.
 
 In Discord, type `/` and you should see `/verify`, `/balance`, `/points`, `/leaderboard`, and `/raffle`. If they are missing, wait a minute and check `heroku logs`. Commands are registered to the guild in `DISCORD_GUILD_ID`.
 
@@ -132,8 +133,10 @@ The bot posts gacha pulls only, into `GACHA_CHANNEL_ID`. Marketplace sales stay 
 - **Website environment:** set `BOT_API_TOKEN` (the same value as on Heroku) and `RARIBLE_API_KEY` in the site's settings. The site sends the token to the bot on every call.
 - **Staff accounts:** set `heroku config:set STAFF_DISCORD_IDS=<id>,<id>` with the Discord account IDs that must always be staff (the official @rarible account, for example). Until it is set, the username "rarible" still counts as staff; once it is set, only the IDs (plus the admin role, server owner and Discord administrators) do.
 - **Front proxies:** the site believes the visitor address from Cloudflare only when the request came through the host's proxy pool (64.63.31.0/24). If the IP log starts showing that range again for everyone, set `TRUSTED_PROXY_CIDRS` on the site to the new range.
-- **Request limit:** each visitor address, and separately each signed-in member, can make 8 bot requests a second (40 in a burst), so switching addresses does not get around it. Only a valid signed link counts as a member, so nobody can use up another member's allowance. The bot's in-memory address lists stay under 20,000 entries. The per-address part is only as good as the address: with `BOT_REQUIRE_TOKEN` off, a caller on a cloud server can still choose the address it reports. The leaderboard, roles and raffle lists are shared for a few seconds and read off the main thread.
+- **Request limit:** each visitor address, and separately each signed-in member, can make 8 bot requests a second (40 in a burst), so switching addresses does not get around it. Only a valid signed link counts as a member, so nobody can use up another member's allowance. The bot's in-memory address lists stay under 20,000 entries. The per-address part is only as good as the address: with `BOT_REQUIRE_TOKEN` off, a caller on a cloud server can still choose the address it reports. The leaderboard, roles and raffle lists are shared for a few seconds. Every database call runs in a pool of 16 worker threads (`DB_THREADS`), so a slow database cannot freeze the bot or its Discord connection.
 - **Floor Rush:** removed. It had no page on the site and paid out with no stake.
+- **Table protection:** set `ADMIN_CHANNEL_ID` on Heroku to a staff channel the bot can post in. If points at the tables cannot be saved, the tables take no new bets, the bot posts there once, and `/health` shows `"tables_open": false`. They reopen by themselves.
+- **Daily board prizes:** off by default. The daily boards are shown but the top three are not paid, because scores come from the player's browser and a script can post them without playing (a Dump Guys win is not checked at all). To pay 5,000, 2,500 and 1,250 points per game again, `heroku config:set DAILY_GAME_PRIZES=1`.
 - **Daily game cap:** a member can bank at most 20,000 points in any 24 hours from timed games (R-Stack, R-Ari, Pinball and the rest in `RUN_RATES`). The count comes from the points ledger, so a restart does not reset it. Change it with `heroku config:set DAILY_GAME_POINTS_CAP=<points>`.
 - **Raffle draws:** set `heroku config:set RAFFLE_SECRET=<long random value>` before the next draw (until then the bot falls back to `VERIFY_SECRET`). Each raffle shows a seed hash while tickets are on sale and the seed after the draw; anyone can check `sha256(seed)` against the hash and recompute the winner: `HMAC-SHA256(key = seed bytes, message = "<raffle id>|<eligible tickets, ascending, comma-separated>")`, as a number, mod the ticket count. Drawing again gives the same winner. Do not change `RAFFLE_SECRET` (or `VERIFY_SECRET`, while `RAFFLE_SECRET` is unset) while a raffle is open: its seed hash would change. Drawn raffles keep their seed with the result, so changing a secret later never breaks their proof.
 - **Display names:** the bot saves each member's name from Discord at `/verify`. Names the site sends are ignored.

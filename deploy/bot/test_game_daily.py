@@ -123,6 +123,17 @@ class Http(unittest.IsolatedAsyncioTestCase):
         answer = json.loads((await handler(Req({"game": "pinball", "period": "daily"}))).text)
         self.assertEqual((answer["period"], answer["day"], answer["open"], answer["prizes"]), ("daily", today, True, [5000, 2500, 1250]))
         self.assertEqual([r["best"] for r in answer["rows"]], [50])
+
+        # prizes switched off: the board is still shown, nobody is paid and no prizes are advertised
+        quiet = web.Application()
+        gb.register(quiet, signature_ok=lambda *a: True, staff_request=None, supabase=lambda: None, runs={}, shared_read=shared_read,
+                    forget=lambda key: cache.pop(key, None), mem=lambda: mem, award=None)
+        before = len(paid)
+        self.assertEqual(await quiet[gb.PAY_KEY](), [])
+        self.assertEqual(len(paid), before)
+        handler = next(r.handler for r in quiet.router.routes() if r.resource.canonical == "/v1/game-board")
+        answer = json.loads((await handler(Req({"game": "pinball", "period": "daily"}))).text)
+        self.assertEqual((answer["prizes"], [r["best"] for r in answer["rows"]]), ([], [50]))
         self.assertEqual((answer["paid_day"], [(p["place"], p["username"], p["points"]) for p in answer["paid"]]), (yesterday, [(1, "bo", 5000), (2, "ann", 2500)]))
         past = json.loads((await handler(Req({"game": "pinball", "period": "daily", "day": yesterday}))).text)
         self.assertEqual((past["open"], [r["best"] for r in past["rows"]], len(past["paid"])), (False, [900, 700], 2))

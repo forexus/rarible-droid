@@ -335,7 +335,7 @@ function OnboardPage() {
               <span className="font-semibold text-volt">Daily limit: 20,000 points.</span> You can earn up to 20,000 Discord Points from games in any 24-hour period. This covers the arcade games, Poker against the droids, and net winnings at Blackjack, Roulette, Slots and Tic-Tac-Toe.
             </p>
             <p className="text-sm">
-              <span className="font-semibold text-volt">Extra points.</span> On top of the daily limit, you can earn points by spinning the Daily Fortune wheel, and by finishing in the top 3 of a game's daily leaderboard (5,000, 2,500 and 1,250 points, paid at 23:00 UTC).
+              <span className="font-semibold text-volt">Extra points.</span> On top of the daily limit, you can earn points by spinning the Daily Fortune wheel.
             </p>
             <p className="text-sm">
               <span className="font-semibold text-volt">Raffles are role-gated.</span> Each raffle can only be joined by members who hold the Discord role it asks for.
