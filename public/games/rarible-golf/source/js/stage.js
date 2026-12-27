@@ -113,5 +113,6 @@ export class Stage {
     this.pass(this.outMat, null, false);
   }
   /** Keeps the frame rate up by trimming resolution, never the game. */
-  pace(ms) { this.avg = this.avg ? this.avg * 0.96 + ms * 0.04 : ms; if (this.frame % 45 || this.frame < 90) return; const was = this.scale; if (this.avg > 24 && this.scale > 0.55) this.scale = Math.max(0.55, this.scale * 0.88); else if (this.avg < 14.5 && this.scale < 1) this.scale = Math.min(1, this.scale * 1.08); if (was !== this.scale) { const e = this.r.domElement; this.resize(e.clientWidth || innerWidth, e.clientHeight || innerHeight); } }
+  /** Keeps the frame rate up by drawing fewer pixels. Says true when even that is not enough. */
+  pace(ms) { if (ms > 400) return false; this.avg = this.avg ? this.avg * 0.96 + ms * 0.04 : ms; if (this.frame % 45 || this.frame < 90) return false; const was = this.scale; this.late = this.scale <= 0.56 && this.avg > 27 ? (this.late || 0) + 1 : 0; if (this.avg > 24 && this.scale > 0.55) this.scale = Math.max(0.55, this.scale * 0.88); else if (this.avg < 14.5 && this.scale < 1) this.scale = Math.min(1, this.scale * 1.08); if (was !== this.scale) { const e = this.r.domElement; this.resize(e.clientWidth || innerWidth, e.clientHeight || innerHeight); } return this.late === 6; }
 }

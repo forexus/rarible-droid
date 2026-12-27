@@ -6,7 +6,7 @@ import { W, L, X0, Z0, ST, NX, NZ } from './course.js';
 export const WEATHER = {
   day:   { sun: [20.3, 18.2, 15.2], el: 47, expo: 0.45, fill: 1.15, fog: 1 / 5200, treeK: 2.6, soft: 1.0, wet: 0, warm: [1, 1, 1], treeGain: 1.85 },
   gold:  { sun: [16.5, 9.6, 4.1], el: 9, expo: 0.92, fill: 1.8, fog: 1 / 3600, treeK: 1.8, soft: 1.6, wet: 0, warm: [1, 1, 1], treeGain: 1.7 },
-  storm: { sun: [0, 0, 0], el: 38, expo: 3.9, fill: 1.0, fog: 1 / 1500, treeK: 0.34, soft: 1.0, wet: 1, warm: [1, 1, 1], treeGain: 1.5 },
+  storm: { sun: [0, 0, 0], el: 38, expo: 4.5, fill: 1.0, fog: 1 / 1500, treeK: 0.34, soft: 1.0, wet: 1, warm: [1, 1, 1], treeGain: 1.5 },
 };
 export { SKIES };
 

@@ -22,8 +22,9 @@ function Page() {
   return (
     <Shell>
       <p className="text-xs font-semibold uppercase tracking-widest text-volt">Rarible Originals</p>
-      <h1 className="mt-2 font-wordmark text-4xl">Rarible Golf</h1>
-      <p className="mt-1 max-w-xl text-sm text-mute">
+      <h1 className="mt-1 font-wordmark text-3xl sm:mt-2 sm:text-4xl">Rarible Golf</h1>
+      {/* On a phone the game starts right under its name; its own menu says the rest. */}
+      <p className="mt-1 hidden max-w-xl text-sm text-mute sm:block">
         Nine holes on a headland between the pines and the sea. Read the wind, shape the shot, trust the putt. Finish nine holes of stroke play on Pro or Legend and your best round goes on the global leaderboard. Free to play.
       </p>
       <PauseNote />
@@ -111,13 +112,13 @@ function Cabinet() {
   }, []);
 
   return (
-    <div className="mt-4">
-      <div className="mb-3 flex flex-wrap items-center gap-2 text-sm">
+    <div className="mt-3 sm:mt-4">
+      <div className="mb-3 hidden flex-wrap items-center gap-2 text-sm sm:flex">
         <span className="rounded-lg bg-volt px-3 py-1.5 text-xs font-extrabold uppercase tracking-wide text-ink">{status.playing ? "On the course" : "Free to play"}</span>
         <span className="text-mute">{practice ? "Practice. Rounds stay off the leaderboard." : "Lowest round to par leads the board."}</span>
       </div>
       {/* The box keeps the game's place in the page while the game itself is lifted to full screen. */}
-      <div style={{ height: phone ? "max(560px, calc(100svh - 56px - 88px - 40px - env(safe-area-inset-bottom, 0px)))" : "max(640px, calc(100svh - 210px))" }}>
+      <div style={{ height: phone ? "max(540px, calc(100svh - 56px - 76px - 100px - env(safe-area-inset-bottom, 0px)))" : "max(640px, calc(100svh - 210px))" }}>
         <iframe
           ref={frameRef}
           src={GAME_SRC}
