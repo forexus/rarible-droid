@@ -11,7 +11,7 @@ Reviewed by reading code only. No live service was attacked.
 - **Website** (`rarible-droid.grok.me`): built and hosted by Grok on Vercel.
 - **Bot** (`deploy/bot/`): one Python process on one Heroku dyno. It runs the Discord commands *and* a web API (`/v1/...`).
 - **Database**: Supabase. Only the bot writes to it.
-- **Identity**: the `/verify` link (`d` = Discord ID, `t` = time, `s` = signature). It works like a password for 7 days.
+- **Identity**: the `/verify` link (`d` = Discord ID, `t` = time, `s` = signature). It works like a password for 30 days (7 when this was written; `/signout` ends it at once, staff actions want one from the last 24 hours).
 
 **Key fact:** the website function `callBot` (`src/lib/bot-proxy.ts`) forwards *any* request from *anyone* to the bot and adds the secret `BOT_API_TOKEN` itself. So the token keeps nobody out. Any member, or anyone with alt Discord accounts, can send the bot whatever they want as themselves. Every bot endpoint must therefore be safe against a scripted, malicious member.
 

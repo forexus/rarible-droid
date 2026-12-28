@@ -7,7 +7,7 @@ import { formatPts } from "@/lib/cards";
 import { cn } from "@/lib/cn";
 import { banActive, useFloor, useMe } from "@/lib/store";
 import { loadTape, type TapePayload } from "@/lib/tape";
-import { confirmAccess, pullAccount, pullSharedRoles, rollWeekly } from "@/lib/floor-api";
+import { confirmAccess, pullAccount, pullSharedRoles, restoreLogin, rollWeekly } from "@/lib/floor-api";
 import { Avatar, BadgeCheck } from "./bits";
 
 const DISCORD_SERVER = "https://discord.com/channels/722374645528920105";
@@ -42,6 +42,8 @@ export function useReady() {
       boot = Promise.resolve()
         .then(() => useFloor.persist.rehydrate())
         .catch(() => undefined)
+        // a slow answer must not hold the page: the login then arrives a moment later
+        .then(() => Promise.race([restoreLogin().catch(() => undefined), new Promise((done) => window.setTimeout(done, 4000))]))
         .then(() => {
           try {
             useFloor.getState().tick();
