@@ -33,7 +33,6 @@ import { Route as AdminStageRouteImport } from './routes/admin/stage'
 import { Route as PlayIndexRouteImport } from './routes/play/index'
 import { Route as PlayBlackjackRouteImport } from './routes/play/blackjack'
 import { Route as PlayBoxingRouteImport } from './routes/play/boxing'
-import { Route as PlayTrickmasterRouteImport } from './routes/play/trickmaster'
 import { Route as PlayBustABotRouteImport } from './routes/play/bust-a-bot'
 import { Route as PlayCurlingRouteImport } from './routes/play/curling'
 import { Route as PlayDailyFortuneRouteImport } from './routes/play/daily-fortune'
@@ -54,6 +53,7 @@ import { Route as PlaySlotsRouteImport } from './routes/play/slots'
 import { Route as PlaySnakesRouteImport } from './routes/play/snakes'
 import { Route as PlaySolvableRouteImport } from './routes/play/solvable'
 import { Route as PlayTictactoeRouteImport } from './routes/play/tictactoe'
+import { Route as PlayTrickmasterRouteImport } from './routes/play/trickmaster'
 import { Route as PlayTripeaksRouteImport } from './routes/play/tripeaks'
 
 const IndexRoute = IndexRouteImport.update({
@@ -176,11 +176,6 @@ const PlayBoxingRoute = PlayBoxingRouteImport.update({
   path: '/play/boxing',
   getParentRoute: () => rootRouteImport,
 } as any)
-const PlayTrickmasterRoute = PlayTrickmasterRouteImport.update({
-  id: '/play/trickmaster',
-  path: '/play/trickmaster',
-  getParentRoute: () => rootRouteImport,
-} as any)
 const PlayBustABotRoute = PlayBustABotRouteImport.update({
   id: '/play/bust-a-bot',
   path: '/play/bust-a-bot',
@@ -281,6 +276,11 @@ const PlayTictactoeRoute = PlayTictactoeRouteImport.update({
   path: '/play/tictactoe',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayTrickmasterRoute = PlayTrickmasterRouteImport.update({
+  id: '/play/trickmaster',
+  path: '/play/trickmaster',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayTripeaksRoute = PlayTripeaksRouteImport.update({
   id: '/play/tripeaks',
   path: '/play/tripeaks',
@@ -310,7 +310,6 @@ export interface FileRoutesByFullPath {
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/boxing': typeof PlayBoxingRoute
-  '/play/trickmaster': typeof PlayTrickmasterRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/curling': typeof PlayCurlingRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
@@ -331,6 +330,7 @@ export interface FileRoutesByFullPath {
   '/play/snakes': typeof PlaySnakesRoute
   '/play/solvable': typeof PlaySolvableRoute
   '/play/tictactoe': typeof PlayTictactoeRoute
+  '/play/trickmaster': typeof PlayTrickmasterRoute
   '/play/tripeaks': typeof PlayTripeaksRoute
   '/admin/': typeof AdminIndexRoute
   '/play/': typeof PlayIndexRoute
@@ -357,7 +357,6 @@ export interface FileRoutesByTo {
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/boxing': typeof PlayBoxingRoute
-  '/play/trickmaster': typeof PlayTrickmasterRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/curling': typeof PlayCurlingRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
@@ -378,6 +377,7 @@ export interface FileRoutesByTo {
   '/play/snakes': typeof PlaySnakesRoute
   '/play/solvable': typeof PlaySolvableRoute
   '/play/tictactoe': typeof PlayTictactoeRoute
+  '/play/trickmaster': typeof PlayTrickmasterRoute
   '/play/tripeaks': typeof PlayTripeaksRoute
   '/admin': typeof AdminIndexRoute
   '/play': typeof PlayIndexRoute
@@ -406,7 +406,6 @@ export interface FileRoutesById {
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/boxing': typeof PlayBoxingRoute
-  '/play/trickmaster': typeof PlayTrickmasterRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/curling': typeof PlayCurlingRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
@@ -427,6 +426,7 @@ export interface FileRoutesById {
   '/play/snakes': typeof PlaySnakesRoute
   '/play/solvable': typeof PlaySolvableRoute
   '/play/tictactoe': typeof PlayTictactoeRoute
+  '/play/trickmaster': typeof PlayTrickmasterRoute
   '/play/tripeaks': typeof PlayTripeaksRoute
   '/admin/': typeof AdminIndexRoute
   '/play/': typeof PlayIndexRoute
@@ -456,7 +456,6 @@ export interface FileRouteTypes {
     | '/admin/stage'
     | '/play/blackjack'
     | '/play/boxing'
-    | '/play/trickmaster'
     | '/play/bust-a-bot'
     | '/play/curling'
     | '/play/daily-fortune'
@@ -477,6 +476,7 @@ export interface FileRouteTypes {
     | '/play/snakes'
     | '/play/solvable'
     | '/play/tictactoe'
+    | '/play/trickmaster'
     | '/play/tripeaks'
     | '/admin/'
     | '/play/'
@@ -503,7 +503,6 @@ export interface FileRouteTypes {
     | '/admin/stage'
     | '/play/blackjack'
     | '/play/boxing'
-    | '/play/trickmaster'
     | '/play/bust-a-bot'
     | '/play/curling'
     | '/play/daily-fortune'
@@ -524,6 +523,7 @@ export interface FileRouteTypes {
     | '/play/snakes'
     | '/play/solvable'
     | '/play/tictactoe'
+    | '/play/trickmaster'
     | '/play/tripeaks'
     | '/admin'
     | '/play'
@@ -551,7 +551,6 @@ export interface FileRouteTypes {
     | '/admin/stage'
     | '/play/blackjack'
     | '/play/boxing'
-    | '/play/trickmaster'
     | '/play/bust-a-bot'
     | '/play/curling'
     | '/play/daily-fortune'
@@ -572,6 +571,7 @@ export interface FileRouteTypes {
     | '/play/snakes'
     | '/play/solvable'
     | '/play/tictactoe'
+    | '/play/trickmaster'
     | '/play/tripeaks'
     | '/admin/'
     | '/play/'
@@ -588,7 +588,6 @@ export interface RootRouteChildren {
   VerifyRoute: typeof VerifyRoute
   PlayBlackjackRoute: typeof PlayBlackjackRoute
   PlayBoxingRoute: typeof PlayBoxingRoute
-  PlayTrickmasterRoute: typeof PlayTrickmasterRoute
   PlayBustABotRoute: typeof PlayBustABotRoute
   PlayCurlingRoute: typeof PlayCurlingRoute
   PlayDailyFortuneRoute: typeof PlayDailyFortuneRoute
@@ -609,6 +608,7 @@ export interface RootRouteChildren {
   PlaySnakesRoute: typeof PlaySnakesRoute
   PlaySolvableRoute: typeof PlaySolvableRoute
   PlayTictactoeRoute: typeof PlayTictactoeRoute
+  PlayTrickmasterRoute: typeof PlayTrickmasterRoute
   PlayTripeaksRoute: typeof PlayTripeaksRoute
   PlayIndexRoute: typeof PlayIndexRoute
 }
@@ -783,13 +783,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayBoxingRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/play/trickmaster': {
-      id: '/play/trickmaster'
-      path: '/play/trickmaster'
-      fullPath: '/play/trickmaster'
-      preLoaderRoute: typeof PlayTrickmasterRouteImport
-      parentRoute: typeof rootRouteImport
-    }
     '/play/bust-a-bot': {
       id: '/play/bust-a-bot'
       path: '/play/bust-a-bot'
@@ -930,6 +923,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayTictactoeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/trickmaster': {
+      id: '/play/trickmaster'
+      path: '/play/trickmaster'
+      fullPath: '/play/trickmaster'
+      preLoaderRoute: typeof PlayTrickmasterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/play/tripeaks': {
       id: '/play/tripeaks'
       path: '/play/tripeaks'
@@ -987,7 +987,6 @@ const rootRouteChildren: RootRouteChildren = {
   VerifyRoute: VerifyRoute,
   PlayBlackjackRoute: PlayBlackjackRoute,
   PlayBoxingRoute: PlayBoxingRoute,
-  PlayTrickmasterRoute: PlayTrickmasterRoute,
   PlayBustABotRoute: PlayBustABotRoute,
   PlayCurlingRoute: PlayCurlingRoute,
   PlayDailyFortuneRoute: PlayDailyFortuneRoute,
@@ -1008,6 +1007,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlaySnakesRoute: PlaySnakesRoute,
   PlaySolvableRoute: PlaySolvableRoute,
   PlayTictactoeRoute: PlayTictactoeRoute,
+  PlayTrickmasterRoute: PlayTrickmasterRoute,
   PlayTripeaksRoute: PlayTripeaksRoute,
   PlayIndexRoute: PlayIndexRoute,
 }
