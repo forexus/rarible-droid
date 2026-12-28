@@ -185,6 +185,14 @@ class SessionTest(unittest.TestCase):
     def sign(self, discord_id: str, stamp: int) -> str:
         return bot.hmac.new(b"test-secret", f"{discord_id}.{stamp}".encode(), bot.hashlib.sha256).hexdigest()
 
+    def test_one_verify_lasts_thirty_days_but_staff_actions_want_a_fresh_one(self) -> None:
+        now = int(time.time())
+        for days, good in ((1, True), (8, True), (29, True), (31, False)):
+            stamp = now - days * 86_400
+            self.assertEqual(bot.signature_ok("44", str(stamp), self.sign("44", stamp)), good, days)
+            self.assertEqual(bool(bot.signed_member({"discord_id": "44", "t": str(stamp), "s": self.sign("44", stamp)})), good, days)
+        self.assertEqual(bot.STAFF_LINK_MAX_AGE, 86_400)
+
     def test_signout_turns_off_older_links(self) -> None:
         old = int(time.time()) - 3600
         digest = self.sign("44", old)

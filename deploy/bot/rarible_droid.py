@@ -83,7 +83,8 @@ def bound_cache(cache: dict[Any, Any], limit: int = CACHE_LIMIT) -> None:
         return
     for key in list(itertools.islice(iter(cache), len(cache) - int(limit * 0.9))):
         cache.pop(key, None)
-STAFF_LINK_MAX_AGE = 24 * 3600
+STAFF_LINK_MAX_AGE = 24 * 3600        # staff actions (points, pauses, raffles) want a fresh /verify
+LOGIN_MAX_AGE = 30 * 24 * 3600         # everything else: how long one /verify lasts (LOGIN_DAYS on the site)
 RPCS = {
     "ethereum": ["https://ethereum-rpc.publicnode.com", "https://eth.drpc.org"],
     "base": ["https://mainnet.base.org", "https://base.publicnode.com"],
@@ -189,7 +190,7 @@ def one_per_member(purpose: str):
 def signature_ok(discord_id: str, stamp: str, digest: str) -> bool:
     if not VERIFY_SECRET or not stamp.isdigit() or not discord_id.isdigit():
         return False
-    if abs(time.time() - int(stamp)) > 7 * 24 * 3600:
+    if abs(time.time() - int(stamp)) > LOGIN_MAX_AGE:
         return False
     expected = hmac.new(VERIFY_SECRET.encode(), f"{discord_id}.{stamp}".encode(), hashlib.sha256).hexdigest()
     if len(expected) != len(digest):
@@ -5223,7 +5224,7 @@ def signed_member(body: Any) -> str:
     if not isinstance(body, dict) or not VERIFY_SECRET:
         return ""
     discord_id, stamp, digest = str(body.get("discord_id") or ""), str(body.get("t") or ""), str(body.get("s") or "")
-    if not discord_id.isdigit() or not stamp.isdigit() or abs(time.time() - int(stamp)) > 7 * 24 * 3600:
+    if not discord_id.isdigit() or not stamp.isdigit() or abs(time.time() - int(stamp)) > LOGIN_MAX_AGE:
         return ""
     expected = hmac.new(VERIFY_SECRET.encode(), f"{discord_id}.{stamp}".encode(), hashlib.sha256).hexdigest()
     return discord_id if hmac.compare_digest(expected, digest) else ""

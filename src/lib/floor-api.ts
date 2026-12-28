@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { reportFromBot, type AnalyticsRange, type AnalyticsReport } from "./analytics";
 import { askBot } from "./bot-proxy";
+import { dropLogin, keepLogin, savedLogin } from "./login-cookie";
 import { useFloor } from "./store";
 import { proofBody } from "./wallet-proof";
 import type { MoveKind, NftChain, Raffle, RoleDef, RoleGroup, RoleRule } from "./types";
@@ -94,7 +95,9 @@ export async function pullAccount(): Promise<{ onboarded: boolean } | null> {
   const who = signer();
   if (!who) return null;
   const res = await askBot("POST", "/v1/access", whoBody(who));
+  if (res?.status === 401 && text(res.body.error).startsWith("That verify link expired")) void dropLogin();
   if (!res?.ok || res.body.ok === false) return null;
+  void keepLogin({ d: who.discordId, t: who.t, s: who.s });
   const ledger = Array.isArray(res.body.ledger)
     ? res.body.ledger
         .map((item) => {
@@ -129,6 +132,15 @@ export async function pullAccount(): Promise<{ onboarded: boolean } | null> {
     if (Object.keys(grants).length) useFloor.getState().applyRoleResult({ isAdmin: res.body.is_admin === true, grants, awarded: [] });
   }
   return { onboarded: res.body.onboarded === true };
+}
+
+/** The browser emptied the page's storage: sign the member back in from the cookie, without /verify. */
+export async function restoreLogin(): Promise<void> {
+  if (signer()) return;
+  const saved = await savedLogin();
+  if (!saved || signer()) return;
+  useFloor.getState().linkDiscord(saved.d, "", false, null, saved.t, saved.s);
+  await pullAccount();
 }
 
 export function confirmAccess() {
