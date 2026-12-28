@@ -20,7 +20,7 @@
 
   <div id="pick" class="scr" hidden>
     <div class="ph"><button class="ic" id="pBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="pHead">CHOOSE YOUR FIGHTER</h2><div class="seg" id="pLg"><button data-v="m">MEN</button><button data-v="w">WOMEN</button></div></div>
-    <div id="pInfo"><div class="nm"><span id="pNick"></span><b id="pName"></b><i id="pSub"></i></div><div id="pBars"></div><div id="pSp"></div></div>
+    <div id="pInfo"><div class="nm"><span id="pNick"></span><b id="pName"></b><i id="pSub"></i></div><div id="pBars"></div><div id="pSp"></div><div id="pCb"></div></div>
     <div id="pGrid"></div>
     <div class="pf"><button class="gh" id="pRnd">RANDOM</button><button class="go" id="pGo">SELECT</button></div></div>
 
@@ -38,6 +38,7 @@
     <div class="pl b" id="hB"><i class="face"></i><div class="in"><b class="n"></b><div class="hp"><u></u><s></s><i></i></div><div class="st"><i></i></div></div></div>
     <button class="ic" id="bPause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
     <div class="sp a" id="mA"><i></i><b>SPECIAL</b></div><div class="sp b" id="mB"><i></i><b></b></div>
+    <div id="seq"></div>
     <div class="pops a" id="oA"></div><div class="pops b" id="oB"></div>
     <div id="drill" hidden></div>
   </div>
@@ -55,6 +56,7 @@
 
   <div id="board" class="pop" hidden><div class="box"><div class="kick">RARIBLE BOXING STARS · ARCADE</div><h2>GLOBAL LEADERBOARD</h2><div id="bRows"></div><div class="row2"><button class="go sm" data-close>CLOSE</button></div></div></div>
   <div id="how" class="pop" hidden><div class="box wide"><h2>CONTROLS</h2><div class="how" id="hBody"></div><div class="row2"><button class="go sm" data-close>GOT IT</button></div></div></div>
+  <div id="moves" class="pop" hidden><div class="box wide"><h2 id="vHead">COMBOS</h2><div class="mvs" id="vBody"></div><p class="note" id="vNote"></p><div class="row2"><button class="go sm" data-close>GOT IT</button></div></div></div>
   <div id="set" class="pop" hidden><div class="box"><h2>SETTINGS</h2>
     <div class="opt"><label>SOUND</label><div class="seg" data-k="sound"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
     <div class="opt"><label>MUSIC</label><div class="seg" data-k="music"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
@@ -63,6 +65,6 @@
     <div class="opt"><label>PICTURE</label><div class="seg n5" data-k="gfx"><button data-v="auto">AUTO</button><button data-v="low">LOW</button><button data-v="medium">MED</button><button data-v="high">HIGH</button><button data-v="ultra">ULTRA</button></div></div>
     <div class="opt"><label>VIBRATION</label><div class="seg" data-k="buzz"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
     <p class="note" id="gNote"></p><div class="row2"><button class="go sm" data-close>DONE</button></div></div></div>
-  <div id="pause" class="pop" hidden><div class="box"><h2>PAUSED</h2><button class="go" id="zGo">CONTINUE</button><button class="gh" id="zHow">CONTROLS</button><button class="gh" id="zSet">SETTINGS</button><button class="gh" id="zDummy" hidden></button><button class="gh red" id="zQuit">LEAVE THE RING</button></div></div>
+  <div id="pause" class="pop" hidden><div class="box"><h2>PAUSED</h2><button class="go" id="zGo">CONTINUE</button><button class="gh" id="zMov">COMBOS</button><button class="gh" id="zHow">CONTROLS</button><button class="gh" id="zSet">SETTINGS</button><button class="gh" id="zDummy" hidden></button><button class="gh red" id="zQuit">LEAVE THE RING</button></div></div>
 </div>
 <!--SCRIPT-->
