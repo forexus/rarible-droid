@@ -124,7 +124,7 @@ function GameWinners({ game }: { game: BoardGame }) {
         {period === "daily" ? (
           <>
             <p className="max-w-2xl text-sm text-mute">
-              A board day ends at 23:00 UTC and the board starts again. {daily?.prizes.length ? `The top three are then paid ${daily.prizes.map((n) => formatPts(n)).join(", ")} points.` : game === "rarible-golf" || game === "rarible-boxing-stars" ? `${label} has no daily prizes.` : "Daily prizes are switched off (DAILY_GAME_PRIZES on the bot), so nobody is paid."} Paused members are left off{daily?.prizes.length ? " and are not paid" : ""}.
+              A board day ends at 23:00 UTC and the board starts again. {daily?.prizes.length ? `The top three are then paid ${daily.prizes.map((n) => formatPts(n)).join(", ")} points.` : game === "rarible-golf" || game === "rarible-boxing-stars" || game === "trickmaster" ? `${label} has no daily prizes.` : "Daily prizes are switched off (DAILY_GAME_PRIZES on the bot), so nobody is paid."} Paused members are left off{daily?.prizes.length ? " and are not paid" : ""}.
             </p>
             <div className="flex flex-wrap items-center gap-2">
               <button type="button" disabled={!shown} onClick={() => setDay(shiftDay(shown, -1))} className="min-h-11 rounded-xl bg-white/5 px-4 text-sm font-semibold hover:bg-white/10 disabled:opacity-40">

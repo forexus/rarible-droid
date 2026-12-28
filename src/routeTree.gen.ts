@@ -33,6 +33,7 @@ import { Route as AdminStageRouteImport } from './routes/admin/stage'
 import { Route as PlayIndexRouteImport } from './routes/play/index'
 import { Route as PlayBlackjackRouteImport } from './routes/play/blackjack'
 import { Route as PlayBoxingRouteImport } from './routes/play/boxing'
+import { Route as PlayTrickmasterRouteImport } from './routes/play/trickmaster'
 import { Route as PlayBustABotRouteImport } from './routes/play/bust-a-bot'
 import { Route as PlayCurlingRouteImport } from './routes/play/curling'
 import { Route as PlayDailyFortuneRouteImport } from './routes/play/daily-fortune'
@@ -175,6 +176,11 @@ const PlayBoxingRoute = PlayBoxingRouteImport.update({
   path: '/play/boxing',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayTrickmasterRoute = PlayTrickmasterRouteImport.update({
+  id: '/play/trickmaster',
+  path: '/play/trickmaster',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayBustABotRoute = PlayBustABotRouteImport.update({
   id: '/play/bust-a-bot',
   path: '/play/bust-a-bot',
@@ -304,6 +310,7 @@ export interface FileRoutesByFullPath {
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/boxing': typeof PlayBoxingRoute
+  '/play/trickmaster': typeof PlayTrickmasterRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/curling': typeof PlayCurlingRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
@@ -350,6 +357,7 @@ export interface FileRoutesByTo {
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/boxing': typeof PlayBoxingRoute
+  '/play/trickmaster': typeof PlayTrickmasterRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/curling': typeof PlayCurlingRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
@@ -398,6 +406,7 @@ export interface FileRoutesById {
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
   '/play/boxing': typeof PlayBoxingRoute
+  '/play/trickmaster': typeof PlayTrickmasterRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/curling': typeof PlayCurlingRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
@@ -447,6 +456,7 @@ export interface FileRouteTypes {
     | '/admin/stage'
     | '/play/blackjack'
     | '/play/boxing'
+    | '/play/trickmaster'
     | '/play/bust-a-bot'
     | '/play/curling'
     | '/play/daily-fortune'
@@ -493,6 +503,7 @@ export interface FileRouteTypes {
     | '/admin/stage'
     | '/play/blackjack'
     | '/play/boxing'
+    | '/play/trickmaster'
     | '/play/bust-a-bot'
     | '/play/curling'
     | '/play/daily-fortune'
@@ -540,6 +551,7 @@ export interface FileRouteTypes {
     | '/admin/stage'
     | '/play/blackjack'
     | '/play/boxing'
+    | '/play/trickmaster'
     | '/play/bust-a-bot'
     | '/play/curling'
     | '/play/daily-fortune'
@@ -576,6 +588,7 @@ export interface RootRouteChildren {
   VerifyRoute: typeof VerifyRoute
   PlayBlackjackRoute: typeof PlayBlackjackRoute
   PlayBoxingRoute: typeof PlayBoxingRoute
+  PlayTrickmasterRoute: typeof PlayTrickmasterRoute
   PlayBustABotRoute: typeof PlayBustABotRoute
   PlayCurlingRoute: typeof PlayCurlingRoute
   PlayDailyFortuneRoute: typeof PlayDailyFortuneRoute
@@ -768,6 +781,13 @@ declare module '@tanstack/react-router' {
       path: '/play/boxing'
       fullPath: '/play/boxing'
       preLoaderRoute: typeof PlayBoxingRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/play/trickmaster': {
+      id: '/play/trickmaster'
+      path: '/play/trickmaster'
+      fullPath: '/play/trickmaster'
+      preLoaderRoute: typeof PlayTrickmasterRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/play/bust-a-bot': {
@@ -967,6 +987,7 @@ const rootRouteChildren: RootRouteChildren = {
   VerifyRoute: VerifyRoute,
   PlayBlackjackRoute: PlayBlackjackRoute,
   PlayBoxingRoute: PlayBoxingRoute,
+  PlayTrickmasterRoute: PlayTrickmasterRoute,
   PlayBustABotRoute: PlayBustABotRoute,
   PlayCurlingRoute: PlayCurlingRoute,
   PlayDailyFortuneRoute: PlayDailyFortuneRoute,

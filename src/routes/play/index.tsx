@@ -38,6 +38,14 @@ const originals = [
     webm: "/games/dump-guys/assets/Dump-Guys-promo.webm?v=3",
   },
   {
+    href: "/play/trickmaster",
+    title: "Trickmaster",
+    copy: "3D jet ski tricks on the open sea. Jump off real waves, flip, roll and pull forty tricks, from the Superman to the Kiss of Death. Two minutes, four skies, a daily leaderboard and an all-time one. Free to play.",
+    poster: "/games/trickmaster/assets/game-card.jpg?v=1",
+    video: "/games/trickmaster/assets/Trickmaster-promo.mp4?v=1",
+    webm: "/games/trickmaster/assets/Trickmaster-promo.webm?v=1",
+  },
+  {
     href: "/play/boxing",
     title: "Rarible Boxing Stars",
     copy: "3D arcade boxing. Forty fighters with their own stats and special attacks, five arenas, a title to win and a tournament of sixteen. Set the best arcade score on the global leaderboard. Free to play.",
