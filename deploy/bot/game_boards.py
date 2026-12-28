@@ -25,6 +25,8 @@ from typing import Any, Callable
 
 from aiohttp import web
 
+from offload import off
+
 # key: label shown on the site, name of the run on the bot, and the score limits.
 # PER_SEC and MAX are generous on purpose: they stop scores no one could reach, not strong play.
 GAMES: dict[str, dict[str, Any]] = {
@@ -274,7 +276,7 @@ def register(app: web.Application, *, signature_ok: Callable, staff_request: Cal
                 day = (today - timedelta(days=back)).isoformat()
                 if day in settled:
                     continue
-                rows = await asyncio.to_thread(settle, supabase(), mem(), day, award)
+                rows = await off(settle, supabase(), mem(), day, award)
                 settled.add(day)
                 paid.extend(rows)
         for row in paid:
@@ -309,7 +311,7 @@ def register(app: web.Application, *, signature_ok: Callable, staff_request: Cal
         if body is None:
             return web.json_response({"ok": False, "error": "Bad request."}, status=400)
         discord_id = str(body.get("discord_id") or "")
-        if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
             return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
         game = str(body.get("game") or "")
         now = time.time()
@@ -320,7 +322,7 @@ def register(app: web.Application, *, signature_ok: Callable, staff_request: Cal
         win = bool(GAMES[game].get("wins"))
         score = 0 if win else int(body["score"])
         try:
-            result = await asyncio.to_thread(record, supabase(), mem(), discord_id, game, score, win)
+            result = await off(record, supabase(), mem(), discord_id, game, score, win)
         except Exception as exc:
             _last.pop(f"{discord_id}|{game}", None)
             print(f"game score: {exc}")
@@ -364,7 +366,7 @@ def register(app: web.Application, *, signature_ok: Callable, staff_request: Cal
         if body is None:
             return web.json_response({"ok": False, "error": "Bad request."}, status=400)
         discord_id = str(body.get("discord_id") or "")
-        if not signature_ok(discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
+        if not await off(signature_ok, discord_id, str(body.get("t") or ""), str(body.get("s") or "")):
             return web.json_response({"ok": False, "error": "That verify link expired. Run /verify again."}, status=401)
         if not await staff_request(discord_id, body):
             return web.json_response({"ok": False, "error": "Only staff can remove scores."}, status=403)
@@ -372,7 +374,7 @@ def register(app: web.Application, *, signature_ok: Callable, staff_request: Cal
         if not target.isdigit() or (game != "all" and game not in GAMES):
             return web.json_response({"ok": False, "error": "Pick a member and a game."}, status=400)
         try:
-            await asyncio.to_thread(reset, supabase(), mem(), target, game)
+            await off(reset, supabase(), mem(), target, game)
         except Exception as exc:
             print(f"game score reset: {exc}")
             return web.json_response({"ok": False, "error": "The scores could not be removed."}, status=500)

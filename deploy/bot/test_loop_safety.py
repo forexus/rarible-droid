@@ -43,7 +43,7 @@ def signed(discord_id: str, **extra: Any) -> dict[str, Any]:
 
 # ------------------------------------------------------------------------------- static
 
-MODULES = ("rarible_droid.py", "house_games.py", "daily_fortune_http.py")
+MODULES = ("rarible_droid.py", "house_games.py", "daily_fortune_http.py", "game_boards.py")
 OFFLOADERS = {"off", "at_tables", "shared_read"}   # their arguments run in a worker thread
 
 
