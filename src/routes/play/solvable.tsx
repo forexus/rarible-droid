@@ -2,9 +2,10 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { SolvableControls } from "@/components/solvable-controls";
 import { toast } from "sonner";
-import { NeedLink, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
 import { useGameRun, postGameScore } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 
 export const Route = createFileRoute("/play/solvable")({ component: Page });
 
@@ -75,7 +76,11 @@ function Game() {
         cleared.current = false;
         return;
       }
-      if (practiceRef.current) return;
+      if (practiceRef.current) {
+        const score = Math.floor(Number(data.score)) || 0;
+        if (data.event === "game_over" && score > 0) unsaved(`Your score of ${score.toLocaleString("en-US")} was not saved.`);
+        return;
+      }
       if (data.event === "level_complete") {
         if (data.bonus === true) {
           award(BONUS, () => undefined);
@@ -124,9 +129,9 @@ function Page() {
       <p className="mt-2 max-w-xl text-sm text-mute">
         Gravity follows the face you are on. Roll the floating blocks, find every key and reach the exit. 10 points a level, 5 for a bonus round, and 25 more for clearing all 15.
       </p>
-      <NeedLink>
+      <OpenToAll>
         <Game />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }

@@ -2,10 +2,11 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { RAriControls } from "@/components/r-ari-controls";
-import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { useFloor } from "@/lib/store";
 import { useGameRun, postGameScore } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 
 export const Route = createFileRoute("/play/r-ari")({ component: Page });
 
@@ -28,9 +29,9 @@ function Page() {
         A chain of crystal balls rolls toward the core. Shoot into it, match three, break it before it arrives. Thirty stages in five zones, a boss at the end of each, and less time every stage. Every run starts at stage 1 with three lives. Free to play. Every {PAY.toLocaleString()} on the board pays 1 point, as soon as a stage clears, up to {CAP}.
       </p>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Cabinet />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }
@@ -133,7 +134,9 @@ function Cabinet() {
       // The game reports "gameover" once per run: out of lives, ended from the pause menu, or all 30 sectors cleared.
       if (data.event === "gameover") {
         const total = Math.max(0, Math.floor(Number(data.score) || 0));
-        if (!practiceRef.current && !awarded.current) void postGameScore("r-ari", total);
+        if (practiceRef.current) {
+          if (total > 0) unsaved(`Your score of ${total.toLocaleString("en-US")} was not saved.`);
+        } else if (!awarded.current) void postGameScore("r-ari", total);
         payout(total, true);
       }
     }

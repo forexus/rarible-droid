@@ -8,6 +8,7 @@ import { cn } from "@/lib/cn";
 import { banActive, useFloor, useMe } from "@/lib/store";
 import { loadTape, type TapePayload } from "@/lib/tape";
 import { confirmAccess, pullAccount, pullSharedRoles, restoreLogin, rollWeekly } from "@/lib/floor-api";
+import { useGuest } from "@/lib/guest";
 import { Avatar, BadgeCheck } from "./bits";
 
 const DISCORD_SERVER = "https://discord.com/channels/722374645528920105";
@@ -324,9 +325,35 @@ export function Shell({ children }: { children: ReactNode }) {
   );
 }
 
+/** Paused members and guests play, but nothing they do is saved. */
 export function usePractice(): boolean {
   const me = useMe();
-  return banActive(me);
+  const guest = useGuest();
+  return guest || banActive(me);
+}
+
+/** Around everything that anyone may play. Guests see one line that says what they are missing. */
+export function OpenToAll({ children }: { children: ReactNode }) {
+  return (
+    <>
+      <GuestNote />
+      {children}
+    </>
+  );
+}
+
+function GuestNote() {
+  if (!useGuest()) return null;
+  return (
+    <div className="mb-3 mt-3 flex items-center justify-between gap-3 rounded-xl border border-line bg-ink-2 py-2 pl-4 pr-2">
+      <p className="text-sm text-mute">
+        <b className="text-paper">You play as a guest.</b> Verify with Discord to save scores and earn points.
+      </p>
+      <Link to="/verify" className="inline-flex min-h-11 shrink-0 items-center rounded-lg bg-volt px-4 text-sm font-semibold text-ink">
+        Verify
+      </Link>
+    </div>
+  );
 }
 
 export function PauseNote() {
@@ -339,6 +366,7 @@ export function PauseNote() {
   );
 }
 
+/** Around what only members can use: raffles, stages, the daily spin. */
 export function NeedLink({ children }: { children: ReactNode }) {
   const onboarded = useFloor((s) => s.onboarded);
   if (onboarded) return children;

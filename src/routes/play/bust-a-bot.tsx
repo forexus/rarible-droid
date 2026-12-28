@@ -2,10 +2,11 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { BustControls } from "@/components/bust-controls";
-import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { useFloor } from "@/lib/store";
 import { useGameRun, postGameScore } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 
 export const Route = createFileRoute("/play/bust-a-bot")({ component: Page });
 
@@ -29,9 +30,9 @@ function Page() {
         Aim the cannon, match three crystal balls, drop the cluster. Thirty sectors in five zones, each with less time than the last. Every run starts at sector 1 with three lives. {STAKE} points a run. Every {PAY} on the board pays 1 point, as soon as a sector clears, up to {CAP}.
       </p>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Cabinet />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }
@@ -140,7 +141,9 @@ function Cabinet() {
       // The game reports "gameover" once per run: out of lives, ended from the pause menu, or all 30 sectors cleared.
       if (data.event === "gameover") {
         const total = Math.max(0, Math.floor(Number(data.score) || 0));
-        if (!practiceRef.current && !awarded.current) void postGameScore("bust-a-bot", total);
+        if (practiceRef.current) {
+          if (total > 0) unsaved(`Your score of ${total.toLocaleString("en-US")} was not saved.`);
+        } else if (!awarded.current) void postGameScore("bust-a-bot", total);
         payout(total, true);
       }
     }

@@ -1,7 +1,9 @@
 // Droid Blackjack 3D: menus, the heads-up display, and the glue between the Rarible Droid server
-// (which deals, decides and pays) and the 3D scene. This page never holds a hidden card: it only
-// shows what the server sends and asks the server to act.
+// (which deals, decides and pays) and the 3D scene. At those tables this page never holds a hidden
+// card: it only shows what the server sends and asks the server to act. Guests who have not verified
+// play the dealer at a practice table that runs in the page (practice.js).
 import { Scene3D } from './scene.js';
+import { PracticeTable } from './practice.js';
 import { audio, unlock, play, setSfx, setMusic } from './audio.js';
 
 const $ = (id) => document.getElementById(id);
@@ -9,7 +11,7 @@ const Q = new URLSearchParams(location.search);
 const embedded = Q.has('embed') && window.parent !== window;
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
 const scene = new Scene3D($('gl'));
-const S = { bridge: false, srv: null, net: false, pub: null, pubKey: '', mySeat: -1, lastEv: 0, deadline: 0, joined: false, sent: false, profile: { name: '', av: '' }, lastTick: 0, turnFor: '', bet: 0, lastBet: 50, betFor: '' };
+const S = { bridge: false, told: false, practice: null, srv: null, net: false, pub: null, pubKey: '', mySeat: -1, lastEv: 0, deadline: 0, joined: false, sent: false, profile: { name: '', av: '' }, lastTick: 0, turnFor: '', bet: 0, lastBet: 50, betFor: '' };
 window.DroidBlackjack = { S, scene };
 
 // ---------- small helpers ----------
@@ -40,15 +42,19 @@ const emptyPub = () => ({ ...demoPub(), phase: 'idle', dealer: [], seats: new Ar
 let askN = 0;
 const asking = new Map();
 function ask(action, body = {}) {
+  if (S.practice) return Promise.resolve(S.practice.act(action, body));
   return new Promise((done) => {
     const id = ++askN; asking.set(id, done);
     toSite({ channel: 'droid-blackjack-room', id, action, body });
     setTimeout(() => { if (asking.delete(id)) done({ ok: false, stale: true }); }, 9000);
   });
 }
+const FOR_MEMBERS = 'Tables with other players are for verified members. Verify on this page to join them.';
 async function startServer(action, where) {
   unlock(); play('whoosh');
-  if (!S.bridge) { const msg = 'The blackjack tables run on Rarible Droid. Open the game there to play.'; $('oMsg').textContent = msg; toast(msg); return; }
+  if (embedded && !S.told) { toast('The table is not ready yet. Try again in a moment.'); toSite({ channel: 'droid-blackjack-hello' }); return; }
+  S.practice = !S.bridge && where.table === 'solo' ? new PracticeTable() : null;
+  if (!S.bridge && !S.practice) { const msg = embedded ? FOR_MEMBERS : 'The blackjack tables run on Rarible Droid. Open the game there to play.'; $('oMsg').textContent = msg; toast(msg); return; }
   $('oMsg').textContent = action === 'open' ? 'Opening a table...' : 'Joining...';
   const view = await ask(action, where);
   if (!view || view.closed || !Array.isArray(view.seats) || (!view.ok && !(view.you >= 0))) { const msg = (view && view.error) || 'Could not reach the table. Try again in a moment.'; $('oMsg').textContent = msg; toast(msg); return; }
@@ -80,7 +86,7 @@ function toMenu() {
   if (S.net && S.srv) ask('leave', S.srv);
   S.net = false; S.pub = null; scene.mode = 'menu'; scene.mySeat = -2; scene.setView(-1); scene.sync(demoPub(), true); scene.active = null;
   show('hud', false); show('menu'); status();
-  S.srv = null;
+  S.srv = S.practice = null;
   if (/[#&]p=/.test(location.hash)) history.replaceState(null, '', location.pathname + location.search);
 }
 function status() { toSite({ channel: 'droid-blackjack-status', show: !!S.net }); }
@@ -210,7 +216,7 @@ function hud() {
 
   const me = S.mySeat >= 0 ? pub.seats[S.mySeat] : null, points = pub.mode === 'points', shared = pub.mode !== 'solo';
   $('vHand').disabled = !(me && me.hands.length); if (scene.close === 'hand' && $('vHand').disabled) setClose(null);
-  const stakes = pub.mode === 'solo' ? ' · <b style="color:var(--volt)">WIN A ROUND: +50 PTS</b>' : points ? ` · Buy-in ${fmt(pub.buy)} pts` + (typeof pub.limit === 'number' ? ` · Today's limit left: ${fmt(pub.limit)} pts` : '') : ' · Play chips';
+  const stakes = pub.practice ? ' · Practice with play chips' : pub.mode === 'solo' ? ' · <b style="color:var(--volt)">WIN A ROUND: +50 PTS</b>' : points ? ` · Buy-in ${fmt(pub.buy)} pts` + (typeof pub.limit === 'number' ? ` · Today's limit left: ${fmt(pub.limit)} pts` : '') : ' · Play chips';
   const code = shared && S.srv ? S.srv.code : '';
   $('info').innerHTML = `<b>BLACKJACK</b> · Bets ${pub.min}-${pub.max}${stakes}` + (code ? ` · <span class="code" id="copy">Table ${String(code).replace(/[<>&]/g, '')} ⧉</span>` : '');
   if (code) $('copy').onclick = async () => { const link = inviteLink(); try { await navigator.clipboard.writeText(link); toast('Invite link copied'); } catch (e) { window.prompt('Copy this invite link', link); } };
@@ -280,7 +286,7 @@ addEventListener('keydown', (e) => {
 
 // ---------- menus ----------
 $('bSolo').onclick = () => startServer('sit', { table: 'solo' });
-$('bOnline').onclick = () => { unlock(); play('ui'); show('menu', false); show('online'); $('oMsg').textContent = ''; pickStake(stake); listTables(); };
+$('bOnline').onclick = () => { unlock(); play('ui'); if (embedded && S.told && !S.bridge) { toast(FOR_MEMBERS); return; } show('menu', false); show('online'); $('oMsg').textContent = ''; pickStake(stake); listTables(); };
 $('oBack').onclick = () => { play('ui'); show('online', false); show('menu'); clearInterval(S.listT); };
 function listTables() {
   clearInterval(S.listT);
@@ -364,7 +370,7 @@ addEventListener('message', (ev) => {
   if (ev.origin !== location.origin || !ev.data) return;
   if (ev.data.channel === 'droid-blackjack-room-view') { const done = asking.get(ev.data.id); if (done) { asking.delete(ev.data.id); done(ev.data.view || { ok: false, stale: true }); } return; }
   if (ev.data.channel !== 'droid-blackjack-member') return;
-  S.bridge = ev.data.rooms === true; $('soloSub').hidden = !S.bridge;
+  S.told = true; S.bridge = ev.data.rooms === true; $('soloSub').hidden = !S.bridge;
   S.profile = { name: String(ev.data.name || '').slice(0, 18), av: /^https:\/\//.test(ev.data.avatar || '') ? String(ev.data.avatar).slice(0, 300) : '' };
 });
 

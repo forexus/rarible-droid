@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/bits";
 import { PlayingCard } from "@/components/playing-card";
-import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts, freshDeck, shuffle } from "@/lib/cards";
 import { cn } from "@/lib/cn";
 import { score5 } from "@/lib/poker";
@@ -195,9 +195,9 @@ function Page() {
       <h1 className="mt-1 font-wordmark text-4xl">Tic Tac Toe</h1>
       <p className="mt-1 max-w-xl text-sm text-mute">Poker on a 3×3 board. Your two cards plus any full row, column, or diagonal. The best hand takes the pot.</p>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Game />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }

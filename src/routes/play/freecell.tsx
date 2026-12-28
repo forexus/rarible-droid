@@ -4,11 +4,12 @@ import { toast } from "sonner";
 import { Button } from "@/components/bits";
 import { useCardDrag } from "@/components/card-drag";
 import { PlayingCard } from "@/components/playing-card";
-import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell, usePractice } from "@/components/shell";
 import { cn } from "@/lib/cn";
 import { dealFreeCell, freeCellStuck, freeCellWon, moveFreeCell, sendFreeHome, type FreeCellState, type PileCard } from "@/lib/solitaire";
 import { useFloor } from "@/lib/store";
 import { useGameRun } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 
 export const Route = createFileRoute("/play/freecell")({ component: Page });
 
@@ -22,9 +23,9 @@ function Page() {
       <h1 className="mt-1 font-wordmark text-4xl">FreeCell</h1>
       <p className="mt-1 max-w-xl text-sm text-mute">Every card is face up. Build home by suit. Drag a run, or tap a card and then a cell, column, or home. A clear pays 80.</p>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Game />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }
@@ -104,7 +105,7 @@ function Game() {
     if (!won || paid) return;
     setPaid(true);
     if (practice) {
-      toast("Clear. Practice — no points.");
+      unsaved("Cleared, but it earned no points.");
       return;
     }
     const res = useFloor.getState().movePoints("me", 80, "FreeCell clear", "earn");

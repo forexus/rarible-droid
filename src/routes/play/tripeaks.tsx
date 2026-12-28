@@ -3,11 +3,12 @@ import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/bits";
 import { PlayingCard } from "@/components/playing-card";
-import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell, usePractice } from "@/components/shell";
 import { cn } from "@/lib/cn";
 import { dealTri, triAdjacent, triFree, triPositions, triStuck, type TriState } from "@/lib/solitaire";
 import { useFloor } from "@/lib/store";
 import { useGameRun } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 
 export const Route = createFileRoute("/play/tripeaks")({ component: Page });
 
@@ -20,9 +21,9 @@ function Page() {
       <h1 className="mt-1 font-wordmark text-4xl">TriPeaks Solitaire</h1>
       <p className="mt-1 max-w-xl text-sm text-mute">Clear a free card one rank off the waste. Aces wrap to kings. A clear pays 50.</p>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Game />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }
@@ -63,7 +64,7 @@ function Game() {
     if (!done || paid) return;
     setPaid(true);
     if (practice) {
-      toast("Clear. Practice — no points.");
+      unsaved("Cleared, but it earned no points.");
       return;
     }
     const res = useFloor.getState().movePoints("me", 50, "TriPeaks clear", "earn");

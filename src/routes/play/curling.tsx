@@ -2,10 +2,11 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import gameVersion from "../../../public/games/curling-legends/version.json";
-import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { useFloor } from "@/lib/store";
 import { useGameRun } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 
 export const Route = createFileRoute("/play/curling")({ component: Page });
 
@@ -31,9 +32,9 @@ function Page() {
         3D arcade curling on a lane of mirror ice among the stars. Slide granite down the ice, curl it round the guards and sweep it to the button. Outscore the Droid over the ends: {WIN} points for a win, {LOSS} for a finished match you lose. Free to play.
       </p>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Cabinet />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }
@@ -100,6 +101,7 @@ function Cabinet() {
       // The game reports "gameover" once a match: after the last stone, or when the match is ended from the pause menu.
       if (data.event === "gameover") {
         setLive(false);
+        if (practiceRef.current && data.finished === true) unsaved("This match earned no points.");
         if (paid.current) return;
         paid.current = true;
         if (data.finished !== true) {

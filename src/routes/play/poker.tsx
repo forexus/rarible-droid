@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import gameVersion from "../../../public/games/droid-holdem/version.json";
-import { NeedLink, PauseNote, Shell } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell } from "@/components/shell";
 import { roomSync } from "@/lib/floor-api";
+import { isGuest } from "@/lib/guest";
 import { useFloor } from "@/lib/store";
 
 export const Route = createFileRoute("/play/poker")({ component: Page });
@@ -47,9 +48,11 @@ function Game() {
       if (data.channel === "droid-holdem-status") setAtTable(data.show === true);
       // the game asks who is playing, so the table shows the member's name and picture
       if (data.channel === "droid-holdem-hello") {
+        // guests get the practice table inside the game; the tables on the server are for members
+        const guest = isGuest();
         const me = useFloor.getState().members.find((m) => m.id === "me");
         const avatar = me?.avatarUrl && me.avatarUrl.startsWith("https://") ? me.avatarUrl : "";
-        frameWindow.postMessage({ channel: "droid-holdem-member", name: me?.name ?? "", avatar, rooms: true }, window.location.origin);
+        frameWindow.postMessage({ channel: "droid-holdem-member", name: guest ? "" : (me?.name ?? ""), avatar, rooms: !guest }, window.location.origin);
       }
       // a request for a server-run table. Only known actions and plain values are passed on; the
       // server checks everything again, this just keeps junk off the wire.
@@ -102,9 +105,9 @@ function Page() {
         Play the house droids with free chips and earn 200 points for every hand you win, or open a table for friends: with play chips, or for Discord points with a 10,000-point buy-in.
       </p>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Game />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }

@@ -1,6 +1,6 @@
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
-import { Shell, NeedLink } from "@/components/shell";
+import { Shell, OpenToAll } from "@/components/shell";
 import { warmCards } from "@/components/playing-card";
 import { gameHidden } from "@/lib/floor-api";
 
@@ -170,15 +170,15 @@ function PlayPage() {
     <Shell>
       <p className="text-xs font-semibold uppercase tracking-widest text-volt">Tables</p>
       <h1 className="mt-2 font-wordmark text-4xl">Play</h1>
-      <p className="mt-2 max-w-xl text-sm text-mute">Wins add points. 100 points buys a raffle ticket. Points also rank the weekly board. They are not a cash reward. Packs and sales open from Live Activity.</p>
+      <p className="mt-2 max-w-xl text-sm text-mute">The games are open to everyone. Verified members save scores and earn points. 100 points buys a raffle ticket. Points also rank the weekly board. They are not a cash reward. Packs and sales open from Live Activity.</p>
       <div className="mt-6">
-        <NeedLink>
+        <OpenToAll>
           <Group title="Daily quests" items={dailyQuests} />
           <Group title="Rarible Originals" items={originals} />
           <Group title="Arcade" items={arcade} />
           <Group title="Casino" items={casino} />
           <Group title="Relaxation" items={relax} />
-        </NeedLink>
+        </OpenToAll>
       </div>
     </Shell>
   );

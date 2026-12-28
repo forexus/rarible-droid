@@ -2,7 +2,7 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/bits";
-import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { cn } from "@/lib/cn";
 import {
@@ -53,9 +53,9 @@ function Page() {
   return (
     <Shell>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Machine />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }
@@ -163,7 +163,8 @@ function Machine() {
     if (practice) {
       result = pull(state, mask);
       if (purse < result.cost) {
-        toast("Practice purse is empty.");
+        setPurse(400);
+        toast("Play chips topped up. Pull again.");
         return;
       }
       setPurse((p) => p - result.cost);

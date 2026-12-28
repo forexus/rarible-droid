@@ -3,9 +3,10 @@ import { useEffect, useRef, useState } from "react";
 import { DumpGuysControls } from "@/components/dump-guys-controls";
 import { toast } from "sonner";
 import gameVersion from "../../../public/games/dump-guys/version.json";
-import { NeedLink, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
 import { dumpGuysRoomSet, dumpGuysRooms, useGameRun, postGameScore } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 
 export const Route = createFileRoute("/play/dump-guys")({ component: Page });
 
@@ -91,6 +92,7 @@ function Game() {
       if (data.channel === "dump-guys-run-end") {
         credit(data);
         if (data.crowned === true && !practiceRef.current) void postGameScore("dump-guys", 0, { win: true });
+        else if (data.crowned === true) unsaved("You took the crown, but the win was not saved.");
       }
       if (data.channel === "dump-guys-status") {
         // tell the game this page draws the phone buttons, so it can hide its own
@@ -152,9 +154,9 @@ function Page() {
       <p className="mt-2 max-w-xl text-sm text-mute">
         Twenty beans. Five knockout rounds across floating islands. One crown. Play solo or online with friends. Win a solo show for 100 points, or an online show for 1,000.
       </p>
-      <NeedLink>
+      <OpenToAll>
         <Game />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }

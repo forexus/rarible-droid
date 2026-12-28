@@ -2,10 +2,11 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { RStackControls } from "@/components/r-stack-controls";
-import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { useFloor } from "@/lib/store";
 import { useGameRun, postGameScore } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 
 export const Route = createFileRoute("/play/r-stack")({ component: Page });
 
@@ -28,9 +29,9 @@ function Page() {
         Glass blocks fall onto a turning drum. Turn it under the piece, fill a whole ring of twenty-four and it shatters. There are no side walls, only the top. Thirty levels in five zones, a level every four rings, and the pieces fall faster every level. Free to play. Every {PAY.toLocaleString()} on the board pays 1 point, as soon as a level clears, up to {CAP}.
       </p>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Cabinet />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }
@@ -133,7 +134,9 @@ function Cabinet() {
       // The game reports "gameover" once per run: stacked out, ended from the pause menu, or all 30 levels cleared.
       if (data.event === "gameover") {
         const total = Math.max(0, Math.floor(Number(data.score) || 0));
-        if (!practiceRef.current && !awarded.current) void postGameScore("r-stack", total);
+        if (practiceRef.current) {
+          if (total > 0) unsaved(`Your score of ${total.toLocaleString("en-US")} was not saved.`);
+        } else if (!awarded.current) void postGameScore("r-stack", total);
         payout(total, true);
       }
     }
