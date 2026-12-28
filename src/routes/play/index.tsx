@@ -41,9 +41,9 @@ const originals = [
     href: "/play/boxing",
     title: "Rarible Boxing Stars",
     copy: "3D arcade boxing. Forty fighters with their own stats and special attacks, five arenas, a title to win and a tournament of sixteen. Set the best arcade score on the global leaderboard. Free to play.",
-    poster: "/games/rarible-boxing-stars/assets/game-card.jpg?v=1",
-    video: "/games/rarible-boxing-stars/assets/Rarible-Boxing-Stars-promo.mp4?v=1",
-    webm: "/games/rarible-boxing-stars/assets/Rarible-Boxing-Stars-promo.webm?v=1",
+    poster: "/games/rarible-boxing-stars/assets/game-card.jpg?v=2",
+    video: "/games/rarible-boxing-stars/assets/Rarible-Boxing-Stars-promo.mp4?v=2",
+    webm: "/games/rarible-boxing-stars/assets/Rarible-Boxing-Stars-promo.webm?v=2",
   },
   {
     href: "/play/golf",
