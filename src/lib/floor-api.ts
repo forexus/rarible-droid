@@ -593,6 +593,10 @@ export const BOARD_GAMES = [
   { key: "trickmaster", label: "Trickmaster" },
 ] as const;
 export type BoardGame = (typeof BOARD_GAMES)[number]["key"];
+// Games that are switched off for players: no card, no leaderboard tab, and the page leads back to Play.
+// Scores stay in the database and admins still see the board. Take a game off this list to bring it back.
+const HIDDEN_GAMES: readonly BoardGame[] = ["rarible-boxing-stars"];
+export const gameHidden = (game: BoardGame) => HIDDEN_GAMES.includes(game);
 
 // Golf is won with the lowest round, and a board ranks the highest score first. So a round of nine
 // is kept as GOLF_BASE minus its strokes, and turned back into strokes wherever it is shown.
