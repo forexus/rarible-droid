@@ -5,13 +5,13 @@ import { Avatar, BadgeCheck } from "@/components/bits";
 import { BlockTabs, BoardRow, dayText, untilText } from "@/components/board-bits";
 import { Shell } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
-import { BOARD_GAMES, boardScore, loadBoard, loadGameBoard, resetGameScores, type BoardGame, type BoardRow as WeeklyRow, type DailyBoard, type GameBoardRow } from "@/lib/floor-api";
+import { BOARD_GAMES, boardScore, gameHidden, loadBoard, loadGameBoard, resetGameScores, type BoardGame, type BoardRow as WeeklyRow, type DailyBoard, type GameBoardRow } from "@/lib/floor-api";
 import { Flag } from "@/lib/flags";
 import { useFloor, useMe } from "@/lib/store";
 
 type Tab = "weekly" | BoardGame;
 type Period = "daily" | "all";
-const TABS: { key: Tab; label: string; kicker: string }[] = [{ key: "weekly", label: "Weekly", kicker: "Points" }, ...BOARD_GAMES.map((g) => ({ ...g, kicker: "Game" }))];
+const TABS: { key: Tab; label: string; kicker: string }[] = [{ key: "weekly", label: "Weekly", kicker: "Points" }, ...BOARD_GAMES.filter((g) => !gameHidden(g.key)).map((g) => ({ ...g, kicker: "Game" }))];
 const PERIODS: { key: Period; label: string }[] = [
   { key: "all", label: "All time" },
   { key: "daily", label: "Today" },

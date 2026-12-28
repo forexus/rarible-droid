@@ -1,12 +1,17 @@
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, redirect } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import gameVersion from "../../../public/games/rarible-boxing-stars/version.json";
 import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
-import { loadGameBoard, postGameScore, startRun, useGameRun } from "@/lib/floor-api";
+import { gameHidden, loadGameBoard, postGameScore, startRun, useGameRun } from "@/lib/floor-api";
 import { useMe } from "@/lib/store";
 
-export const Route = createFileRoute("/play/boxing")({ component: Page });
+export const Route = createFileRoute("/play/boxing")({
+  beforeLoad: () => {
+    if (gameHidden("rarible-boxing-stars")) throw redirect({ to: "/play" });
+  },
+  component: Page,
+});
 
 // Boxing pays no Discord Points. The score of an arcade run goes to the global leaderboard when the run
 // ends; tournaments, quick fights and training are for fun.

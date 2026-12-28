@@ -2,6 +2,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { Shell, NeedLink } from "@/components/shell";
 import { warmCards } from "@/components/playing-card";
+import { gameHidden } from "@/lib/floor-api";
 
 export const Route = createFileRoute("/play/")({ component: PlayPage });
 
@@ -47,6 +48,7 @@ const originals = [
   },
   {
     href: "/play/boxing",
+    hidden: gameHidden("rarible-boxing-stars"),
     title: "Rarible Boxing Stars",
     copy: "3D arcade boxing. Forty fighters with their own stats and special attacks, five arenas, a title to win and a tournament of sixteen. Set the best arcade score on the global leaderboard. Free to play.",
     poster: "/games/rarible-boxing-stars/assets/game-card.jpg?v=2",
