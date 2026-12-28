@@ -89,7 +89,7 @@ function VerifyPage() {
           <ol className="list-decimal space-y-1 pl-5 text-sm text-mute">
             <li>Join the Rarible Discord server (already in it? Continue to Discord).</li>
             <li>Type /verify. The reply is only visible to you.</li>
-            <li>Open that link in this browser and connect your wallet. That is how you get Discord roles, and how the minigames, raffles, and the point system unlock.</li>
+            <li>Open that link in this browser and connect your wallet. That is how your scores are saved, how you earn points, and how you get Discord roles and enter raffles. The games are open to everyone.</li>
           </ol>
           <div className="grid gap-2 sm:flex sm:flex-wrap">
             <a href={APP} className="inline-flex min-h-11 items-center justify-center rounded-lg bg-volt px-4 text-sm font-semibold text-ink">

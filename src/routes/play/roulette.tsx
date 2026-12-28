@@ -1,8 +1,9 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import gameVersion from "../../../public/games/droid-roulette/version.json";
-import { NeedLink, PauseNote, Shell } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell } from "@/components/shell";
 import { roomSync } from "@/lib/floor-api";
+import { isGuest } from "@/lib/guest";
 import { useFloor, useMe } from "@/lib/store";
 
 export const Route = createFileRoute("/play/roulette")({ component: Page });
@@ -54,8 +55,9 @@ function Game() {
       }
       // the game asks who is playing and what they hold
       if (data.channel === "droid-roulette-hello") {
+        const guest = isGuest(); // guests get the practice wheel inside the game
         const me = useFloor.getState().members.find((m) => m.id === "me");
-        frameWindow.postMessage({ channel: "droid-roulette-member", name: me?.name ?? "", points: me?.points ?? 0, rooms: true }, window.location.origin);
+        frameWindow.postMessage({ channel: "droid-roulette-member", name: guest ? "" : (me?.name ?? ""), points: me?.points ?? 0, rooms: !guest }, window.location.origin);
       }
       // a request for the wheel. Only known actions and well-formed spots are passed on, and the chip
       // is always 100; the server checks everything again, this just keeps junk off the wire.
@@ -124,9 +126,9 @@ function Page() {
         One wheel for everyone at the table. Put 100-point chips on numbers, lines, corners or the outside bets, then watch the ball land. Yellow is red. Winnings count toward the daily limit of 20,000 points from games.
       </p>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Game />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }

@@ -2,10 +2,11 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { OrbitControls } from "@/components/orbit-controls";
-import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { useFloor } from "@/lib/store";
 import { useGameRun, postGameScore } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 
 export const Route = createFileRoute("/play/orbit")({ component: Page });
 
@@ -29,9 +30,9 @@ function Page() {
         Spin the yellow ship, break the rocks before they break you, and grab the weapons that drift out of the gold crystals: twin bolts, spread, lance, burst shells, seekers, chain lightning and nova. Thirty waves in five zones, with a boss at the end of each. Three ships a run. {STAKE} points a run. Every {PAY.toLocaleString()} on the board pays 1 point, as soon as a wave clears, up to {CAP}.
       </p>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Cabinet />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }
@@ -140,7 +141,9 @@ function Cabinet() {
       // The game reports "gameover" once per run: out of ships, ended from the pause menu, or all 30 waves cleared.
       if (data.event === "gameover") {
         const total = Math.max(0, Math.floor(Number(data.score) || 0));
-        if (!practiceRef.current && !awarded.current) void postGameScore("orbit-rush", total);
+        if (practiceRef.current) {
+          if (total > 0) unsaved(`Your score of ${total.toLocaleString("en-US")} was not saved.`);
+        } else if (!awarded.current) void postGameScore("orbit-rush", total);
         payout(total, true);
       }
     }

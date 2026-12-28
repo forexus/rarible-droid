@@ -29,7 +29,7 @@ function Home() {
       <p className="font-wordmark text-sm text-volt">Lobby</p>
       <h1 className="mt-2 max-w-3xl font-wordmark text-4xl leading-none sm:text-6xl">The floor, in one droid.</h1>
       <p className="mt-4 max-w-xl text-base text-mute">
-        Your community playground for games, points, and raffles. Link your Discord account and wallet to join the games.
+        Your community playground for games, points, and raffles. The games are open to everyone. Link your Discord account and wallet to save scores and earn points.
       </p>
       <div className="mt-5 flex flex-wrap gap-2">
         {onboarded && me ? (

@@ -2,8 +2,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import gameVersion from "../../../public/games/rarible-golf/version.json";
-import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell, usePractice } from "@/components/shell";
 import { GOLF_BASE, golfToPar, loadGameBoard, postGameScore, startRun, useGameRun } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 import { useMe } from "@/lib/store";
 
 export const Route = createFileRoute("/play/golf")({ component: Page });
@@ -28,9 +29,9 @@ function Page() {
         Nine holes on a headland between the pines and the sea. Read the wind, shape the shot, trust the putt. Finish nine holes of stroke play on Pro or Legend and your best round goes on the global leaderboard. Free to play.
       </p>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Cabinet />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }
@@ -82,7 +83,7 @@ function Cabinet() {
       const score = Number(data.score);
       if (!Number.isSafeInteger(score) || score <= 0) return;
       if (latest.current.practice) {
-        toast("Practice. This round is not on the leaderboard.");
+        unsaved("This round is not on the leaderboard.");
         return;
       }
       const res = await postGameScore("rarible-golf", score);

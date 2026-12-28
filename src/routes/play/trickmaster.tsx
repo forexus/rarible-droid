@@ -2,8 +2,9 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import gameVersion from "../../../public/games/trickmaster/version.json";
-import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell, usePractice } from "@/components/shell";
 import { loadGameBoard, postGameScore, startRun, useGameRun } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 import { useMe } from "@/lib/store";
 
 export const Route = createFileRoute("/play/trickmaster")({ component: Page });
@@ -28,9 +29,9 @@ function Page() {
         Jet ski tricks on the open sea. Jump off the waves, flip, roll, spin and let go of everything, then land it. Forty tricks in four sets, sixteen challenges and a free ride in any weather. Your best arcade run goes on the leaderboard. Free to play.
       </p>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Cabinet />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }
@@ -85,7 +86,7 @@ function Cabinet() {
       const score = Number(data.score);
       if (!Number.isSafeInteger(score) || score <= 0) return;
       if (latest.current.practice) {
-        toast("Practice. This run is not on the leaderboard.");
+        unsaved("This run is not on the leaderboard.");
         return;
       }
       const res = await postGameScore("trickmaster", score);

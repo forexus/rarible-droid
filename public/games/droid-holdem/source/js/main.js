@@ -12,7 +12,7 @@ const Q = new URLSearchParams(location.search);
 const embedded = Q.has('embed') && window.parent !== window;
 const fmt = (n) => Math.round(n).toLocaleString('en-US');
 const scene = new Scene3D($('gl'));
-const S = { bridge: false, srv: null, net: null, host: null, sealer: null, pub: null, pubKey: '', my: null, mySeat: -1, lastEv: 0, deadline: 0, joined: false, sent: false, profile: { name: '', av: '' }, lastTick: 0, turnFor: '' };
+const S = { bridge: false, told: false, srv: null, net: null, host: null, sealer: null, pub: null, pubKey: '', my: null, mySeat: -1, lastEv: 0, deadline: 0, joined: false, sent: false, profile: { name: '', av: '' }, lastTick: 0, turnFor: '' };
 window.DroidHoldem = { S, scene };
 
 // ---------- small helpers ----------
@@ -67,7 +67,9 @@ function serverNet() {
     toHost: (d) => { ask(d.a, { ...S.srv, amount: d.amt }).then(takeView); },
   };
 }
+const FOR_MEMBERS = 'Tables with other players are for verified members. Verify on this page to join them.';
 async function startServer(action, where) {
+  if (embedded && S.told && !S.bridge) { unlock(); toast(FOR_MEMBERS); return; }
   unlock(); play('whoosh');
   $('oMsg').textContent = action === 'open' ? 'Opening a table...' : 'Joining...';
   const view = await ask(action, where);
@@ -252,7 +254,7 @@ function handWords(my, board) {
 }
 function send(a, amt) { if (!S.net || !S.pub || S.sent) return; S.sent = true; play('ui'); S.net.toHost({ a, amt, h: S.pub.hand }); show('acts', false); show('raiseRow', false); }
 $('aFold').onclick = () => send('fold');
-$('aCall').onclick = () => send(S.pub.L.check ? 'check' : 'call');
+$('aCall').onclick = () => S.pub && S.pub.L && send(S.pub.L.check ? 'check' : 'call');
 $('aRaise').onclick = () => {
   const mode = $('aRaise').dataset.mode;
   if (mode === 'back') { S.net.toHost({ a: 'back' }); play('ui'); return; }
@@ -272,8 +274,8 @@ addEventListener('keydown', (e) => {
 });
 
 // ---------- menus ----------
-$('bSolo').onclick = () => (S.bridge ? startServer('sit', { table: 'droids' }) : start('solo'));
-$('bOnline').onclick = () => { unlock(); play('ui'); show('menu', false); show('online'); $('oMsg').textContent = ''; pickStake(stake); listTables(); };
+$('bSolo').onclick = () => (embedded && !S.told ? (toast('The table is not ready yet. Try again in a moment.'), toSite({ channel: 'droid-holdem-hello' })) : S.bridge ? startServer('sit', { table: 'droids' }) : start('solo'));
+$('bOnline').onclick = () => { unlock(); play('ui'); if (embedded && S.told && !S.bridge) { toast(FOR_MEMBERS); return; } show('menu', false); show('online'); $('oMsg').textContent = ''; pickStake(stake); listTables(); };
 $('oBack').onclick = () => { play('ui'); show('online', false); show('menu'); clearInterval(S.listT); };
 // The list of open tables (on Rarible Droid, where every table runs on the server).
 function listTables() {
@@ -366,7 +368,7 @@ addEventListener('message', (ev) => {
   if (ev.origin !== location.origin || !ev.data) return;
   if (ev.data.channel === 'droid-holdem-room-view') { const done = asking.get(ev.data.id); if (done) { asking.delete(ev.data.id); done(ev.data.view || { ok: false, stale: true }); } return; }
   if (ev.data.channel !== 'droid-holdem-member') return;
-  S.bridge = ev.data.rooms === true; $('soloSub').hidden = !S.bridge;
+  S.told = true; S.bridge = ev.data.rooms === true; $('soloSub').hidden = !S.bridge;
   S.profile = { name: String(ev.data.name || '').slice(0, 18), av: /^https:\/\//.test(ev.data.avatar || '') ? String(ev.data.avatar).slice(0, 300) : '' };
   if (S.net) S.net.setMine('p', S.profile);
 });

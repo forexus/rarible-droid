@@ -44,11 +44,15 @@ function ask(action, body = {}) {
     setTimeout(() => { if (asking.delete(id)) done({ ok: false, stale: true }); }, 9000);
   });
 }
+function usePractice() {
+  S.practice = S.practice || new PracticeWheel(() => nowMs() / 1000); S.points = S.practice.points;
+  $('sitSub').textContent = 'Practice wheel with play chips'; show('hLimit', false);
+}
 function poll() { if (!S.net || (document.hidden && !manual)) return; ask('state').then(take); }
 
 async function sit() {
   unlock(); play('whoosh');
-  if (embedded && !S.bridge) { toast('The table is not ready yet. Try again in a moment.'); toSite({ channel: 'droid-roulette-hello' }); return; }
+  if (embedded && !S.bridge && !S.practice) { toast('The table is not ready yet. Try again in a moment.'); toSite({ channel: 'droid-roulette-hello' }); return; }
   const view = await ask('here');
   if (!view || view.stale || (view.ok === false && !view.phase)) { toast((view && view.error) || 'The table did not answer. Try again.'); return; }
   S.net = true; S.phase = ''; S.spunFor = S.paidFor = S.calledFor = -1; S.mine = {}; S.order = []; S.pending.clear(); S.joinedAt = nowMs();
@@ -234,10 +238,11 @@ addEventListener('pointerdown', unlock, { once: true });
 addEventListener('message', (ev) => {
   if (ev.origin !== location.origin || !ev.data) return;
   if (ev.data.channel === 'droid-roulette-room-view') { const done = asking.get(ev.data.id); if (done) { asking.delete(ev.data.id); done(ev.data.view || { ok: false, stale: true }); } return; }
-  if (ev.data.channel === 'droid-roulette-points') { if (Number.isFinite(ev.data.points)) { S.points = Number(ev.data.points); if (S.net) hud(S.others); } return; }
+  if (ev.data.channel === 'droid-roulette-points') { if (!S.practice && Number.isFinite(ev.data.points)) { S.points = Number(ev.data.points); if (S.net) hud(S.others); } return; }
   if (ev.data.channel !== 'droid-roulette-member') return;
-  S.bridge = ev.data.rooms === true; S.profile = { name: String(ev.data.name || '').slice(0, 24) };
-  if (Number.isFinite(ev.data.points)) S.points = Number(ev.data.points);
+  S.bridge = ev.data.rooms === true;
+  if (!S.bridge && !S.practice) usePractice();   // a guest who has not verified: a wheel of their own, with play chips S.profile = { name: String(ev.data.name || '').slice(0, 24) };
+  if (S.bridge && Number.isFinite(ev.data.points)) S.points = Number(ev.data.points);
 });
 
 // ---------- main loop ----------
@@ -309,7 +314,7 @@ function filmKit() {
 (async () => {
   await scene.init();
   if (Q.has('film')) { scene.resize(); window.DroidRoulette.film = filmKit(); show('load', false); return; }
-  if (S.practice) { $('sitSub').textContent = 'Practice wheel with play chips'; show('hLimit', false); S.points = S.practice.points; }
+  if (S.practice) usePractice();
   addEventListener('resize', () => scene.resize());
   if (window.ResizeObserver) new ResizeObserver(() => scene.resize()).observe($('gl'));
   icons();

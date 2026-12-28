@@ -1,9 +1,10 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
-import { NeedLink, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, Shell, usePractice } from "@/components/shell";
 import { useFloor } from "@/lib/store";
 import { useGameRun } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 
 export const Route = createFileRoute("/play/r-snooker")({ component: Page });
 
@@ -33,7 +34,12 @@ function Game() {
         paid.current = false;
         startedAt.current = Date.now();
       }
-      if (data.event !== "game_over" || data.mode !== "ai" || paid.current || practiceRef.current) return;
+      if (data.event !== "game_over" || data.mode !== "ai" || paid.current) return;
+      if (practiceRef.current) {
+        paid.current = true;
+        unsaved("This game earned no points.");
+        return;
+      }
       paid.current = true;
       // Only a finished game pays: the player beat the Droid, or the Droid (player 2) won the game.
       // Leaving or starting over mid-game sends no game_over, so it pays nothing.
@@ -80,9 +86,9 @@ function Page() {
       <p className="mt-2 max-w-xl text-sm text-mute">
         Full 3D snooker on a 12 ft table. Red, colour, repeat. Beat the Droid for 200 points. Lose a frame of 3 minutes or more and you still get 50. Two players on one device do not earn points.
       </p>
-      <NeedLink>
+      <OpenToAll>
         <Game />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }

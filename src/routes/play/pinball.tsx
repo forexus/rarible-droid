@@ -1,10 +1,11 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
-import { NeedLink, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, Shell, usePractice } from "@/components/shell";
 import { PinballControls } from "@/components/pinball-controls";
 import { useFloor } from "@/lib/store";
 import { useGameRun, postGameScore } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 
 export const Route = createFileRoute("/play/pinball")({ component: Page });
 
@@ -55,7 +56,9 @@ function Game() {
       if (!data || typeof data !== "object") return;
       if (data.channel === "pinball-run-end") {
         credit(data);
-        if (!practiceRef.current) void postGameScore("pinball", Math.floor(Number(data.score)));
+        const score = Math.floor(Number(data.score)) || 0;
+        if (!practiceRef.current) void postGameScore("pinball", score);
+        else if (score > 0) unsaved(`Your score of ${score.toLocaleString("en-US")} was not saved.`);
       }
     }
     window.addEventListener("message", receive);
@@ -85,9 +88,9 @@ function Page() {
       <p className="mt-2 max-w-xl text-sm text-mute">
         A black-and-yellow Rarible table. Six drops, multiballs, and the Grand Mint. Every 10,000,000 score pays 10 points when the game ends, up to 500 points a game.
       </p>
-      <NeedLink>
+      <OpenToAll>
         <Game />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }

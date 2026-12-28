@@ -125,7 +125,7 @@ export class PracticeWheel {
       this.points += back + won; this.last = { ...this.bets }; this.bets = {}; for (const d of this.droids) d.bets = {};
       this.result = { spin: this.spin, number: this.number, staked, back, won, cut: 0 };
       this.history = [this.number, ...this.history].slice(0, 16); this.phase = 'payout'; this.deadline = t + this.times.payout;
-    } else { this.phase = 'betting'; this.deadline = t + this.times.betting; }
+    } else { this.phase = 'betting'; this.deadline = t + this.times.betting; if (this.points < BET) this.points = 5000; }   // out of play chips: a fresh stack
   }
   act(action, body = {}) {
     this.tick(); let error = '';

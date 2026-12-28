@@ -2,10 +2,11 @@ import { createFileRoute } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { RarimanControls } from "@/components/rariman-controls";
-import { NeedLink, PauseNote, Shell, usePractice } from "@/components/shell";
+import { OpenToAll, PauseNote, Shell, usePractice } from "@/components/shell";
 import { formatPts } from "@/lib/cards";
 import { useFloor } from "@/lib/store";
 import { useGameRun, postGameScore } from "@/lib/floor-api";
+import { unsaved } from "@/lib/guest";
 
 export const Route = createFileRoute("/play/rariman")({ component: Page });
 
@@ -30,9 +31,9 @@ function Page() {
         A 3D maze chase. Collect every data bit, grab a volt core to turn the rogue bots and knock them offline, hop over trouble and mind the lightning. Thirty mazes in five zones, three lives. Free to play. Every {PAY} on the board pays 1 point, as soon as a maze clears, up to {CAP}.
       </p>
       <PauseNote />
-      <NeedLink>
+      <OpenToAll>
         <Cabinet />
-      </NeedLink>
+      </OpenToAll>
     </Shell>
   );
 }
@@ -144,7 +145,9 @@ function Cabinet() {
       // The game reports "gameover" once per run: out of lives, ended from the pause menu, or all 30 mazes cleared.
       if (data.event === "gameover") {
         const total = Math.max(0, Math.floor(Number(data.score) || 0));
-        if (!practiceRef.current && !awarded.current) void postGameScore("rariman", total);
+        if (practiceRef.current) {
+          if (total > 0) unsaved(`Your score of ${total.toLocaleString("en-US")} was not saved.`);
+        } else if (!awarded.current) void postGameScore("rariman", total);
         payout(total, true);
       }
     }
