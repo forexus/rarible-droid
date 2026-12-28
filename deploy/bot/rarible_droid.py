@@ -3185,6 +3185,76 @@ def prepare_ip_log() -> None:
 RAFFLE_TICKET_POINTS = 100
 
 
+# ---- A raffle sale the database never answered for ------------------------------------
+# A sale takes the points, then saves the tickets. When a reply is lost, only the database knows
+# which of the two happened, and during an outage it cannot be asked. The sale is then kept here
+# and settled as soon as the database answers: the tickets stay, or the points go back, once.
+# One per member; until it is settled that member cannot buy more tickets.
+_open_sales: dict[str, dict[str, Any]] = {}
+SALE_RETRY = 10       # seconds between two attempts to settle what is left
+SALE_WAITS = ("The database is not answering, so this sale is still being checked. You will not lose points: "
+              "either your tickets are saved or your points come back by themselves in a few minutes.")
+
+
+def sale_rows(sale: dict[str, Any]) -> tuple[int, int]:
+    """How many times this member paid for, and was refunded for, a raffle of this title since shortly
+    before the sale. Compared with the same count from just before the sale, it shows what happened."""
+    rows = supabase().table("point_ledger").select("reason,kind").eq("discord_id", sale["discord_id"]).in_("kind", ["spend", "refund"]).gte("created_at", sale["since"]).limit(5000).execute().data or []
+    paid = sum(1 for r in rows if r.get("kind") == "spend" and r.get("reason") == f"Raffle ticket · {sale['title']}")
+    back = sum(1 for r in rows if r.get("kind") == "refund" and r.get("reason") == f"Raffle refund · {sale['title']}")
+    return paid, back
+
+
+def settle_sale(sale: dict[str, Any]) -> str:
+    """Finish a sale that broke off: "unpaid" (nothing was taken), "sold" (the tickets are saved) or
+    "returned" (the points are back). Raises when the database does not answer; safe to call again."""
+    paid, back = sale_rows(sale)
+    if paid <= sale["paid"]:
+        return "unpaid"
+    if back > sale["back"]:
+        return "returned"     # an earlier attempt, or a removed raffle, already gave the points back
+    saved = supabase().table("raffle_tickets").select("ticket").eq("raffle_id", sale["raffle_id"]).eq("discord_id", sale["discord_id"]).execute().data or []
+    if set(sale["tickets"]) <= {int(row.get("ticket") or 0) for row in saved}:
+        return "sold"
+    award(sale["discord_id"], sale["cost"], f"Raffle refund · {sale['title']}", "refund")
+    return "returned"
+
+
+def settle_or_keep(sale: dict[str, Any]) -> str:
+    """settle_sale(), or "" when the database did not answer and the sale has to wait."""
+    who = sale["discord_id"]
+    try:
+        done = settle_sale(sale)
+    except Exception as exc:
+        if who not in _open_sales:
+            print(f"raffle sale waiting for the database: {who}, raffle {sale['raffle_id']}, {sale['cost']} points, tickets {sale['tickets']}: {exc}")
+        _open_sales[who] = sale
+        return ""
+    if _open_sales.pop(who, None) is not None:
+        print(f"raffle sale settled: {who}, raffle {sale['raffle_id']}, {sale['cost']} points: {done}")
+    return done
+
+
+async def settle_open_sales() -> None:
+    for who in list(_open_sales):
+        async with member_locks.hold(f"raffle:{who}"):
+            sale = _open_sales.get(who)
+            if sale is None:
+                continue
+            async with raffle_locks.hold(sale["raffle_id"]):
+                if await off(settle_or_keep, sale):
+                    _shared_reads.pop("raffles", None)
+
+
+async def keep_sales() -> None:
+    while True:
+        await asyncio.sleep(SALE_RETRY)
+        try:
+            await settle_open_sales()
+        except Exception as exc:
+            print(f"raffle sales: {exc}")
+
+
 async def buy_raffle_tickets(discord_id: str, raffle_id: str, count: int) -> tuple[str, int, int, int]:
     """Sell raffle tickets. The website and Discord's /raffle buy both come through here, so price,
     closing time, ticket limit and required roles are the same in both.
@@ -3214,6 +3284,9 @@ async def buy_raffle_tickets(discord_id: str, raffle_id: str, count: int) -> tup
     title = found[0].get("title")
 
     def buy() -> tuple[str, int, int, int]:
+        waiting = _open_sales.get(discord_id)
+        if waiting is not None and not settle_or_keep(waiting):
+            return SALE_WAITS, 503, 0, 0
         # Staff may have drawn or removed it while this sale waited its turn.
         if not is_open(raffle_and_pause()[0]):
             return "That raffle is closed.", 400, 0, 0
@@ -3223,24 +3296,38 @@ async def buy_raffle_tickets(discord_id: str, raffle_id: str, count: int) -> tup
             return (f"{cap} tickets is the limit on this raffle." if room < 1 else f"You can lock {room} more."), 400, 0, 0
         existing = client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).execute().data or []
         start = max([int(row.get("ticket") or 0) for row in existing], default=0) + 1
+        tickets = [start + i for i in range(count)]
+        sale = {"discord_id": discord_id, "raffle_id": raffle_id, "title": title, "cost": cost, "tickets": tickets,
+                "since": (datetime.now(timezone.utc) - timedelta(minutes=10)).isoformat()}
+        sale["paid"], sale["back"] = sale_rows(sale)
         try:
             points = award(discord_id, -cost, f"Raffle ticket · {title}", "spend")
-        except Exception:
-            return f"{RAFFLE_TICKET_POINTS} points buys one ticket.", 400, 0, 0
+        except Exception as exc:
+            if "insufficient" in str(exc):
+                return f"{RAFFLE_TICKET_POINTS} points buys one ticket.", 400, 0, 0
+            print(f"raffle payment {raffle_id} for {discord_id}: {exc}")
+            # The points can be gone even so: the reply may have been lost after they were taken.
+            done = settle_or_keep(sale)
+            if not done:
+                return SALE_WAITS, 503, 0, 0
+            return "The tickets could not be bought. " + ("Your points were returned." if done == "returned" else "No points were taken."), 500, 0, 0
         try:
-            client.table("raffle_tickets").insert([{"raffle_id": raffle_id, "ticket": start + i, "discord_id": discord_id} for i in range(count)]).execute()
+            client.table("raffle_tickets").insert([{"raffle_id": raffle_id, "ticket": number, "discord_id": discord_id} for number in tickets]).execute()
         except Exception as exc:
             print(f"raffle tickets {raffle_id} for {discord_id}: {exc}")
-            # A lost reply can hide a saved sale: give the points back only if no tickets were saved.
-            now_mine = client.table("raffle_tickets").select("ticket").eq("raffle_id", raffle_id).eq("discord_id", discord_id).execute().data or []
-            if len(now_mine) <= len(mine):
-                award(discord_id, cost, f"Raffle refund · {title}", "refund")
+            # A lost reply can hide a saved sale: give the points back only if the tickets were not saved.
+            done = settle_or_keep(sale)
+            if not done:
+                return SALE_WAITS, 503, 0, 0
+            if done != "sold":
                 return "The tickets could not be saved. Your points were returned.", 500, 0, 0
         return "", 200, points, start
 
     # One sale at a time per raffle: the ticket cap and the next ticket number are read, then written.
-    async with raffle_locks.hold(raffle_id):
-        sold = await off(buy)
+    # And one at a time per member, so a sale that broke off can be told apart from their next one.
+    async with member_locks.hold(f"raffle:{discord_id}"):
+        async with raffle_locks.hold(raffle_id):
+            sold = await off(buy)
     _shared_reads.pop("raffles", None)
     return sold
 
@@ -3459,6 +3546,22 @@ CASINO_REASONS = {
 }
 CASINO_WINS = {"Blackjack win", "Roulette win", "Slots win", "Tic Tac Toe win"}
 _day_casino: dict[str, list[tuple[float, int]]] = {}
+# Arcade claims, the slots and card tables, and the live tables pay from different threads. What is
+# left of a member's day is therefore read and reserved in one step under that member's lock, before
+# the payment; a payment that fails gives its reservation back. Nothing is paid while holding it.
+_day_locks = [threading.RLock() for _ in range(64)]
+
+
+def day_lock(discord_id: str) -> threading.RLock:
+    return _day_locks[hash(discord_id) % len(_day_locks)]
+
+
+def day_unreserve(book: dict[str, list[tuple[float, int]]], discord_id: str, entry: tuple[float, int]) -> None:
+    with day_lock(discord_id):
+        try:
+            book[discord_id].remove(entry)
+        except (KeyError, ValueError):
+            pass
 
 
 class DailyLimitReached(Exception):
@@ -3526,40 +3629,39 @@ def hand_reward(discord_id: str, points: int, reason: str) -> int:
     """The amount is counted before it is paid, so two wins landing together cannot both slip
     under the limit."""
     now = time.time()
-    left = max(0, DAILY_GAME_CAP - day_game_points(discord_id, now))
-    pay = min(points, left)
-    if pay <= 0:
-        return 0
-    entry = (now, pay)
-    _day_earns.setdefault(discord_id, []).append(entry)
+    with day_lock(discord_id):
+        pay = min(points, DAILY_GAME_CAP - day_game_points(discord_id, now))
+        if pay <= 0:
+            return 0
+        entry = (now, pay)
+        _day_earns[discord_id].append(entry)
     try:
         award(discord_id, pay, reason, "earn")
     except Exception:
-        try:
-            _day_earns[discord_id].remove(entry)
-        except (KeyError, ValueError):
-            pass
+        day_unreserve(_day_earns, discord_id, entry)
         return 0
     return pay
 
 
 def _day_rows(discord_id: str, now: float) -> tuple[list[tuple[float, int]], list[tuple[float, int]]]:
-    rows, casino = _day_earns.get(discord_id), _day_casino.get(discord_id)
-    if rows is None or casino is None:
-        loaded = _ledger_day(discord_id, now)
-        rows = loaded[0] if rows is None else rows
-        casino = loaded[1] if casino is None else casino
-    rows = [row for row in rows if now - row[0] < 86_400]
-    casino = [row for row in casino if now - row[0] < 86_400]
-    _day_earns[discord_id], _day_casino[discord_id] = rows, casino
-    return rows, casino
+    with day_lock(discord_id):
+        rows, casino = _day_earns.get(discord_id), _day_casino.get(discord_id)
+        if rows is None or casino is None:
+            loaded = _ledger_day(discord_id, now)
+            rows = loaded[0] if rows is None else rows
+            casino = loaded[1] if casino is None else casino
+        rows = [row for row in rows if now - row[0] < 86_400]
+        casino = [row for row in casino if now - row[0] < 86_400]
+        _day_earns[discord_id], _day_casino[discord_id] = rows, casino
+        return rows, casino
 
 
 def day_game_points(discord_id: str, now: float) -> int:
     """Points gained from games in the last 24 hours: timed games and poker hands, plus casino net
     winnings when they are above zero. The Daily Fortune wheel is not counted: it comes on top."""
-    rows, casino = _day_rows(discord_id, now)
-    return sum(delta for _at, delta in rows) + max(0, sum(delta for _at, delta in casino))
+    with day_lock(discord_id):
+        rows, casino = _day_rows(discord_id, now)
+        return sum(delta for _at, delta in rows) + max(0, sum(delta for _at, delta in casino))
 
 
 def casino_award(discord_id: str, delta: int, reason: str, kind: str, settle: bool = False) -> int:
@@ -3570,16 +3672,27 @@ def casino_award(discord_id: str, delta: int, reason: str, kind: str, settle: bo
         award(discord_id, delta, reason, kind)
         return delta
     now = time.time()
-    rows, casino = _day_rows(discord_id, now)
-    arcade, net = sum(d for _a, d in rows), sum(d for _a, d in casino)
-    if kind == "spend" and not settle and arcade + max(0, net) >= DAILY_GAME_CAP:
-        raise DailyLimitReached(f"You've reached today's limit of {DAILY_GAME_CAP:,} points from games. The tables open again for you within 24 hours.")
-    if reason in CASINO_WINS and delta > 0:
-        delta = max(0, min(delta, DAILY_GAME_CAP - arcade - net))
-        if delta == 0:
-            return 0
-    award(discord_id, delta, reason, kind)
-    _day_casino[discord_id].append((now, delta))
+    with day_lock(discord_id):
+        rows, casino = _day_rows(discord_id, now)
+        arcade, net = sum(d for _a, d in rows), sum(d for _a, d in casino)
+        if kind == "spend" and not settle and arcade + max(0, net) >= DAILY_GAME_CAP:
+            raise DailyLimitReached(f"You've reached today's limit of {DAILY_GAME_CAP:,} points from games. The tables open again for you within 24 hours.")
+        if reason in CASINO_WINS and delta > 0:
+            delta = max(0, min(delta, DAILY_GAME_CAP - arcade - net))
+            if delta == 0:
+                return 0
+        entry = (now, delta)
+        if delta > 0:
+            casino.append(entry)     # counted before it is paid, so two wins landing together cannot both fit
+    try:
+        award(discord_id, delta, reason, kind)
+    except Exception:
+        if delta > 0:
+            day_unreserve(_day_casino, discord_id, entry)
+        raise
+    if delta <= 0:
+        with day_lock(discord_id):   # a bet makes room for wins only once it has really been taken
+            _day_rows(discord_id, now)[1].append(entry)
     return delta
 
 
@@ -3628,6 +3741,10 @@ def _stake_reason(reason: str) -> tuple[str, bool] | None:
     return None
 
 
+def day_limit_note() -> str:
+    return f"That's the most points games can pay in a day ({DAILY_GAME_CAP:,}). Come back tomorrow."
+
+
 def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> str | None:
     """Reject browser point claims that are not a real, capped game payout.
 
@@ -3663,7 +3780,7 @@ def client_point_gate(discord_id: str, kind: str, delta: int, reason: str) -> st
         if problem:
             return problem
         if day_game_points(discord_id, now) + delta > DAILY_GAME_CAP:
-            return f"That's the most points games can pay in a day ({DAILY_GAME_CAP:,}). Come back tomorrow."
+            return day_limit_note()
     history = _recent(_client_earns.get(discord_id, []), now, 6 * 3600)
     if reason == "Pinball":
         if delta != 10:
@@ -3782,9 +3899,8 @@ def settle_client_points(discord_id: str, kind: str, delta: int, reason: str) ->
     refused = client_point_gate(discord_id, kind, delta, reason)
     if refused:
         return refused, 0
-    try:
-        balance = award(discord_id, delta, reason, kind)
-    except Exception:
+
+    def undo() -> None:
         _client_earns[discord_id] = saved["earns"]
         _slot_spends[discord_id] = saved["slots"]
         _ttt_spends[discord_id] = saved["ttt"]
@@ -3801,12 +3917,28 @@ def settle_client_points(discord_id: str, kind: str, delta: int, reason: str) ->
                 _exact_earn_at.pop(key, None)
             else:
                 _exact_earn_at[key] = stamp
+
+    reserved: tuple[float, int] | None = None
+    if run_game in RUN_RATES:
+        now = time.time()
+        with day_lock(discord_id):   # a table may have paid this member since the gate looked
+            if day_game_points(discord_id, now) + delta <= DAILY_GAME_CAP:
+                reserved = (now, delta)
+                _day_earns[discord_id].append(reserved)
+        if reserved is None:
+            undo()
+            return day_limit_note(), 0
+    try:
+        balance = award(discord_id, delta, reason, kind)
+    except Exception:
+        undo()
+        if reserved is not None:
+            day_unreserve(_day_earns, discord_id, reserved)
         return "Not enough points.", 0
     if run_game in RUN_RATES:
         _problem, run = run_budget_problem(discord_id, run_game, 0, time.time())
         if run is not None:
             run["paid"] += delta
-        _day_earns.setdefault(discord_id, []).append((time.time(), delta))
     return None, balance
 
 
@@ -3982,12 +4114,43 @@ async def http_points_adjust(request: web.Request) -> web.Response:
     return web.json_response({"ok": True, "points": balance, "weekly_points": weekly, "discord_id": target})
 
 
+# Set on the table thread when the bot stops. After that no table moves again: what is still on one
+# is written to open_stakes and refunded at the next start, so it must not be paid out here as well.
+_tables_stopped = False
+
+
+def tick_tables() -> None:
+    if not _tables_stopped:
+        rooms.tick()
+
+
+def act_at_table(*args: Any) -> dict[str, Any]:
+    if _tables_stopped:
+        return {"ok": False, "error": "The bot is restarting. Your points are safe. Try again in a minute."}
+    return rooms.act(*args)
+
+
+def close_tables() -> None:
+    """Cancel poker and blackjack hands in play and pay every points table out. Runs on the table
+    thread like every other table action, so no hand can move while it is being paid out."""
+    global _tables_stopped
+    if _tables_stopped:
+        return
+    _tables_stopped = True
+    for name, tables in (("poker", rooms.TABLES), ("blackjack", rooms.BJ_TABLES)):
+        for table in list(tables.values()):
+            try:
+                table.close()
+            except Exception as exc:
+                print(f"{name} close: {exc}")
+
+
 async def room_loop() -> None:
     if rooms is None:
         return
-    while True:
+    while not _tables_stopped:
         try:
-            await at_tables(rooms.tick)   # a payout waits for the database, so never on the loop
+            await at_tables(tick_tables)   # a payout waits for the database, so never on the loop
         except Exception as exc:
             print(f"rooms: {exc}")
         await asyncio.sleep(0.25)
@@ -4012,7 +4175,7 @@ async def http_room(request: web.Request) -> web.Response:
     refused = tables_closed() if stakes_points else ""
     try:
         name = await off(known_name, discord_id)
-        view = await at_tables(rooms.act, game, discord_id, name, "state" if refused else action, body)
+        view = await at_tables(act_at_table, game, discord_id, name, "state" if refused else action, body)
         if refused:
             view = {**view, "ok": False, "error": refused}
     except Exception as exc:
@@ -5481,7 +5644,7 @@ _staff_told_closed = False
 
 def tables_closed() -> str:
     """Why the tables take no new stakes, or "" when they are open."""
-    return "The tables are closed for now: points at the table cannot be protected. Try again in a few minutes." if _tables_closed else ""
+    return "The tables are closed for now: points at the table cannot be protected. Try again in a few minutes." if _tables_closed or _tables_stopped else ""
 
 
 def stakes_saved() -> None:
@@ -5671,6 +5834,7 @@ async def start_http() -> None:
         print("tables are closed until open stakes work (run deploy/supabase/open-stakes.sql)")
         stakes_failed(exc, grace=0)
     asyncio.create_task(keep_stakes())
+    asyncio.create_task(keep_sales())
     try:
         import signal
 
@@ -5685,20 +5849,15 @@ async def start_http() -> None:
 
 
 async def stop_cleanly() -> None:
-    # Cancel poker and blackjack hands in play and pay every points table out; whatever could not be paid stays
-    # in open_stakes and is refunded at the next start.
+    # Pay every points table out; whatever could not be paid stays in open_stakes and is refunded
+    # at the next start.
     if rooms is not None:
-        for table in list(rooms.TABLES.values()):
-            try:
-                table.close()   # on the loop, so no hand can move while it is being paid out
-            except Exception as exc:
-                print(f"poker close: {exc}")
-        for table in list(rooms.BJ_TABLES.values()):
-            try:
-                table.close()
-            except Exception as exc:
-                print(f"blackjack close: {exc}")
+        await at_tables(close_tables)
     await flush_stakes()
+    try:
+        await asyncio.wait_for(settle_open_sales(), 5)   # nothing here outlives the bot
+    except Exception as exc:
+        print(f"raffle sales: {exc}")
     try:
         await client.close()
     except Exception:
