@@ -41,6 +41,9 @@ GAMES: dict[str, dict[str, Any]] = {
     # 182 is nine holes in 18 strokes; 119 is every hole picked up at five over par (81 strokes).
     # A round takes minutes, and its daily board has no prizes.
     "rarible-golf": {"label": "Rarible Golf", "run": "Rarible Golf", "per_sec": 200, "min": 119, "max": 182, "min_run": 150, "gap": 150, "prizes": False},
+    # Boxing: the score of an arcade run. One fight pays 16,000 at the very most and takes half a minute
+    # at the least with everything round it; its daily board has no prizes.
+    "rarible-boxing-stars": {"label": "Rarible Boxing Stars", "run": "Rarible Boxing Stars", "per_sec": 400, "max": 3_000_000, "min_run": 20, "gap": 20, "prizes": False},
 }
 MIN_RUN = 10          # seconds a game must have been open before a score counts
 GAP = 10              # seconds between two scores for the same game

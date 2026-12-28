@@ -1,0 +1,68 @@
+<meta name="theme-color" content="#000000"><meta name="description" content="Rarible Boxing Stars: forty fighters, five venues, arcade and tournament. A 3D boxing game for Rarible Droid.">
+<title>Rarible Boxing Stars / Rarible Droid</title><!--ICON-->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@500;600;700;800;900&display=swap">
+<style>
+/*STYLE*/
+</style>
+<div id="app">
+  <canvas id="scene" tabindex="0" aria-label="Rarible Boxing Stars"></canvas>
+  <div id="curtain"></div>
+  <div id="loading"><div class="lin"><img id="lLogo" alt="Rarible"><h1>RARIBLE<br>BOXING<br>STARS</h1><div class="bar"><i id="lBar"></i></div><p id="lMsg">Wrapping hands</p></div></div>
+
+  <div id="menu" class="scr" hidden><div class="brand"><img id="mLogo" alt="Rarible"><h1>RARIBLE<br>BOXING<br>STARS</h1><p id="mLine">Forty fighters. Five arenas. One belt.</p></div>
+    <div class="sheet"><div class="modes">
+      <button data-m="arcade" class="hot"><b>ARCADE</b><span>Nine fights to the title, then defend it</span></button>
+      <button data-m="cup"><b>TOURNAMENT</b><span id="mCup">Sixteen fighters, one champion</span></button>
+      <button data-m="quick"><b>QUICK FIGHT</b><span>Any fighter, any arena</span></button>
+      <button data-m="train"><b>TRAINING</b><span>Learn every punch</span></button></div>
+      <div id="mStat"></div>
+      <div class="row2"><button class="gh" id="bBoard">LEADERBOARD</button><button class="gh" id="bHow">CONTROLS</button><button class="gh" id="bSet">SETTINGS</button></div></div></div>
+
+  <div id="pick" class="scr" hidden>
+    <div class="ph"><button class="ic" id="pBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="pHead">CHOOSE YOUR FIGHTER</h2><div class="seg" id="pLg"><button data-v="m">MEN</button><button data-v="w">WOMEN</button></div></div>
+    <div id="pInfo"><div class="nm"><span id="pNick"></span><b id="pName"></b><i id="pSub"></i></div><div id="pBars"></div><div id="pSp"></div></div>
+    <div id="pGrid"></div>
+    <div class="pf"><button class="gh" id="pRnd">RANDOM</button><button class="go" id="pGo">SELECT</button></div></div>
+
+  <div id="setup" class="pop" hidden><div class="box"><div class="kick" id="sKick">QUICK FIGHT</div><div class="duo" id="sDuo"></div>
+    <div class="opt"><label>LEVEL</label><div class="seg wrap" data-k="lv"><button data-v="0">ROOKIE</button><button data-v="1">AMATEUR</button><button data-v="2">PRO</button><button data-v="3">CONTENDER</button><button data-v="4">CHAMPION</button><button data-v="5">LEGEND</button></div></div>
+    <div class="opt" id="oVen"><label>ARENA</label><div class="seg wrap" data-k="venue"><button data-v="arena">ARENA</button><button data-v="foundry">FOUNDRY</button><button data-v="rooftop">ROOFTOP</button><button data-v="palace">GOLDEN HALL</button><button data-v="harbour">HARBOUR</button></div></div>
+    <div class="opt" id="oRnd"><label>ROUNDS</label><div class="seg" data-k="rounds"><button data-v="1">1</button><button data-v="3">3</button><button data-v="6">6</button></div></div>
+    <div class="row2"><button class="gh" id="sBack">BACK</button><button class="go sm" id="sGo">FIGHT</button></div></div></div>
+
+  <div id="vs" hidden><div class="side a" id="vA"></div><div class="mid"><span id="vTop"></span><b>VS</b><span id="vBot"></span><div class="bar"><i id="vBar"></i></div></div><div class="side b" id="vB"></div></div>
+
+  <div id="hud" hidden>
+    <div class="pl a" id="hA"><i class="face"></i><div class="in"><b class="n"></b><div class="hp"><u></u><s></s><i></i></div><div class="st"><i></i></div></div></div>
+    <div class="ck"><span id="hR">R1</span><b id="hT">60</b></div>
+    <div class="pl b" id="hB"><i class="face"></i><div class="in"><b class="n"></b><div class="hp"><u></u><s></s><i></i></div><div class="st"><i></i></div></div></div>
+    <button class="ic" id="bPause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button>
+    <div class="sp a" id="mA"><i></i><b>SPECIAL</b></div><div class="sp b" id="mB"><i></i><b></b></div>
+    <div class="pops a" id="oA"></div><div class="pops b" id="oB"></div>
+    <div id="drill" hidden></div>
+  </div>
+  <div id="pad" hidden><div id="stick"><i></i></div><div id="btns"><button data-p="j"><b>JAB</b></button><button data-p="c"><b>CROSS</b></button><button data-p="lh"><b>HOOK</b></button><button data-p="ru"><b>UPPER</b></button><button id="bBlock"><b>BLOCK</b></button></div><button id="bSpec"><b>SPECIAL</b><span></span></button></div>
+
+  <div id="call"><b></b><span></span></div>
+  <div id="plate"><span></span><b></b><i></i></div>
+  <div id="replay" hidden>REPLAY</div>
+  <div id="skip" hidden>TAP TO SKIP</div>
+  <div id="count" hidden><b></b><div id="mash"><span>TAP TO GET UP</span><div><i></i></div></div></div>
+
+  <div id="corner" class="pop low" hidden><div class="box wide"><div class="kick" id="cKick"></div><div id="cCard"></div><h3>IN YOUR CORNER <em id="cT"></em></h3><div class="ch"><button data-c="ice"><b>COLD SPONGE</b><span>+12 health</span></button><button data-c="air"><b>DEEP BREATHS</b><span>Full stamina</span></button><button data-c="fire"><b>PEP TALK</b><span>+40 special</span></button></div></div></div>
+  <div id="res" class="pop side" hidden><div class="box"><div class="kick" id="rKick"></div><h2 id="rHead"></h2><p id="rSub"></p><div id="rBody"></div><div id="rBtns"></div></div></div>
+  <div id="road" class="scr solid" hidden><div class="ph"><button class="ic" id="aBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2 id="aHead"></h2><div class="tot" id="aTot"></div></div><div id="aBody"></div><div class="pf"><div id="aNote"></div><button class="go" id="aGo">FIGHT</button></div></div>
+
+  <div id="board" class="pop" hidden><div class="box"><div class="kick">RARIBLE BOXING STARS · ARCADE</div><h2>GLOBAL LEADERBOARD</h2><div id="bRows"></div><div class="row2"><button class="go sm" data-close>CLOSE</button></div></div></div>
+  <div id="how" class="pop" hidden><div class="box wide"><h2>CONTROLS</h2><div class="how" id="hBody"></div><div class="row2"><button class="go sm" data-close>GOT IT</button></div></div></div>
+  <div id="set" class="pop" hidden><div class="box"><h2>SETTINGS</h2>
+    <div class="opt"><label>SOUND</label><div class="seg" data-k="sound"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
+    <div class="opt"><label>MUSIC</label><div class="seg" data-k="music"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
+    <div class="opt"><label>ANNOUNCER</label><div class="seg" data-k="voice"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
+    <div class="opt"><label>CAMERA</label><div class="seg" data-k="cam"><button data-v="auto">AUTO</button><button data-v="side">RINGSIDE</button><button data-v="back">SHOULDER</button></div></div>
+    <div class="opt"><label>PICTURE</label><div class="seg n5" data-k="gfx"><button data-v="auto">AUTO</button><button data-v="low">LOW</button><button data-v="medium">MED</button><button data-v="high">HIGH</button><button data-v="ultra">ULTRA</button></div></div>
+    <div class="opt"><label>VIBRATION</label><div class="seg" data-k="buzz"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
+    <p class="note" id="gNote"></p><div class="row2"><button class="go sm" data-close>DONE</button></div></div></div>
+  <div id="pause" class="pop" hidden><div class="box"><h2>PAUSED</h2><button class="go" id="zGo">CONTINUE</button><button class="gh" id="zHow">CONTROLS</button><button class="gh" id="zSet">SETTINGS</button><button class="gh" id="zDummy" hidden></button><button class="gh red" id="zQuit">LEAVE THE RING</button></div></div>
+</div>
+<!--SCRIPT-->

@@ -131,6 +131,11 @@ class PointGuardTest(unittest.TestCase):
         for delta in (1, 10, 200):
             self.assertIsNotNone(bot.client_point_gate("15", "earn", delta, "Rarible Golf"), delta)
 
+    def test_rarible_boxing_stars_never_pays_points(self) -> None:
+        bot.start_run("17", "Rarible Boxing Stars")
+        for delta in (1, 50, 500):
+            self.assertIsNotNone(bot.client_point_gate("17", "earn", delta, "Rarible Boxing Stars"), delta)
+
     def test_a_round_of_golf_survives_a_look_at_another_tab(self) -> None:
         bot.start_run("16", "Rarible Golf", 1000)
         bot.start_run("16", "Rarible Golf", 1400)        # the page asks again when the player comes back

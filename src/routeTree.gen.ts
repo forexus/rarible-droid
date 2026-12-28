@@ -32,6 +32,7 @@ import { Route as AdminSecurityRouteImport } from './routes/admin/security'
 import { Route as AdminStageRouteImport } from './routes/admin/stage'
 import { Route as PlayIndexRouteImport } from './routes/play/index'
 import { Route as PlayBlackjackRouteImport } from './routes/play/blackjack'
+import { Route as PlayBoxingRouteImport } from './routes/play/boxing'
 import { Route as PlayBustABotRouteImport } from './routes/play/bust-a-bot'
 import { Route as PlayCurlingRouteImport } from './routes/play/curling'
 import { Route as PlayDailyFortuneRouteImport } from './routes/play/daily-fortune'
@@ -169,6 +170,11 @@ const PlayBlackjackRoute = PlayBlackjackRouteImport.update({
   path: '/play/blackjack',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayBoxingRoute = PlayBoxingRouteImport.update({
+  id: '/play/boxing',
+  path: '/play/boxing',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayBustABotRoute = PlayBustABotRouteImport.update({
   id: '/play/bust-a-bot',
   path: '/play/bust-a-bot',
@@ -297,6 +303,7 @@ export interface FileRoutesByFullPath {
   '/admin/security': typeof AdminSecurityRoute
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
+  '/play/boxing': typeof PlayBoxingRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/curling': typeof PlayCurlingRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
@@ -342,6 +349,7 @@ export interface FileRoutesByTo {
   '/admin/security': typeof AdminSecurityRoute
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
+  '/play/boxing': typeof PlayBoxingRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/curling': typeof PlayCurlingRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
@@ -389,6 +397,7 @@ export interface FileRoutesById {
   '/admin/security': typeof AdminSecurityRoute
   '/admin/stage': typeof AdminStageRoute
   '/play/blackjack': typeof PlayBlackjackRoute
+  '/play/boxing': typeof PlayBoxingRoute
   '/play/bust-a-bot': typeof PlayBustABotRoute
   '/play/curling': typeof PlayCurlingRoute
   '/play/daily-fortune': typeof PlayDailyFortuneRoute
@@ -437,6 +446,7 @@ export interface FileRouteTypes {
     | '/admin/security'
     | '/admin/stage'
     | '/play/blackjack'
+    | '/play/boxing'
     | '/play/bust-a-bot'
     | '/play/curling'
     | '/play/daily-fortune'
@@ -482,6 +492,7 @@ export interface FileRouteTypes {
     | '/admin/security'
     | '/admin/stage'
     | '/play/blackjack'
+    | '/play/boxing'
     | '/play/bust-a-bot'
     | '/play/curling'
     | '/play/daily-fortune'
@@ -528,6 +539,7 @@ export interface FileRouteTypes {
     | '/admin/security'
     | '/admin/stage'
     | '/play/blackjack'
+    | '/play/boxing'
     | '/play/bust-a-bot'
     | '/play/curling'
     | '/play/daily-fortune'
@@ -563,6 +575,7 @@ export interface RootRouteChildren {
   StageRoute: typeof StageRoute
   VerifyRoute: typeof VerifyRoute
   PlayBlackjackRoute: typeof PlayBlackjackRoute
+  PlayBoxingRoute: typeof PlayBoxingRoute
   PlayBustABotRoute: typeof PlayBustABotRoute
   PlayCurlingRoute: typeof PlayCurlingRoute
   PlayDailyFortuneRoute: typeof PlayDailyFortuneRoute
@@ -748,6 +761,13 @@ declare module '@tanstack/react-router' {
       path: '/play/blackjack'
       fullPath: '/play/blackjack'
       preLoaderRoute: typeof PlayBlackjackRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/play/boxing': {
+      id: '/play/boxing'
+      path: '/play/boxing'
+      fullPath: '/play/boxing'
+      preLoaderRoute: typeof PlayBoxingRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/play/bust-a-bot': {
@@ -946,6 +966,7 @@ const rootRouteChildren: RootRouteChildren = {
   StageRoute: StageRoute,
   VerifyRoute: VerifyRoute,
   PlayBlackjackRoute: PlayBlackjackRoute,
+  PlayBoxingRoute: PlayBoxingRoute,
   PlayBustABotRoute: PlayBustABotRoute,
   PlayCurlingRoute: PlayCurlingRoute,
   PlayDailyFortuneRoute: PlayDailyFortuneRoute,

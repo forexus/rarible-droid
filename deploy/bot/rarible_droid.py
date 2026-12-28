@@ -3434,7 +3434,7 @@ RUN_RATES = {
     "Bust-A-Bot": 6, "Orbit Rush": 6, "R-Snakes": 2, "Curling Legends": 2,
 }
 # Games with a leaderboard but no points: the bot times their runs, and never pays them.
-BOARD_ONLY_RUNS = {"Rarible Golf"}
+BOARD_ONLY_RUNS = {"Rarible Golf", "Rarible Boxing Stars"}
 RUN_GRACE = 90  # seconds a queued claim may still settle against the run you just left
 # Unclaimed allowance stops growing after this long. A real run claims as it ends, so this only
 # stops a game left open for hours from banking a day of points to cash in later.
@@ -3587,7 +3587,7 @@ def start_run(discord_id: str, game: str, now: float | None = None) -> None:
     now = time.time() if now is None else now
     current = _runs.get(discord_id, {}).get("current")
     if game in BOARD_ONLY_RUNS and current and current["game"] == game:
-        return   # a round of golf goes on when the player looks at another tab
+        return   # a round of golf or a run of fights goes on when the player looks at another tab
     previous = {**current, "ended": now} if current and current["game"] != game else None
     _runs[discord_id] = {"current": {"game": game, "started": now, "paid": 0}, "previous": previous}
 
