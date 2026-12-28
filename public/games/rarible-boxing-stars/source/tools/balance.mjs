@@ -1,0 +1,7 @@
+// Lets every fighter meet everyone in the league, again and again, and nudges the hidden correction (bal) until nobody
+// wins or loses too often. Champions may win more. Run it after changing punches, damage or stats: npm run balance
+import fs from 'fs'; import { simulate } from '../js/brain.js';
+const file = new URL('../roster.json', import.meta.url), R = JSON.parse(fs.readFileSync(file)), T = +process.argv[2] || 10, LV = 3; for (const f of R) f.bal ??= 1;
+const play = (n, off) => { const w = Object.fromEntries(R.map((f) => [f.id, [0, 0]])); for (const lg of 'mw') { const L = R.filter((f) => f.lg === lg); for (let i = 0; i < L.length; i++) for (let j = i + 1; j < L.length; j++) for (let s = 0; s < n; s++) { const F = simulate(L[i], L[j], { la: LV, lb: LV, seed: off + s * 977 + i * 41 + j }); w[L[F.res.win ? j : i].id][0]++; w[L[i].id][1]++; w[L[j].id][1]++; } } return w; };
+for (let k = 0; k < T; k++) { const w = play(k < T - 3 ? 1 : 3, k * 10007), st = 0.42 * (1 - k / T) + 0.08; let lo = 1, hi = 0; for (const f of R) { const x = w[f.id][0] / w[f.id][1], goal = f.style === 'Champion' ? 0.66 : 0.5 - (f.style === 'Champion' ? 0 : 0.008); lo = Math.min(lo, x); hi = Math.max(hi, x); f.bal = Math.round(Math.max(0.72, Math.min(1.38, f.bal * Math.exp(-st * (x - goal)))) * 1000) / 1000; } console.log(k + 1, `wins from ${Math.round(lo * 100)}% to ${Math.round(hi * 100)}%`); }
+fs.writeFileSync(file, JSON.stringify(R)); const w = play(4, 555555); console.log(R.map((f) => `${f.id} ${Math.round(w[f.id][0] / w[f.id][1] * 100)}% (${f.bal})`).join(', '));

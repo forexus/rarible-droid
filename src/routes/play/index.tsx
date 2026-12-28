@@ -38,6 +38,14 @@ const originals = [
     webm: "/games/dump-guys/assets/Dump-Guys-promo.webm?v=3",
   },
   {
+    href: "/play/boxing",
+    title: "Rarible Boxing Stars",
+    copy: "3D arcade boxing. Forty fighters with their own stats and special attacks, five arenas, a title to win and a tournament of sixteen. Set the best arcade score on the global leaderboard. Free to play.",
+    poster: "/games/rarible-boxing-stars/assets/game-card.jpg?v=1",
+    video: "/games/rarible-boxing-stars/assets/Rarible-Boxing-Stars-promo.mp4?v=1",
+    webm: "/games/rarible-boxing-stars/assets/Rarible-Boxing-Stars-promo.webm?v=1",
+  },
+  {
     href: "/play/golf",
     title: "Rarible Golf",
     copy: "3D golf on nine holes between the pines and the sea. Real ball flight, wind, slopes and putting that breaks. Play a round, take on the Droid or climb the global leaderboard. Free to play.",

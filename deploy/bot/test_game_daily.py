@@ -73,6 +73,14 @@ class Boards(unittest.TestCase):
         self.assertNotIn("curling-legends", gb.GAMES)
         self.assertEqual(gb.check("1", "curling-legends", 13350, False, {}, time.time()), "Unknown game.")
 
+    def test_rarible_boxing_stars_has_a_board_and_no_prizes(self) -> None:
+        for who, score in (("1", 9_400), ("2", 61_250), ("3", 30_000), ("1", 44_100)):
+            self.play(who, "rarible-boxing-stars", score, "2026-12-28 10:00:00")
+        self.assertEqual([(r["discord_id"], r["best"]) for r in gb.board(None, self.mem, "rarible-boxing-stars")], [("2", 61_250), ("1", 44_100), ("3", 30_000)])
+        with mock.patch.object(gb, "board_day", return_value="2026-12-30"):
+            self.assertEqual(gb.settle(None, self.mem, "2026-12-28", self.award), [])
+        self.assertEqual(self.paid, [])
+
     def test_rarible_golf_has_a_board_and_no_prizes(self) -> None:
         for who, strokes in (("1", 40), ("2", 33), ("3", 36), ("1", 35)):
             self.play(who, "rarible-golf", 200 - strokes, "2026-12-10 10:00:00")
