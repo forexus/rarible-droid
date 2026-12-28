@@ -1,0 +1,74 @@
+<meta name="theme-color" content="#000000"><meta name="description" content="Trickmaster: jet ski tricks on the open sea. A 3D arcade game for Rarible Droid.">
+<title>Trickmaster / Rarible Droid</title><!--ICON-->
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:ital,wght@0,500;0,600;0,700;0,800;0,900;1,900&display=swap">
+<style>
+/*STYLE*/
+</style>
+<div id="app">
+  <canvas id="scene" tabindex="0" aria-label="Trickmaster"></canvas>
+  <div id="shade"></div><div id="speed"></div><div id="flare"></div>
+  <div id="curtain"></div>
+  <div id="loading"><div class="lin"><img id="lLogo" alt="Rarible"><h1>TRICK<br>MASTER</h1><div class="bar"><i id="lBar"></i></div><p id="lMsg">Filling the sea</p></div></div>
+
+  <div id="menu" class="scr" hidden><div class="brand"><img id="mLogo" alt="Rarible"><h1>TRICK<br>MASTER</h1><p>Open sea. Big waves. Forty tricks.</p></div>
+    <div class="sheet"><div class="modes">
+      <button data-m="arcade" class="hot"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13.800" r="7.700"/><path d="M12 9.500v4.300l2.800 1.900M9.500 2.800h5M12 2.800v3.300M18.800 6.500l1.400 1.400"/></svg><b>ARCADE</b><span>Two minutes, four skies, one score</span></button>
+      <button data-m="tour"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="14.500" r="5.700"/><path d="M8.500 10L5 3h4.500L12 8l2.500-5H19l-3.500 7"/></svg><b>CHALLENGES</b><span id="mTour">Sixteen goals, three medals each</span></button>
+      <button data-m="free"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M2.500 15.500c3 0 3-2.500 6-2.500s3 2.500 6 2.500 3-2.500 7-2.500M2.500 20c3 0 3-2.500 6-2.500s3 2.500 6 2.500 3-2.500 7-2.500M7 9.500C8 5 12 3 16.500 4.200 14 5 13 7 14 9.500"/></svg><b>FREE RIDE</b><span>Your weather, your waves, no clock</span></button>
+      <button data-m="school"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M2.500 9.500L12 5l9.500 4.500L12 14zM6.500 11.500V16c1.500 1.600 3.300 2.300 5.500 2.300s4-.7 5.500-2.300v-4.500M21.500 9.500V15"/></svg><b>TRICK SCHOOL</b><span>Learn to jump, flip and combine</span></button></div>
+      <div id="mStat"></div>
+      <div class="row2"><button class="gh" id="bBoard"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M7.500 4h9v5.500a4.500 4.500 0 0 1-9 0zM7.500 5.500H4c0 3.500 1.500 5 3.700 5M16.500 5.500H20c0 3.500-1.500 5-3.700 5M12 14v3.500M8 20.500h8"/></svg>LEADERBOARD</button><button class="gh" id="bBook"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M12 6.500C10 5 7 4.500 3.500 4.700v13.600c3.500-.2 6.500.3 8.500 1.900 2-1.600 5-2.100 8.500-1.900V4.700C17 4.500 14 5 12 6.500zM12 6.500v13.700"/></svg>TRICK BOOK</button><button class="gh" id="bSet"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2.200"/><circle cx="9" cy="17" r="2.200"/></svg>SETTINGS</button></div></div></div>
+
+  <div id="setup" class="pop side" hidden><div class="box"><div class="sh"><div><div class="kick" id="sKick">ARCADE</div><h2 id="sHead">PICK YOUR TRICKS</h2></div><button class="ic" id="sX" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button></div>
+    <div id="sSets"></div>
+    <div class="opt" id="oPaint"><label>PAINT</label><div id="sPaint"></div></div>
+    <div class="opt" id="oWx"><label>WEATHER</label><div class="seg" data-k="wx"><button data-v="day">DAY</button><button data-v="gold">SUNSET</button><button data-v="storm">STORM</button><button data-v="night">NIGHT</button></div></div>
+    <div class="opt" id="oSea"><label>WAVES</label><div class="seg" data-k="sea"><button data-v="0.4">CALM</button><button data-v="1.2">SWELL</button><button data-v="2">BIG</button><button data-v="2.9">HUGE</button></div></div>
+    <div class="row2"><button class="gh" id="sBack">BACK</button><button class="go sm" id="sGo">RIDE</button></div></div></div>
+
+  <div id="tour" class="scr solid" hidden><div class="ph"><button class="ic" id="tBack" aria-label="Back"><svg viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7"/></svg></button><h2>CHALLENGES</h2><div class="tot" id="tTot"></div></div><div id="tGrid"></div></div>
+
+  <div id="hud" hidden>
+    <div id="hL"><div id="hScore">0</div><div id="hSub"></div><div id="hWord"><i>T</i><i>R</i><i>I</i><i>C</i><i>K</i></div></div>
+    <div id="hT"><b>2:00</b><span></span></div>
+    <div id="hR"><button class="ic" id="bPause" aria-label="Pause"><svg viewBox="0 0 24 24"><path d="M8 5v14M16 5v14"/></svg></button><button id="hSet"><span>TRICKS</span><b></b></button></div>
+    <div id="hAir"><b></b><span></span></div>
+    <div id="hCombo"><div class="nm"></div><div class="vv"><b class="p"></b><i>×</i><b class="m"></b></div><div class="tb"><i></i></div></div>
+    <div id="hBot"><div id="hKmh"><b>0</b><span>KM/H</span></div><div class="gau"><div id="hTurbo"><i></i><b>TURBO</b></div><button id="bSpec"><i></i><b>TRICKMASTER</b></button></div></div>
+    <div id="hPops"></div>
+    <div id="lesson" hidden><span></span><b></b><p></p><button id="nSkip">SKIP</button></div>
+  </div>
+  <div id="pad" hidden>
+    <div id="stick"><svg viewBox="0 0 140 140" aria-hidden="true"><path class="u" d="M60 21l10-10 10 10"/><path class="d" d="M60 119l10 10 10-10"/><path class="l" d="M21 60L11 70l10 10"/><path class="r" d="M119 60l10 10-10 10"/></svg><i></i><span id="stCap">STEER</span></div>
+    <div id="btns">
+      <button id="bJump"><svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="bg" cx="50" cy="50" r="46.500"/><circle class="fg" cx="50" cy="50" r="46.500" pathLength="100"/></svg><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l7-7 7 7M5 20l7-7 7 7"/></svg><b>JUMP</b></button>
+      <button id="bTurbo"><svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="bg" cx="50" cy="50" r="46.500"/><circle class="fg" cx="50" cy="50" r="46.500" pathLength="100"/></svg><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2.5L5.5 13.2h5.3L9.8 21.5 18.5 9.8h-5.6z" class="f"/></svg><b>TURBO</b></button>
+      <button id="bGrab"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M8 12.5V6.2a1.6 1.6 0 0 1 3.2 0V11M11.200 10.500V4.800a1.600 1.600 0 0 1 3.200 0V11M14.400 11V6.200a1.600 1.600 0 0 1 3.200 0V14.500a6.500 6.500 0 0 1-6.500 6.500c-2.700 0-4.300-1.300-5.500-3.400L3.700 14.200a1.500 1.500 0 0 1 2.500-1.600L8 14.600"/></svg><b>GRAB</b><em></em></button>
+      <button id="bStunt"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><circle cx="17.600" cy="5.200" r="2.100" class="f"/><path d="M3 7.500l6.200 2.300 5.300-1.200M9.200 9.800L7.600 14.600 13 16.600l1.200 5M14.500 8.600l4.800 4.600M7.600 14.600L3 18.600"/></svg><b>STUNT</b><em></em></button>
+      <button id="bPower" aria-label="Trickmaster mode"><svg class="ring" viewBox="0 0 100 100" aria-hidden="true"><circle class="bg" cx="50" cy="50" r="46.500"/><circle class="fg" cx="50" cy="50" r="46.500" pathLength="100"/></svg><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.800l2.800 5.900 6.400.8-4.700 4.500 1.200 6.400L12 17.300l-5.700 3.100 1.200-6.400L2.800 9.500l6.400-.8z" class="f"/></svg><b>×2</b></button>
+      <div id="spin"><button id="bSpL" aria-label="Spin left"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M5.200 13.500a7 7 0 1 0 2.300-6.700L4.500 9.500M4.500 4.500v5h5"/></svg></button><b>SPIN</b><button id="bSpR" aria-label="Spin right"><svg class="i " viewBox="0 0 24 24" aria-hidden="true"><path d="M18.800 13.500a7 7 0 1 1-2.300-6.700l3 2.700M19.500 4.500v5h-5"/></svg></button></div>
+    </div>
+  </div>
+
+  <div id="call"><b></b><span></span></div>
+  <div id="replay" hidden><i></i><b>BEST TRICK</b><span></span></div>
+  <div id="skip" hidden>TAP TO SKIP</div>
+
+  <div id="res" class="pop side" hidden><div class="box"><div class="kick" id="rKick"></div><h2 id="rHead"></h2><p id="rSub"></p><div id="rBody"></div><div id="rBtns"></div></div></div>
+  <div id="board" class="pop" hidden><div class="box"><div class="kick">TRICKMASTER · ARCADE</div><h2>LEADERBOARD</h2><div class="seg two" id="bTabs"><button data-v="daily">TODAY</button><button data-v="all">ALL TIME</button></div><div id="bRows"></div><div class="row2"><button class="go sm" data-close>CLOSE</button></div></div></div>
+  <div id="book" class="pop" hidden><div class="box wide"><h2>TRICK BOOK</h2><div class="seg" id="kTabs"></div><p class="note" id="kLine"></p><div id="kBody"></div><div class="row2"><button class="go sm" data-close>CLOSE</button></div></div></div>
+  <div id="how" class="pop" hidden><div class="box wide"><h2>CONTROLS</h2><div class="how" id="hBody"></div><div class="row2"><button class="go sm" data-close>GOT IT</button></div></div></div>
+  <div id="set" class="pop" hidden><div class="box"><h2>SETTINGS</h2>
+    <div class="opt"><label>SOUND</label><div class="seg" data-k="sound"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
+    <div class="opt"><label>MUSIC</label><div class="seg" data-k="music"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
+    <div class="opt"><label>ANNOUNCER</label><div class="seg" data-k="voice"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
+    <div class="opt"><label>LANDING HELP</label><div class="seg" data-k="assist"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
+    <div class="opt"><label>CAMERA</label><div class="seg" data-k="cam"><button data-v="near">NEAR</button><button data-v="mid">NORMAL</button><button data-v="far">FAR</button></div></div>
+    <div class="opt"><label>PICTURE</label><div class="seg n5" data-k="gfx"><button data-v="auto">AUTO</button><button data-v="low">LOW</button><button data-v="medium">MED</button><button data-v="high">HIGH</button><button data-v="ultra">ULTRA</button></div></div>
+    <div class="opt"><label>VIBRATION</label><div class="seg" data-k="buzz"><button data-v="1">ON</button><button data-v="0">OFF</button></div></div>
+    <div class="opt tch"><label>BUTTONS</label><div class="seg" data-k="hand"><button data-v="right">RIGHT</button><button data-v="left">LEFT</button></div></div>
+    <div class="opt tch"><label>BUTTON SIZE</label><div class="seg" data-k="size"><button data-v="s">SMALL</button><button data-v="m">NORMAL</button><button data-v="l">LARGE</button></div></div>
+    <p class="note" id="gNote"></p><div class="row2"><button class="gh" id="gHow">CONTROLS</button><button class="go sm" data-close>DONE</button></div></div></div>
+  <div id="pause" class="pop" hidden><div class="box"><h2>PAUSED</h2><button class="go" id="zGo">CONTINUE</button><button class="gh" id="zAgain">START OVER</button><button class="gh" id="zBook">TRICK BOOK</button><button class="gh" id="zHow">CONTROLS</button><button class="gh" id="zSet">SETTINGS</button><button class="gh red" id="zQuit">BACK TO THE MENU</button></div></div>
+</div>
+<!--SCRIPT-->

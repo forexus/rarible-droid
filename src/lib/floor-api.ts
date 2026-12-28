@@ -568,7 +568,7 @@ export type RunGame =
   | "R-Stack" | "Rariman" | "R-Ari" | "Dump Guys" | "Pinball"
   | "R-Pool" | "R-Snooker" | "Solvable" | "Klondike clear" | "FreeCell clear" | "TriPeaks clear"
   | "Bust-A-Bot" | "Orbit Rush" | "R-Snakes" | "Curling Legends" | "Rarible Golf"
-  | "Rarible Boxing Stars";
+  | "Rarible Boxing Stars" | "Trickmaster";
 
 /** Ask the bot for a run ticket. Points only count while the run for that game is open. */
 export async function startRun(game: RunGame) {
@@ -590,6 +590,7 @@ export const BOARD_GAMES = [
   { key: "orbit-rush", label: "Orbit Rush" },
   { key: "rarible-golf", label: "Rarible Golf" },
   { key: "rarible-boxing-stars", label: "Rarible Boxing Stars" },
+  { key: "trickmaster", label: "Trickmaster" },
 ] as const;
 export type BoardGame = (typeof BOARD_GAMES)[number]["key"];
 

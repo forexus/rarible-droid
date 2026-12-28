@@ -3434,7 +3434,7 @@ RUN_RATES = {
     "Bust-A-Bot": 6, "Orbit Rush": 6, "R-Snakes": 2, "Curling Legends": 2,
 }
 # Games with a leaderboard but no points: the bot times their runs, and never pays them.
-BOARD_ONLY_RUNS = {"Rarible Golf", "Rarible Boxing Stars"}
+BOARD_ONLY_RUNS = {"Rarible Golf", "Rarible Boxing Stars", "Trickmaster"}
 RUN_GRACE = 90  # seconds a queued claim may still settle against the run you just left
 # Unclaimed allowance stops growing after this long. A real run claims as it ends, so this only
 # stops a game left open for hours from banking a day of points to cash in later.

@@ -53,6 +53,7 @@ import { Route as PlaySlotsRouteImport } from './routes/play/slots'
 import { Route as PlaySnakesRouteImport } from './routes/play/snakes'
 import { Route as PlaySolvableRouteImport } from './routes/play/solvable'
 import { Route as PlayTictactoeRouteImport } from './routes/play/tictactoe'
+import { Route as PlayTrickmasterRouteImport } from './routes/play/trickmaster'
 import { Route as PlayTripeaksRouteImport } from './routes/play/tripeaks'
 
 const IndexRoute = IndexRouteImport.update({
@@ -275,6 +276,11 @@ const PlayTictactoeRoute = PlayTictactoeRouteImport.update({
   path: '/play/tictactoe',
   getParentRoute: () => rootRouteImport,
 } as any)
+const PlayTrickmasterRoute = PlayTrickmasterRouteImport.update({
+  id: '/play/trickmaster',
+  path: '/play/trickmaster',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const PlayTripeaksRoute = PlayTripeaksRouteImport.update({
   id: '/play/tripeaks',
   path: '/play/tripeaks',
@@ -324,6 +330,7 @@ export interface FileRoutesByFullPath {
   '/play/snakes': typeof PlaySnakesRoute
   '/play/solvable': typeof PlaySolvableRoute
   '/play/tictactoe': typeof PlayTictactoeRoute
+  '/play/trickmaster': typeof PlayTrickmasterRoute
   '/play/tripeaks': typeof PlayTripeaksRoute
   '/admin/': typeof AdminIndexRoute
   '/play/': typeof PlayIndexRoute
@@ -370,6 +377,7 @@ export interface FileRoutesByTo {
   '/play/snakes': typeof PlaySnakesRoute
   '/play/solvable': typeof PlaySolvableRoute
   '/play/tictactoe': typeof PlayTictactoeRoute
+  '/play/trickmaster': typeof PlayTrickmasterRoute
   '/play/tripeaks': typeof PlayTripeaksRoute
   '/admin': typeof AdminIndexRoute
   '/play': typeof PlayIndexRoute
@@ -418,6 +426,7 @@ export interface FileRoutesById {
   '/play/snakes': typeof PlaySnakesRoute
   '/play/solvable': typeof PlaySolvableRoute
   '/play/tictactoe': typeof PlayTictactoeRoute
+  '/play/trickmaster': typeof PlayTrickmasterRoute
   '/play/tripeaks': typeof PlayTripeaksRoute
   '/admin/': typeof AdminIndexRoute
   '/play/': typeof PlayIndexRoute
@@ -467,6 +476,7 @@ export interface FileRouteTypes {
     | '/play/snakes'
     | '/play/solvable'
     | '/play/tictactoe'
+    | '/play/trickmaster'
     | '/play/tripeaks'
     | '/admin/'
     | '/play/'
@@ -513,6 +523,7 @@ export interface FileRouteTypes {
     | '/play/snakes'
     | '/play/solvable'
     | '/play/tictactoe'
+    | '/play/trickmaster'
     | '/play/tripeaks'
     | '/admin'
     | '/play'
@@ -560,6 +571,7 @@ export interface FileRouteTypes {
     | '/play/snakes'
     | '/play/solvable'
     | '/play/tictactoe'
+    | '/play/trickmaster'
     | '/play/tripeaks'
     | '/admin/'
     | '/play/'
@@ -596,6 +608,7 @@ export interface RootRouteChildren {
   PlaySnakesRoute: typeof PlaySnakesRoute
   PlaySolvableRoute: typeof PlaySolvableRoute
   PlayTictactoeRoute: typeof PlayTictactoeRoute
+  PlayTrickmasterRoute: typeof PlayTrickmasterRoute
   PlayTripeaksRoute: typeof PlayTripeaksRoute
   PlayIndexRoute: typeof PlayIndexRoute
 }
@@ -910,6 +923,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof PlayTictactoeRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/play/trickmaster': {
+      id: '/play/trickmaster'
+      path: '/play/trickmaster'
+      fullPath: '/play/trickmaster'
+      preLoaderRoute: typeof PlayTrickmasterRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/play/tripeaks': {
       id: '/play/tripeaks'
       path: '/play/tripeaks'
@@ -987,6 +1007,7 @@ const rootRouteChildren: RootRouteChildren = {
   PlaySnakesRoute: PlaySnakesRoute,
   PlaySolvableRoute: PlaySolvableRoute,
   PlayTictactoeRoute: PlayTictactoeRoute,
+  PlayTrickmasterRoute: PlayTrickmasterRoute,
   PlayTripeaksRoute: PlayTripeaksRoute,
   PlayIndexRoute: PlayIndexRoute,
 }

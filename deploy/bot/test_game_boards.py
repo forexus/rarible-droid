@@ -61,6 +61,15 @@ class Checks(unittest.TestCase):
         self.assertIsNotNone(gb.check("1", "rarible-golf", 170, None, runs, 1149))      # and so does the next round
         self.assertIsNone(gb.check("1", "rarible-golf", 170, None, runs, 1150))
 
+    def test_a_trickmaster_run_lasts_as_long_as_its_clock(self) -> None:
+        runs = runs_for("Trickmaster", 0)
+        self.assertIsNone(gb.check("1", "trickmaster", 999_900, None, runs, 128))        # the best run of the test player
+        self.assertIsNone(gb.check("1", "trickmaster", 45_000, None, runs, 122))
+        self.assertIsNotNone(gb.check("1", "trickmaster", 45_000, None, runs, 60))       # the clock had not run out
+        self.assertIsNotNone(gb.check("1", "trickmaster", 2_500_000, None, runs, 125))   # faster than anyone can ride
+        self.assertIsNotNone(gb.check("1", "trickmaster", 4_000_001, None, runs, 9_000))
+        self.assertIsNotNone(gb.check("1", "trickmaster", 45_000, None, runs_for("Rarible Golf", 0), 300))
+
     def test_a_boxing_run_cannot_score_faster_than_it_can_be_fought(self) -> None:
         runs = runs_for("Rarible Boxing Stars", 0)
         self.assertIsNone(gb.check("1", "rarible-boxing-stars", 5_600, None, runs, 30))        # a perfect first fight

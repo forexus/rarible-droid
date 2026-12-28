@@ -131,6 +131,11 @@ class PointGuardTest(unittest.TestCase):
         for delta in (1, 10, 200):
             self.assertIsNotNone(bot.client_point_gate("15", "earn", delta, "Rarible Golf"), delta)
 
+    def test_trickmaster_never_pays_points(self) -> None:
+        bot.start_run("17", "Trickmaster")
+        for delta in (1, 50, 500):
+            self.assertIsNotNone(bot.client_point_gate("17", "earn", delta, "Trickmaster"), delta)
+
     def test_rarible_boxing_stars_never_pays_points(self) -> None:
         bot.start_run("17", "Rarible Boxing Stars")
         for delta in (1, 50, 500):

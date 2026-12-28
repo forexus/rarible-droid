@@ -44,6 +44,9 @@ GAMES: dict[str, dict[str, Any]] = {
     # Boxing: the score of an arcade run. One fight pays 16,000 at the very most and takes half a minute
     # at the least with everything round it; its daily board has no prizes.
     "rarible-boxing-stars": {"label": "Rarible Boxing Stars", "run": "Rarible Boxing Stars", "per_sec": 400, "max": 3_000_000, "min_run": 20, "gap": 20, "prizes": False},
+    # Trickmaster: a run on the jet ski lasts two to three minutes. A player made of rules that never tires
+    # reaches 8,000 points a second at its best; the limit is double that. Its daily board has no prizes.
+    "trickmaster": {"label": "Trickmaster", "run": "Trickmaster", "per_sec": 16_000, "max": 4_000_000, "min_run": 100, "gap": 100, "prizes": False},
 }
 MIN_RUN = 10          # seconds a game must have been open before a score counts
 GAP = 10              # seconds between two scores for the same game
